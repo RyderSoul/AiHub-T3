@@ -66,7 +66,9 @@ while [[ $# -gt 0 ]]; do
       ;;
     --)
       shift
-      EXTRA_ARGS+=("$@")
+      if [[ $# -gt 0 ]]; then
+        EXTRA_ARGS+=("$@")
+      fi
       break
       ;;
     *)
@@ -171,7 +173,7 @@ echo "========================================================================"
 echo ""
 
 if [[ "$DEV_MODE" -eq 1 ]]; then
-  exec pnpm --filter t3 dev -- serve --host "$HOST" --port "$PORT" --base-dir "$BASE_DIR" --no-browser "${EXTRA_ARGS[@]}"
+  exec pnpm --filter t3 dev -- serve --host "$HOST" --port "$PORT" --base-dir "$BASE_DIR" --no-browser ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
 fi
 
 exec node "$SERVER_BIN" serve \
@@ -179,4 +181,4 @@ exec node "$SERVER_BIN" serve \
   --port "$PORT" \
   --base-dir "$BASE_DIR" \
   --no-browser \
-  "${EXTRA_ARGS[@]}"
+  ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
