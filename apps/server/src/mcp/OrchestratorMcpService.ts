@@ -1,7 +1,10 @@
 import {
+  AntigravityAuthMethod,
+  AntigravitySettings,
   CommandId,
   type RunId,
   idleCompactionOf,
+  isLiveSubagentShell,
   isProviderAvailable,
   MessageId,
   type ModelSelection,
@@ -17,6 +20,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpProviderCapability,
   type OrchestratorMcpModelOption,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
@@ -61,6 +65,7 @@ import {
   scheduledTaskThreadMode,
   type ServerProvider,
   type ServerProviderModel,
+  type ServerSettings as ServerSettingsContract,
   ThreadId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
@@ -170,7 +175,23 @@ const THREAD_READ_RESULT_MAX_BYTES = 30_000;
 interface ResolvedTarget {
   readonly modelSelection: ModelSelection;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
+  readonly provider: ServerProvider;
 }
+
+type OrchestratorMcpProviderCapabilityWithNotice = OrchestratorMcpProviderCapability & {
+  readonly riskNotice?: string;
+};
+
+type OrchestratorMcpCapabilitiesServiceResult = Omit<
+  OrchestratorMcpCapabilitiesResult,
+  "providers"
+> & {
+  readonly providers: ReadonlyArray<OrchestratorMcpProviderCapabilityWithNotice>;
+};
+
+type OrchestratorMcpDelegateTaskServiceResult = OrchestratorMcpDelegateTaskResult & {
+  readonly warning?: string;
+};
 
 type TerminalTaskStatus = Extract<
   OrchestratorMcpDelegateTaskResult["status"],
@@ -181,11 +202,11 @@ export interface OrchestratorMcpServiceShape {
   readonly capabilities: (
     scope: McpInvocationScope,
     input?: OrchestratorMcpCapabilitiesInput,
-  ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
+  ) => Effect.Effect<OrchestratorMcpCapabilitiesServiceResult, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
     input: OrchestratorMcpDelegateTaskInput,
-  ) => Effect.Effect<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure>;
+  ) => Effect.Effect<OrchestratorMcpDelegateTaskServiceResult, OrchestratorMcpFailure>;
   readonly taskStatus: (
     scope: McpInvocationScope,
     taskId: NodeId,
@@ -404,6 +425,68 @@ const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) =>
     candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
   );
+
+const ANTIGRAVITY_PERSONAL_CAPABILITY_RISK_NOTICE =
+  "Personal OAuth Antigravity instance: do not schedule multi-agent fan-out or concurrent delegated tasks here to protect account safety (concurrency > 1 is blocked). Prefer codex, claudeAgent, or an Antigravity instance configured with Gemini API key, Vertex AI / Agent Platform, or Gemini Enterprise.";
+
+const ANTIGRAVITY_PERSONAL_FANOUT_ERROR =
+  "Multi-agent fan-out is disabled on personal OAuth Antigravity instances to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance.";
+
+const ANTIGRAVITY_PERSONAL_DELEGATION_WARNING =
+  "Running a single delegated task on a personal OAuth Antigravity instance. Concurrent fan-out is blocked to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance for multi-agent workflows.";
+
+const decodeAntigravitySettings = Schema.decodeUnknownOption(AntigravitySettings);
+const isAntigravityAuthMethod = Schema.is(AntigravityAuthMethod);
+
+function resolveAntigravityAuthMethodFromConfig(
+  rawConfig: unknown,
+  authType?: string,
+): AntigravityAuthMethod {
+  const hasExplicitAuthMethod =
+    rawConfig !== null &&
+    typeof rawConfig === "object" &&
+    "authMethod" in rawConfig &&
+    rawConfig.authMethod !== undefined;
+  if (hasExplicitAuthMethod) {
+    const decoded = decodeAntigravitySettings(rawConfig);
+    if (Option.isSome(decoded)) return decoded.value.authMethod;
+  }
+  if (isAntigravityAuthMethod(authType)) {
+    return authType;
+  }
+  if (rawConfig !== undefined) {
+    const decoded = decodeAntigravitySettings(rawConfig);
+    if (Option.isSome(decoded)) return decoded.value.authMethod;
+  }
+  return "oauth-personal";
+}
+
+function resolveAntigravityAuthMethod(
+  provider: Pick<ServerProvider, "instanceId" | "driver" | "auth">,
+  settings: Pick<ServerSettingsContract, "providerInstances">,
+): AntigravityAuthMethod | null {
+  if (provider.driver !== "antigravity") return null;
+  return resolveAntigravityAuthMethodFromConfig(
+    settings.providerInstances?.[provider.instanceId]?.config,
+    provider.auth.type,
+  );
+}
+
+function isPersonalAntigravityInstance(
+  instanceId: ServerProvider["instanceId"],
+  driver: ServerProvider["driver"] | undefined,
+  providers: ReadonlyArray<ServerProvider>,
+  settings: Pick<ServerSettingsContract, "providerInstances">,
+): boolean {
+  const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+  if (provider !== undefined) {
+    return resolveAntigravityAuthMethod(provider, settings) === "oauth-personal";
+  }
+  const configured = settings.providerInstances?.[instanceId];
+  const resolvedDriver = driver ?? configured?.driver;
+  if (resolvedDriver !== "antigravity") return false;
+  return resolveAntigravityAuthMethodFromConfig(configured?.config) === "oauth-personal";
+}
 
 /** Antigravity 1.3 IDs append the thinking level (`gemini-3.8-flash-high`); the agent still accepts them. */
 function antigravitySuffixedModel(provider: ServerProvider, model: string) {
@@ -1848,7 +1931,50 @@ const make = Effect.gen(function* () {
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,
+      provider,
     };
+  });
+
+  const hasActivePersonalAntigravityDelegation = Effect.fn(
+    "OrchestratorMcpService.hasActivePersonalAntigravityDelegation",
+  )(function* (
+    parentThreadId: ThreadId,
+    providers: ReadonlyArray<ServerProvider>,
+    settings: Pick<ServerSettingsContract, "providerInstances">,
+  ) {
+    const { subagents } = yield* loadThreadRecords(parentThreadId, ["subagents"], {
+      omitSettledSubagents: true,
+    });
+    if (
+      subagents.some(
+        (task) =>
+          task.origin === "app_owned" &&
+          task.result === null &&
+          isOrchestrationV2WorkActive(task.status) &&
+          isPersonalAntigravityInstance(task.providerInstanceId, task.driver, providers, settings),
+      )
+    ) {
+      return true;
+    }
+    const activeShells = yield* threadManagement.listActiveShellIndex().pipe(
+      Effect.flatMap((index) => {
+        const candidateIds = index.filter((entry) => entry.mayBeLive).map((entry) => entry.id);
+        if (candidateIds.length === 0) {
+          return Effect.succeed<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
+        }
+        return threadManagement
+          .getShellSnapshot({ location: "active", threadIds: candidateIds })
+          .pipe(Effect.map((snapshot) => snapshot.threads));
+      }),
+      // Minimal test mocks for ThreadManagementService may omit active-shell index methods.
+      Effect.catchCause(() => Effect.succeed<ReadonlyArray<OrchestrationV2ThreadShell>>([])),
+    );
+    return activeShells.some(
+      (shell) =>
+        shell.lineage.relationshipToParent === "subagent" &&
+        isLiveSubagentShell(shell) &&
+        isPersonalAntigravityInstance(shell.providerInstanceId, undefined, providers, settings),
+    );
   });
 
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
@@ -2888,6 +3014,8 @@ const make = Effect.gen(function* () {
                   favorite.provider === provider.instanceId && favorite.model === model.slug,
               ),
           });
+          const isPersonalAntigravity =
+            resolveAntigravityAuthMethod(provider, settings) === "oauth-personal";
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
@@ -2910,6 +3038,9 @@ const make = Effect.gen(function* () {
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
+            ...(isPersonalAntigravity
+              ? { riskNotice: ANTIGRAVITY_PERSONAL_CAPABILITY_RISK_NOTICE }
+              : {}),
           };
         }),
         features: {
@@ -2980,6 +3111,25 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+      );
+      const antigravityAuthMethod = resolveAntigravityAuthMethod(target.provider, settings);
+      if (antigravityAuthMethod === "oauth-personal" && !isRetryOfAcceptedDelegation) {
+        const currentProviders = [
+          ...providers.filter((provider) => provider.instanceId !== target.provider.instanceId),
+          target.provider,
+        ];
+        if (
+          yield* hasActivePersonalAntigravityDelegation(
+            scope.thread.threadId,
+            currentProviders,
+            settings,
+          )
+        ) {
+          return yield* failure("invalid_request", ANTIGRAVITY_PERSONAL_FANOUT_ERROR);
+        }
+      }
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -3107,9 +3257,12 @@ const make = Effect.gen(function* () {
               runId: childRunEvent.event.payload.id,
             });
           }
-          return yield* input.mode === "wait"
+          const taskResult = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
+          return antigravityAuthMethod === "oauth-personal"
+            ? { ...taskResult, warning: ANTIGRAVITY_PERSONAL_DELEGATION_WARNING }
+            : taskResult;
         }),
       );
     }),

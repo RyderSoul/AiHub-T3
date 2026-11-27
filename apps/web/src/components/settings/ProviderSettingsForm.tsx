@@ -114,6 +114,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ["API key", msg("API key")],
   ["GCP project", msg("GCP project")],
   ["GCP location", msg("GCP location")],
+  ["Disable CLI telemetry", msg("Disable CLI telemetry")],
   ["ACP source", msg("ACP source")],
   ["Registry agent ID", msg("Registry agent ID")],
   ["Executable override", msg("Executable override")],
@@ -162,10 +163,14 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
     ),
   ],
   [
-    "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+    "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted on it. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for multi-agent workflows.",
     msg(
-      "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+      "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted on it. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for multi-agent workflows.",
     ),
+  ],
+  [
+    "Pass --disable-telemetry when launching agy acp.",
+    msg("Pass --disable-telemetry when launching agy acp."),
   ],
   [
     "Gemini or Vertex AI express key. Stored separately on the host.",

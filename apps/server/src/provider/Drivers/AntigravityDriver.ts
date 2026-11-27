@@ -310,6 +310,7 @@ export const AntigravityDriver: ProviderDriver<
           baseEnv,
           auth,
           runtimeTempDirectory,
+          disableTelemetry: settings.disableTelemetry,
         }),
       };
     });

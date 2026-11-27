@@ -766,6 +766,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             profile,
             cwd: profileDirectory,
             baseEnv: environment,
+            disableTelemetry: true,
           }),
           cwd: profileDirectory,
           childProcessSpawner:

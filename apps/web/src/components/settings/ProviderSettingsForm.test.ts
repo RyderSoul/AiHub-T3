@@ -58,23 +58,25 @@ describe("ProviderSettingsForm helpers", () => {
     const keysFor = (value?: unknown) =>
       deriveProviderSettingsFields(antigravity!, value).map((field) => field.key);
 
-    expect(keysFor({})).toEqual(["authMethod", "binaryPath"]);
+    expect(keysFor({})).toEqual(["authMethod", "disableTelemetry", "binaryPath"]);
     expect(
       keysFor({
         authMethod: "oauth-personal",
         apiKey: { provider: "vault", reference: "antigravity" },
         gcpLocation: "us-central1",
       }),
-    ).toEqual(["authMethod", "apiKey", "gcpLocation", "binaryPath"]);
+    ).toEqual(["authMethod", "apiKey", "gcpLocation", "disableTelemetry", "binaryPath"]);
     expect(keysFor({ authMethod: "oauth-business" })).toEqual([
       "authMethod",
       "gcpProject",
       "gcpLocation",
+      "disableTelemetry",
       "binaryPath",
     ]);
     expect(keysFor({ authMethod: "gemini-api-key" })).toEqual([
       "authMethod",
       "apiKey",
+      "disableTelemetry",
       "binaryPath",
     ]);
     expect(keysFor({ authMethod: "agent-platform" })).toEqual([
@@ -82,9 +84,33 @@ describe("ProviderSettingsForm helpers", () => {
       "apiKey",
       "gcpProject",
       "gcpLocation",
+      "disableTelemetry",
       "binaryPath",
     ]);
-    expect(keysFor()).toEqual(["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"]);
+    expect(keysFor()).toEqual([
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "disableTelemetry",
+      "binaryPath",
+    ]);
+
+    const disableTelemetry = deriveProviderSettingsFields(antigravity!, {}).find(
+      (field) => field.key === "disableTelemetry",
+    );
+    expect(disableTelemetry).toMatchObject({
+      key: "disableTelemetry",
+      control: "switch",
+      defaultBooleanValue: true,
+      clearWhenEmpty: "omit",
+    });
+    expect(nextProviderConfigWithFieldValue({}, disableTelemetry!, false)).toEqual({
+      disableTelemetry: false,
+    });
+    expect(
+      nextProviderConfigWithFieldValue({ disableTelemetry: false }, disableTelemetry!, true),
+    ).toBeUndefined();
   });
 
   it("does not store a text value its field's schema rejects", () => {
