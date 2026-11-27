@@ -26,7 +26,7 @@ export function AntigravityAccountSafetyNotice({
           <T>Multi-agent delegation ready</T>
         )}
       </AlertTitle>
-      <AlertDescription>
+      <AlertDescription className="block">
         {isPersonalOAuth ? (
           <T>
             Personal Google accounts (<code>oauth-personal</code>) are best reserved for
