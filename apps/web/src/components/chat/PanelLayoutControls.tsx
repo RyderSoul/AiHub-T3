@@ -2,15 +2,17 @@ import {
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
+  TerminalSquare,
   Maximize2Icon,
   Minimize2Icon,
 } from "lucide-react";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
+import { Button } from "../ui/button";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
@@ -26,6 +28,8 @@ export interface PanelLayoutControlsProps {
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
+  agyCliAvailable?: boolean;
+  onLaunchAgyCli?: (() => void) | undefined;
   threadPanelOpen: boolean;
   threadPanelPresentation: ThreadPanelPresentation;
   threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle>;
@@ -46,6 +50,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
+  agyCliAvailable = terminalAvailable,
+  onLaunchAgyCli,
   threadPanelOpen,
   threadPanelPresentation,
   threadPanelPopoverHandle,
@@ -96,29 +102,58 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     >
       {showThreadPanelControl ? threadPanelControl : null}
       {showTerminalControl ? (
-        <SharedTooltipTrigger
-          render={<span className="flex shrink-0" />}
-          label={
-            terminalAvailable
-              ? terminalShortcutLabel
-                ? gt("Toggle terminal drawer ({shortcut})", { shortcut: terminalShortcutLabel })
-                : gt("Toggle terminal drawer")
-              : gt("Terminal drawer is unavailable")
-          }
-          side="bottom"
-        >
-          <Toggle
-            className="shrink-0 [-webkit-app-region:no-drag]"
-            pressed={terminalOpen}
-            onPressedChange={onToggleTerminal}
-            aria-label={gt("Toggle terminal drawer")}
-            variant="ghost"
-            size="sm"
-            disabled={!terminalAvailable}
+        <>
+          <SharedTooltipTrigger
+            render={<span className="flex shrink-0" />}
+            label={
+              terminalAvailable
+                ? terminalShortcutLabel
+                  ? gt("Toggle terminal drawer ({shortcut})", { shortcut: terminalShortcutLabel })
+                  : gt("Toggle terminal drawer")
+                : gt("Terminal drawer is unavailable")
+            }
+            side="bottom"
           >
-            <PanelBottomIcon className="size-4" />
-          </Toggle>
-        </SharedTooltipTrigger>
+            <Toggle
+              className="shrink-0 [-webkit-app-region:no-drag]"
+              pressed={terminalOpen}
+              onPressedChange={onToggleTerminal}
+              aria-label={gt("Toggle terminal drawer")}
+              variant="ghost"
+              size="sm"
+              disabled={!terminalAvailable}
+            >
+              <PanelBottomIcon className="size-4" />
+            </Toggle>
+          </SharedTooltipTrigger>
+          {onLaunchAgyCli ? (
+            <SharedTooltipTrigger
+              render={<span className="flex shrink-0" />}
+              label={
+                terminalAvailable && agyCliAvailable
+                  ? gt("Launch native agy CLI in terminal")
+                  : gt("Terminal drawer is unavailable")
+              }
+              side="bottom"
+            >
+              <Button
+                type="button"
+                className="shrink-0 [-webkit-app-region:no-drag]"
+                variant="ghost"
+                size="xs"
+                aria-label={gt("Launch native agy CLI in terminal")}
+                data-launch-agy-cli-button
+                disabled={!terminalAvailable || !agyCliAvailable}
+                onClick={onLaunchAgyCli}
+              >
+                <TerminalSquare className="size-3.5" />
+                <span className="font-mono text-2xs font-medium">
+                  <T>agy CLI</T>
+                </span>
+              </Button>
+            </SharedTooltipTrigger>
+          ) : null}
+        </>
       ) : null}
       {showRightPanelControl ? (
         <SharedTooltipTrigger

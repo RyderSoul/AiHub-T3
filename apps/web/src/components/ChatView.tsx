@@ -39,6 +39,10 @@ import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
+import {
+  extractAntigravityBinaryPath,
+  resolveAgyCliTerminalLabel,
+} from "./terminal/launchAgyCliTerminal";
 import { useComposerSend } from "./chat/useComposerSend";
 import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
@@ -1101,7 +1105,10 @@ export default function ChatView(props: ChatViewProps) {
     for (const session of activeThreadKnownSessions) {
       labels.set(
         session.target.terminalId,
-        resolveTerminalSessionLabel(session.target.terminalId, session.state.summary, messages),
+        resolveAgyCliTerminalLabel(
+          session.target.terminalId,
+          resolveTerminalSessionLabel(session.target.terminalId, session.state.summary, messages),
+        ),
       );
     }
     return labels;
@@ -2051,12 +2058,17 @@ export default function ChatView(props: ChatViewProps) {
   const sendAppMessageStable = useStableCallback(sendAppMessage);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
 
+  const customAntigravityBinaryPath = extractAntigravityBinaryPath(
+    settings.providerInstances,
+    activeThread?.modelSelection?.instanceId ?? null,
+  );
   const {
     activatePanelTerminalStable,
     addTerminalContextToDraftStable,
     addTerminalSurfaceStable,
     closePanelTerminalStable,
     lastInvokedScriptByProjectId,
+    launchAgyCliTerminalStable,
     runProjectScriptStable,
     runShellCommandStable,
     splitPanelTerminalStable,
@@ -2078,6 +2090,7 @@ export default function ChatView(props: ChatViewProps) {
     panelTerminalIds,
     canReuseTerminal,
     gitCwd,
+    customAntigravityBinaryPath,
     setTerminalUiLaunchContext,
     setThreadError,
   });
@@ -3506,6 +3519,10 @@ export default function ChatView(props: ChatViewProps) {
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
+    agyCliAvailable: canOperateTerminal,
+    onLaunchAgyCli: () => {
+      void launchAgyCliTerminalStable({ target: "auto" });
+    },
     threadPanelOpen,
     threadPanelPresentation,
     threadPanelPopoverHandle,
@@ -4282,6 +4299,9 @@ export default function ChatView(props: ChatViewProps) {
           onAddBrowserInProfile={createBrowserSurfaceStable}
           onDuplicateBrowser={duplicateBrowserSurfaceStable}
           onAddTerminal={addTerminalSurfaceStable}
+          onLaunchAgyCli={() => {
+            void launchAgyCliTerminalStable({ target: "panel" });
+          }}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}

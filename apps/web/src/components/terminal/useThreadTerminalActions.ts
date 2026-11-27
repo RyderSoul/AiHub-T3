@@ -8,6 +8,7 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { nextAgyCliTerminalId } from "./launchAgyCliTerminal";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
@@ -56,7 +57,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     threadRef !== null && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
 
   // Server lists lag and colliding ids share a PTY; without read access, suffix ids to avoid unseen sessions.
-  const allocateTerminalId = () => {
+  const allocateTerminalId = (idPrefix: "term" | "agy-cli" = "term") => {
     const ids = new Set([
       ...(knownSessions ?? []).map((session) => session.target.terminalId),
       ...drawerTerminalIds,
@@ -69,7 +70,10 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
       knownSessions !== null &&
       threadRef !== null &&
       readEnvironmentScope(threadRef.environmentId, AuthTerminalReadScope);
-    return nextTerminalId([...ids], canReuse ? undefined : randomUUID());
+    const suffix = canReuse ? undefined : randomUUID();
+    return idPrefix === "agy-cli"
+      ? nextAgyCliTerminalId([...ids], suffix)
+      : nextTerminalId([...ids], suffix);
   };
 
   const defaultLaunchLocation = (): TerminalLaunchLocation | null =>
@@ -87,6 +91,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   const launchTerminal = (input: {
     readonly place: (terminalId: string) => void;
     readonly terminalId?: string;
+    readonly idPrefix?: "term" | "agy-cli";
     readonly location?: TerminalLaunchLocation | null;
     readonly extraEnv?: Record<string, string>;
     readonly stopOnSettle?: boolean;
@@ -95,7 +100,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     if (!threadRef || !canWrite() || !project) return null;
     const location = input.location ?? defaultLaunchLocation();
     if (!location) return null;
-    const terminalId = input.terminalId ?? allocateTerminalId();
+    const terminalId = input.terminalId ?? allocateTerminalId(input.idPrefix);
     input.place(terminalId);
     const result = openTerminalCommand({
       environmentId: threadRef.environmentId,

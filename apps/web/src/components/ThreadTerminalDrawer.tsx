@@ -95,6 +95,10 @@ import { readEnvironmentScope } from "../state/session";
 import { terminalEnvironment } from "../state/terminal";
 import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
+import {
+  readRegisteredAgyCliLauncher,
+  resolveAgyCliTerminalLabel,
+} from "./terminal/launchAgyCliTerminal";
 import { terminalInputWriter } from "./terminal/terminalInputWriter";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
@@ -380,12 +384,20 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   const terminalCursor = readThemeColor(
     themeStyles,
     "--terminal-cursor",
-    isDark ? "rgb(180, 203, 255)" : "rgb(38, 56, 78)",
+    readThemeColor(
+      rootThemeStyles,
+      "--terminal-cursor",
+      isDark ? "rgb(180, 203, 255)" : "rgb(38, 56, 78)",
+    ),
   );
   const terminalSelection = readThemeColor(
     themeStyles,
     "--terminal-selection-background",
-    isDark ? "rgba(180, 203, 255, 0.25)" : "rgba(37, 63, 99, 0.2)",
+    readThemeColor(
+      rootThemeStyles,
+      "--terminal-selection-background",
+      isDark ? "rgba(180, 203, 255, 0.25)" : "rgba(37, 63, 99, 0.2)",
+    ),
   );
   return {
     background: parseTerminalColor(
@@ -1209,7 +1221,7 @@ function TerminalSessionViewport({
       });
       themeObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ["class", "style"],
+        attributeFilter: ["class", "style", "data-theme-id"],
       });
       setupCleanups.push(() => themeObserver.disconnect());
 
@@ -1320,6 +1332,7 @@ interface ThreadTerminalDrawerProps {
   onSplitTerminal: () => void;
   onSplitTerminalVertical: () => void;
   onNewTerminal: () => void;
+  onLaunchAgyCli?: (() => void) | undefined;
   splitShortcutLabel?: string | undefined;
   splitVerticalShortcutLabel?: string | undefined;
   newShortcutLabel?: string | undefined;
@@ -1582,6 +1595,7 @@ export default function ThreadTerminalDrawer({
   onSplitTerminal,
   onSplitTerminalVertical,
   onNewTerminal,
+  onLaunchAgyCli,
   splitShortcutLabel,
   splitVerticalShortcutLabel,
   newShortcutLabel,
@@ -1714,7 +1728,10 @@ export default function ThreadTerminalDrawer({
     for (const terminalId of normalizedTerminalIds) {
       next.set(
         terminalId,
-        terminalLabelsById?.get(terminalId) ?? getTerminalLabel(terminalId, messages),
+        resolveAgyCliTerminalLabel(
+          terminalId,
+          terminalLabelsById?.get(terminalId) ?? getTerminalLabel(terminalId, messages),
+        ),
       );
     }
     return next;
@@ -1764,6 +1781,9 @@ export default function ThreadTerminalDrawer({
   const newTerminalActionLabel = newShortcutLabel
     ? gt("New Terminal ({shortcut})", { shortcut: newShortcutLabel })
     : gt("New Terminal");
+  const launchAgyCliActionLabel = gt("Launch native agy CLI in terminal");
+  const registeredLaunchAgyCli = readRegisteredAgyCliLauncher(threadRef);
+  const canLaunchAgyCli = Boolean(onLaunchAgyCli ?? registeredLaunchAgyCli);
   const closeTerminalActionLabel = closeShortcutLabel
     ? gt("Close Terminal ({shortcut})", { shortcut: closeShortcutLabel })
     : gt("Close Terminal");
@@ -1779,9 +1799,20 @@ export default function ThreadTerminalDrawer({
     if (!canOperateTerminal) return;
     onNewTerminal();
   };
+  const onLaunchAgyCliAction = () => {
+    if (!canOperateTerminal) return;
+    if (onLaunchAgyCli) {
+      onLaunchAgyCli();
+      return;
+    }
+    registeredLaunchAgyCli?.({ target: isPanel ? "panel" : "drawer" });
+  };
   const confirmCloseTerminal = (terminalId: string) => {
     if (!canOperateTerminal) return;
-    const label = terminalLabelById.get(terminalId) ?? getTerminalLabel(terminalId, m);
+    const label = resolveAgyCliTerminalLabel(
+      terminalId,
+      terminalLabelById.get(terminalId) ?? getTerminalLabel(terminalId, m),
+    );
     void confirmTerminalClose([label]).then((confirmed) => {
       if (confirmed && readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) {
         onCloseTerminal(terminalId, threadRef);
@@ -1910,14 +1941,32 @@ export default function ThreadTerminalDrawer({
           <p>
             <T>No terminal sessions for this thread yet.</T>
           </p>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={onNewTerminalAction}
-            disabled={!canOperateTerminal}
-          >
-            {newTerminalActionLabel}
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={onNewTerminalAction}
+              disabled={!canOperateTerminal}
+            >
+              {newTerminalActionLabel}
+            </Button>
+            {canLaunchAgyCli ? (
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={onLaunchAgyCliAction}
+                disabled={!canOperateTerminal}
+                aria-label={launchAgyCliActionLabel}
+                title={launchAgyCliActionLabel}
+                data-launch-agy-cli-button
+              >
+                <TerminalSquare className="size-3.5" />
+                <span>
+                  <T>agy CLI</T>
+                </span>
+              </Button>
+            ) : null}
+          </div>
         </div>
       </aside>
     );
@@ -1940,6 +1989,22 @@ export default function ThreadTerminalDrawer({
       {!hasTerminalSidebar && (
         <div className="pointer-events-none absolute right-2 top-2 z-20">
           <div className="pointer-events-auto inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-background shadow-xs">
+            {canLaunchAgyCli ? (
+              <>
+                <TerminalActionButton
+                  disabled={!canOperateTerminal}
+                  className="inline-flex items-center gap-1 px-2 py-1 font-mono text-2xs font-medium text-foreground/90 transition-colors hover:bg-accent"
+                  onClick={onLaunchAgyCliAction}
+                  label={launchAgyCliActionLabel}
+                >
+                  <TerminalSquare className="size-3.25" />
+                  <span>
+                    <T>agy CLI</T>
+                  </span>
+                </TerminalActionButton>
+                <div className="h-4 w-px bg-border/80" />
+              </>
+            ) : null}
             <TerminalActionButton
               disabled={!canOperateTerminal}
               className={`p-1 text-foreground/90 transition-colors ${
@@ -2013,17 +2078,36 @@ export default function ThreadTerminalDrawer({
           </div>
 
           {hasTerminalSidebar && (
-            <aside className="flex w-36 min-w-36 flex-col border border-border/70 bg-muted/10">
+            <aside
+              className={cn(
+                "flex flex-col border border-border/70 bg-muted/10",
+                canLaunchAgyCli ? "w-48 min-w-48" : "w-36 min-w-36",
+              )}
+            >
               <div className="flex h-[22px] items-stretch justify-end border-b border-border/70">
                 {/* Sits above the taller touch resize handle so its buttons keep their taps. */}
                 <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30">
+                  {canLaunchAgyCli ? (
+                    <TerminalActionButton
+                      disabled={!canOperateTerminal}
+                      className="inline-flex h-full items-center gap-1 px-1.5 font-mono text-3xs font-medium text-foreground/90 transition-colors hover:bg-accent/70"
+                      onClick={onLaunchAgyCliAction}
+                      label={launchAgyCliActionLabel}
+                    >
+                      <span>
+                        <T>agy CLI</T>
+                      </span>
+                    </TerminalActionButton>
+                  ) : null}
                   <TerminalActionButton
                     disabled={!canOperateTerminal}
-                    className={`inline-flex h-full items-center px-1 text-foreground/90 transition-colors ${
+                    className={cn(
+                      "inline-flex h-full items-center px-1 text-foreground/90 transition-colors",
+                      canLaunchAgyCli && "border-l border-border/70",
                       hasReachedSplitLimit
                         ? "cursor-not-allowed opacity-64 hover:bg-transparent"
-                        : "hover:bg-accent/70"
-                    }`}
+                        : "hover:bg-accent/70",
+                    )}
                     onClick={onSplitTerminalAction}
                     label={splitTerminalActionLabel}
                   >

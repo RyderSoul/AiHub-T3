@@ -23,6 +23,7 @@ import {
   extendReplacementRangeForTrailingSpace,
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
+  parseBrowserSlashCommand,
   replaceTextRange,
 } from "./composer-logic";
 import { slashCommandItemsForPromptPosition } from "./components/chat/composerSlashCommandSearch";
@@ -613,15 +614,85 @@ describe("extendReplacementRangeForTrailingSpace", () => {
 
 describe("side chat slash commands", () => {
   it("are not offered after the start of a message", () => {
-    const items = (["side", "btw", "clear", "model"] as const).map((command) => ({
+    const items = (["side", "btw", "clear", "browser", "model"] as const).map((command) => ({
       id: `slash:${command}`,
       type: "slash-command" as const,
       command,
       label: `/${command}`,
       description: "",
     }));
+    expect(slashCommandItemsForPromptPosition(items, true).map((item) => item.id)).toEqual([
+      "slash:side",
+      "slash:btw",
+      "slash:clear",
+      "slash:browser",
+      "slash:model",
+    ]);
     expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
       "slash:model",
     ]);
+  });
+});
+
+describe("parseBrowserSlashCommand", () => {
+  it("parses /browser with no URL", () => {
+    expect(parseBrowserSlashCommand("/browser")).toEqual({ kind: "open", url: null });
+    expect(parseBrowserSlashCommand("  /browser   ")).toEqual({ kind: "open", url: null });
+  });
+
+  it("preserves explicit http(s) URLs and prepends http:// for localhost, IPv4, and host:port", () => {
+    expect(parseBrowserSlashCommand("/browser http://localhost:3000")).toEqual({
+      kind: "open",
+      url: "http://localhost:3000/",
+    });
+    expect(parseBrowserSlashCommand("/browser localhost:5173")).toEqual({
+      kind: "open",
+      url: "http://localhost:5173/",
+    });
+    expect(parseBrowserSlashCommand("/browser 127.0.0.1:8080/health")).toEqual({
+      kind: "open",
+      url: "http://127.0.0.1:8080/health",
+    });
+    expect(parseBrowserSlashCommand("/browser 192.168.1.40:4000")).toEqual({
+      kind: "open",
+      url: "http://192.168.1.40:4000/",
+    });
+    expect(parseBrowserSlashCommand("/browser dev.internal:4321/ui")).toEqual({
+      kind: "open",
+      url: "http://dev.internal:4321/ui",
+    });
+    expect(parseBrowserSlashCommand("/browser https://example.com")).toEqual({
+      kind: "open",
+      url: "https://example.com/",
+    });
+    expect(parseBrowserSlashCommand("/browser example.com/docs")).toEqual({
+      kind: "open",
+      url: "https://example.com/docs",
+    });
+  });
+
+  it("rejects non-http(s) schemes and malformed URLs without matching other slash commands", () => {
+    expect(parseBrowserSlashCommand("/browser javascript:alert(1)")).toEqual({
+      kind: "invalid",
+      raw: "javascript:alert(1)",
+      reason: "unsupported-scheme",
+    });
+    expect(parseBrowserSlashCommand("/browser file:///etc/passwd")).toEqual({
+      kind: "invalid",
+      raw: "file:///etc/passwd",
+      reason: "unsupported-scheme",
+    });
+    expect(parseBrowserSlashCommand("/browser data:text/html,hi")).toEqual({
+      kind: "invalid",
+      raw: "data:text/html,hi",
+      reason: "unsupported-scheme",
+    });
+    expect(parseBrowserSlashCommand("/browser two words")).toEqual({
+      kind: "invalid",
+      raw: "two words",
+      reason: "invalid-url",
+    });
+    expect(parseBrowserSlashCommand("/btw explain this")).toBeNull();
+    expect(parseBrowserSlashCommand("/browsersync")).toBeNull();
   });
 });

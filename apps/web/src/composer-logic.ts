@@ -26,8 +26,102 @@ import {
 } from "./keybindings";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
+export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "browser";
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
+
+export type ParsedBrowserSlashCommand =
+  | { readonly kind: "open"; readonly url: string | null }
+  | {
+      readonly kind: "invalid";
+      readonly raw: string;
+      readonly reason: "unsupported-scheme" | "invalid-url";
+    };
+
+const BROWSER_COMMAND_PATTERN = /^\/browser(?:\s+([\s\S]*))?$/i;
+const EXPLICIT_SCHEME_PATTERN = /^([a-zA-Z][a-zA-Z0-9+.-]*):(.*)$/;
+const HOST_PORT_PATTERN = /^[^/?#@:]+:\d{1,5}(?:[/?#]|$)/;
+const LOCALHOST_PREFIX_PATTERN = /^localhost(?::\d{1,5})?(?:[/?#]|$)/i;
+const IPV4_PREFIX_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?(?:[/?#]|$)/;
+const BRACKETED_IPV6_PREFIX_PATTERN = /^\[[0-9a-fA-F:]+\](?::\d{1,5})?(?:[/?#]|$)/;
+const BLOCKED_NON_HTTP_SCHEMES = new Set([
+  "javascript",
+  "data",
+  "file",
+  "vbscript",
+  "about",
+  "blob",
+  "mailto",
+  "tel",
+  "ftp",
+  "ftps",
+  "ws",
+  "wss",
+  "chrome",
+  "edge",
+  "view-source",
+]);
+
+function normalizeBrowserSlashUrl(
+  rawUrl: string,
+):
+  | { readonly ok: true; readonly url: string }
+  | { readonly ok: false; readonly reason: "unsupported-scheme" | "invalid-url" } {
+  const trimmed = rawUrl.trim();
+  if (/\s/.test(trimmed)) {
+    return { ok: false, reason: "invalid-url" };
+  }
+
+  let candidate: string;
+  if (/^https?:\/\//i.test(trimmed)) {
+    candidate = trimmed;
+  } else {
+    const schemeMatch = EXPLICIT_SCHEME_PATTERN.exec(trimmed);
+    if (schemeMatch) {
+      const scheme = schemeMatch[1]!.toLowerCase();
+      const remainder = schemeMatch[2] ?? "";
+      if (BLOCKED_NON_HTTP_SCHEMES.has(scheme) || !/^\d{1,5}(?:[/?#]|$)/.test(remainder)) {
+        return { ok: false, reason: "unsupported-scheme" };
+      }
+      candidate = `http://${trimmed}`;
+    } else if (
+      LOCALHOST_PREFIX_PATTERN.test(trimmed) ||
+      IPV4_PREFIX_PATTERN.test(trimmed) ||
+      BRACKETED_IPV6_PREFIX_PATTERN.test(trimmed) ||
+      HOST_PORT_PATTERN.test(trimmed)
+    ) {
+      candidate = `http://${trimmed}`;
+    } else {
+      candidate = `https://${trimmed}`;
+    }
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { ok: false, reason: "unsupported-scheme" };
+    }
+    if (parsed.hostname.length === 0) {
+      return { ok: false, reason: "invalid-url" };
+    }
+    return { ok: true, url: parsed.toString() };
+  } catch {
+    return { ok: false, reason: "invalid-url" };
+  }
+}
+
+export function parseBrowserSlashCommand(text: string): ParsedBrowserSlashCommand | null {
+  const match = BROWSER_COMMAND_PATTERN.exec(text.trim());
+  if (!match) return null;
+  const rawArg = (match[1] ?? "").trim();
+  if (rawArg.length === 0) {
+    return { kind: "open", url: null };
+  }
+  const normalized = normalizeBrowserSlashUrl(rawArg);
+  if (!normalized.ok) {
+    return { kind: "invalid", raw: rawArg, reason: normalized.reason };
+  }
+  return { kind: "open", url: normalized.url };
+}
 
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
