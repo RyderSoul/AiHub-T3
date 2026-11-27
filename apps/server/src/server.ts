@@ -128,6 +128,9 @@ import * as NotificationDispatcher from "./notifications/NotificationDispatcher.
 import * as NotificationService from "./notifications/NotificationService.ts";
 import * as NotificationStore from "./notifications/NotificationStore.ts";
 import * as NotificationHttp from "./notifications/http.ts";
+import * as SwarmBoardStore from "./swarm/SwarmBoardStore.ts";
+import * as SwarmService from "./swarm/SwarmService.ts";
+import * as SwarmHttp from "./swarm/http.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
@@ -885,7 +888,9 @@ const layerNotificationSupport = Layer.effectDiscard(
   Layer.provideMerge(NotificationStore.layer),
 );
 
-const layerRuntimeDependencies = layerNotificationSupport.pipe(
+const layerSwarmSupport = SwarmService.layer.pipe(Layer.provideMerge(SwarmBoardStore.layer));
+
+const layerRuntimeDependencies = Layer.mergeAll(layerNotificationSupport, layerSwarmSupport).pipe(
   Layer.provideMerge(
     layerRuntimeCoreDependencies.pipe(
       Layer.provideMerge(layerUsage),
@@ -940,6 +945,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     LinkThreadHttp.layer,
     NotificationHttp.layer,
+    SwarmHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,

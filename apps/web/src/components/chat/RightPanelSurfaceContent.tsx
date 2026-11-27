@@ -37,6 +37,9 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const SwarmBoardPanel = lazy(() =>
+  import("../swarm/SwarmBoardPanel").then((module) => ({ default: module.SwarmBoardPanel })),
+);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -86,6 +89,12 @@ export function RightPanelSurfaceContent(props: {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
+  readonly swarm?: {
+    readonly projectId?: ProjectId | null | undefined;
+    readonly defaultGoal?: string | null | undefined;
+    readonly hasPersonalAntigravity: boolean;
+    readonly onLaunchAgyCli?: (() => void) | undefined;
+  };
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
@@ -232,6 +241,18 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
+    case "swarm":
+      return (
+        <Suspense fallback={null}>
+          <SwarmBoardPanel
+            threadRef={threadRef}
+            projectId={props.swarm?.projectId ?? null}
+            defaultGoal={props.swarm?.defaultGoal ?? null}
+            hasPersonalAntigravity={props.swarm?.hasPersonalAntigravity ?? false}
+            onLaunchAgyCli={props.swarm?.onLaunchAgyCli}
+          />
+        </Suspense>
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (

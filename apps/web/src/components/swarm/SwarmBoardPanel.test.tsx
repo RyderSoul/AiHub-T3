@@ -1,0 +1,324 @@
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type ServerProvider,
+  type SwarmSnapshot,
+} from "@t3tools/contracts";
+import type { UnifiedSettings } from "@t3tools/contracts/settings";
+import { GTProvider, initializeGT } from "gt-react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import * as sessionState from "~/state/session";
+import { SwarmBoardPanel } from "./SwarmBoardPanel";
+import {
+  basenameWorktreePath,
+  formatSwarmMemberTarget,
+  hasEnabledPersonalAntigravity,
+  swarmBoardMessageKindMeta,
+  swarmMemberStatusMeta,
+  swarmSessionStatusMeta,
+} from "./SwarmBoardPanel.logic";
+import {
+  __setSwarmFetcherForTests,
+  ensureSwarmSession,
+  fetchSwarmByThread,
+  postSwarmMessage,
+  SwarmApiError,
+  updateSwarmStatus,
+} from "./swarmApi";
+
+initializeGT({ defaultLocale: "en", locales: ["en"] });
+
+const TEST_ENV_ID = EnvironmentId.make("environment-1");
+const TEST_PROJECT_ID = ProjectId.make("project-1");
+const TEST_THREAD_ID = ThreadId.make("thread-coordinator");
+const TEST_CHILD_THREAD_ID = ThreadId.make("thread-worker-1");
+
+function makeAntigravityProvider(enabled: boolean): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make("antigravity"),
+    driver: "antigravity",
+    displayName: "Antigravity",
+    enabled,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    models: [],
+    hasChecked: true,
+    supportsConversationRollback: true,
+  } as unknown as ServerProvider;
+}
+
+describe("SwarmBoardPanel.logic", () => {
+  it("detects enabled oauth-personal Antigravity instances and ignores disabled or API-key instances", () => {
+    const personalConfigured = {
+      antigravity: {
+        driver: "antigravity",
+        enabled: true,
+        config: { authMethod: "oauth-personal" },
+      },
+    } as unknown as UnifiedSettings["providerInstances"];
+    expect(hasEnabledPersonalAntigravity({ providerInstances: personalConfigured })).toBe(true);
+
+    const apiKeyConfigured = {
+      "antigravity-api": {
+        driver: "antigravity",
+        enabled: true,
+        config: { authMethod: "gemini-api-key" },
+      },
+    } as unknown as UnifiedSettings["providerInstances"];
+    expect(hasEnabledPersonalAntigravity({ providerInstances: apiKeyConfigured })).toBe(false);
+
+    const disabledPersonal = {
+      antigravity: {
+        driver: "antigravity",
+        enabled: false,
+        config: { authMethod: "oauth-personal" },
+      },
+    } as unknown as UnifiedSettings["providerInstances"];
+    expect(
+      hasEnabledPersonalAntigravity({
+        providerInstances: disabledPersonal,
+        providerStatuses: [makeAntigravityProvider(false)],
+      }),
+    ).toBe(false);
+
+    expect(
+      hasEnabledPersonalAntigravity({
+        providerInstances: {},
+        providerStatuses: [makeAntigravityProvider(true)],
+      }),
+    ).toBe(true);
+  });
+
+  it("formats member targets, worktree basenames, and badge metadata", () => {
+    expect(
+      formatSwarmMemberTarget({
+        id: "m1",
+        swarmId: "s1",
+        roleName: "reviewer",
+        taskId: null,
+        childThreadId: null,
+        providerDriver: "codex",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        authMethod: null,
+        modelSlug: "gpt-5.4",
+        isolationMode: "worktree",
+        worktreePath: "/tmp/repo/.worktrees/reviewer/",
+        status: "working",
+        summary: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toBe("codex · gpt-5.4");
+
+    expect(basenameWorktreePath("/tmp/repo/.worktrees/reviewer/")).toBe("reviewer");
+    expect(basenameWorktreePath(null)).toBeNull();
+    expect(swarmSessionStatusMeta("active").variant).toBe("info");
+    expect(swarmMemberStatusMeta("done").variant).toBe("success");
+    expect(swarmBoardMessageKindMeta("blocker").variant).toBe("error");
+  });
+});
+
+describe("swarmApi", () => {
+  afterEach(() => {
+    __setSwarmFetcherForTests(undefined);
+    vi.restoreAllMocks();
+  });
+
+  it("sends GET, POST, and PATCH requests and decodes responses via Schema codecs", async () => {
+    vi.spyOn(sessionState, "readPreparedConnection").mockReturnValue({
+      environmentId: TEST_ENV_ID,
+      label: "Local",
+      httpBaseUrl: "http://127.0.0.1:3773",
+      socketUrl: "ws://127.0.0.1:3773",
+      httpAuthorization: { _tag: "Bearer", token: "swarm-test-token" },
+      target: { _tag: "PrimaryConnectionTarget" } as never,
+    });
+    const calls: Array<{
+      url: string;
+      method: string;
+      authorization: string | null;
+      body?: string | undefined;
+    }> = [];
+    const sessionJson = {
+      id: "swarm-1",
+      projectId: TEST_PROJECT_ID,
+      coordinatorThreadId: TEST_THREAD_ID,
+      title: "Audit auth",
+      goal: "Verify OAuth isolation",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    __setSwarmFetcherForTests(async (input, init) => {
+      const url =
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url,
+        method,
+        authorization: headers.get("authorization"),
+        body: typeof init?.body === "string" ? init.body : undefined,
+      });
+
+      if (url.includes("/api/swarm/by-thread/")) {
+        return new Response(JSON.stringify({ session: sessionJson, members: [], messages: [] }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith("/api/swarm/sessions")) {
+        return new Response(JSON.stringify(sessionJson), { status: 200 });
+      }
+      if (url.endsWith("/messages")) {
+        return new Response(
+          JSON.stringify({
+            seq: 1,
+            swarmId: "swarm-1",
+            authorRole: "user",
+            authorThreadId: null,
+            kind: "note",
+            targetRole: "reviewer",
+            body: "Check migration 121",
+            createdAt: "2026-01-01T00:01:00.000Z",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ...sessionJson, status: "completed" }), { status: 200 });
+    });
+
+    const snapshot = await fetchSwarmByThread(TEST_ENV_ID, TEST_THREAD_ID);
+    expect(snapshot?.session.id).toBe("swarm-1");
+
+    const ensured = await ensureSwarmSession(TEST_ENV_ID, {
+      projectId: TEST_PROJECT_ID,
+      coordinatorThreadId: TEST_THREAD_ID,
+      goal: "Verify OAuth isolation",
+    });
+    expect(ensured.title).toBe("Audit auth");
+
+    const posted = await postSwarmMessage(TEST_ENV_ID, "swarm-1", {
+      authorRole: "user",
+      kind: "note",
+      targetRole: "reviewer",
+      body: "Check migration 121",
+    });
+    expect(posted.seq).toBe(1);
+
+    const updated = await updateSwarmStatus(TEST_ENV_ID, "swarm-1", { status: "completed" });
+    expect(updated.status).toBe("completed");
+    expect(calls.map((c) => c.method)).toEqual(["GET", "POST", "POST", "PATCH"]);
+    expect(calls.every((c) => c.authorization === "Bearer swarm-test-token")).toBe(true);
+  });
+
+  it("throws SwarmApiError with server message on non-OK HTTP status", async () => {
+    vi.spyOn(sessionState, "readPreparedConnection").mockReturnValue(null);
+    __setSwarmFetcherForTests(async () => {
+      return new Response(
+        JSON.stringify({ error: "invalid_request", message: "Personal OAuth blocked" }),
+        { status: 400 },
+      );
+    });
+
+    await expect(fetchSwarmByThread(TEST_ENV_ID, TEST_THREAD_ID)).rejects.toMatchObject({
+      _tag: "SwarmApiError",
+      status: 400,
+      code: "invalid_request",
+      message: "Personal OAuth blocked",
+    } satisfies Partial<SwarmApiError>);
+  });
+});
+
+describe("SwarmBoardPanel", () => {
+  it("renders personal Antigravity isolation banner with Launch agy CLI action when enabled", () => {
+    const html = renderToStaticMarkup(
+      <GTProvider locale="en" translations={{}}>
+        <SwarmBoardPanel
+          hasPersonalAntigravity={true}
+          initialSnapshot={null}
+          onLaunchAgyCli={() => {}}
+          projectId={TEST_PROJECT_ID}
+          threadRef={{ environmentId: TEST_ENV_ID, threadId: TEST_THREAD_ID }}
+        />
+      </GTProvider>,
+    );
+
+    expect(html).toContain("Swarm Board");
+    expect(html).toContain("Personal Google OAuth isolation active");
+    expect(html).toContain("Launch agy CLI");
+    expect(html).toContain("Initialize Swarm Board");
+  });
+
+  it("renders worker cards with isolation and Open thread button plus chronological board feed", () => {
+    const snapshot: SwarmSnapshot = {
+      session: {
+        id: "swarm-42",
+        projectId: TEST_PROJECT_ID,
+        coordinatorThreadId: TEST_THREAD_ID,
+        title: "Cross-model audit",
+        goal: "Audit server routes and MCP tools",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:05:00.000Z",
+      },
+      members: [
+        {
+          id: "member-1",
+          swarmId: "swarm-42",
+          roleName: "verifier",
+          taskId: null,
+          childThreadId: TEST_CHILD_THREAD_ID,
+          providerDriver: "claudeAgent",
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          authMethod: null,
+          modelSlug: "claude-sonnet-4-5",
+          isolationMode: "worktree",
+          worktreePath: "/tmp/repo/.worktrees/verifier-1",
+          status: "working",
+          summary: "Running Vitest suites",
+          createdAt: "2026-01-01T00:01:00.000Z",
+          updatedAt: "2026-01-01T00:02:00.000Z",
+        },
+      ],
+      messages: [
+        {
+          seq: 1,
+          swarmId: "swarm-42",
+          authorRole: "coordinator",
+          authorThreadId: TEST_THREAD_ID,
+          kind: "plan",
+          targetRole: "verifier",
+          body: "Verify MCP tool schemas",
+          createdAt: "2026-01-01T00:01:30.000Z",
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      <GTProvider locale="en" translations={{}}>
+        <SwarmBoardPanel
+          hasPersonalAntigravity={false}
+          initialSnapshot={snapshot}
+          projectId={TEST_PROJECT_ID}
+          threadRef={{ environmentId: TEST_ENV_ID, threadId: TEST_THREAD_ID }}
+        />
+      </GTProvider>,
+    );
+
+    expect(html).not.toContain("Personal Google OAuth isolation active");
+    expect(html).toContain("Cross-model audit");
+    expect(html).toContain("Audit server routes and MCP tools");
+    expect(html).toContain("verifier");
+    expect(html).toContain("claudeAgent · claude-sonnet-4-5");
+    expect(html).toContain("worktree");
+    expect(html).toContain("Open thread");
+    expect(html).toContain("#1");
+    expect(html).toContain("Verify MCP tool schemas");
+  });
+});

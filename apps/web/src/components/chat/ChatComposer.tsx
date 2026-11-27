@@ -16,6 +16,7 @@ import {
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
+import { ensureSwarmSession } from "../swarm/swarmApi";
 import { openPreviewSession } from "../preview/openPreviewSession";
 import { isPreviewAvailableFor, usePreviewAvailable } from "../../browser/previewRuntime";
 import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver";
@@ -103,8 +104,11 @@ import {
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
   extendReplacementRangeForTrailingSpace,
+  buildSwarmCoordinatorPrompt,
   parseBrowserSlashCommand,
+  parseSwarmSlashCommand,
   type ParsedBrowserSlashCommand,
+  type ParsedSwarmSlashCommand,
   replaceTextRange,
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
@@ -506,6 +510,14 @@ export interface ChatComposerProps {
     e?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
+    directAnnotation?: {
+      annotation: PreviewAnnotationPayload;
+      image: ComposerImageAttachment | null;
+    },
+    detachedOverride?: {
+      readonly prompt: string;
+      readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
+    },
   ) => void;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -2087,7 +2099,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !activePendingProgress && !isEditingQueuedMessage && composerHoldsOnlyText
       ? parseBrowserSlashCommand(prompt)
       : null;
+  const parsedDraftSwarmCommand =
+    !activePendingProgress && !isEditingQueuedMessage && composerHoldsOnlyText
+      ? parseSwarmSlashCommand(prompt)
+      : null;
   const isBrowserCommandDraft = parsedDraftBrowserCommand !== null;
+  const isBareSwarmCommandDraft = parsedDraftSwarmCommand?.kind === "open";
+  const isLocalPanelCommandDraft = isBrowserCommandDraft || isBareSwarmCommandDraft;
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
@@ -2095,10 +2113,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
-  const effectivePrimaryActionSendDisabledReason = isBrowserCommandDraft
+  const effectivePrimaryActionSendDisabledReason = isLocalPanelCommandDraft
     ? null
     : primaryActionSendDisabledReason;
-  const effectivePrimaryActionEnvironmentUnavailable = isBrowserCommandDraft
+  const effectivePrimaryActionEnvironmentUnavailable = isLocalPanelCommandDraft
     ? false
     : primaryActionEnvironmentUnavailable;
   const dictationShortcutLabel = useDictationShortcut({
@@ -2124,6 +2142,104 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const { onUsageLimitsCommand } = props;
+  const executeSwarmSlashCommand = async (
+    parsed: ParsedSwarmSlashCommand,
+    options?: {
+      readonly skipPromptClear?: boolean;
+      readonly dispatchMode?: ComposerDispatchMode;
+      readonly submissionIntent?: ComposerSubmissionIntent;
+    },
+  ) => {
+    const hostRef = rightPanelHostRef(routeThreadRef);
+    if (parsed.kind === "open") {
+      if (!options?.skipPromptClear) {
+        const snapshot = readComposerSnapshot();
+        const cleared = applyPromptReplacement(0, snapshot.value.length, "", {
+          expectedText: snapshot.value,
+          focusEditorAfterReplace: false,
+        });
+        if (cleared) {
+          setComposerHighlightedItemId(null);
+        }
+      }
+      useRightPanelStore.getState().open(hostRef, "swarm");
+      return;
+    }
+
+    const resolvedDispatchMode =
+      options?.dispatchMode ??
+      resolveComposerDispatchMode({
+        running: phase === "running" || phase === "connecting",
+        alternateModifier: false,
+        activeTurnDefault: followUpBehavior,
+        canSteer,
+      });
+    const resolvedSubmissionIntent = options?.submissionIntent ?? "foreground";
+    const capturedSubmissionTarget = submissionTarget;
+    const capturedSend = captureDetachedSend?.() ?? onSend;
+    const capturedSendContext = composerRef.current?.getSendContext() ?? null;
+    const targetThreadId = activeThreadId ?? hostRef.threadId;
+
+    if (!options?.skipPromptClear) {
+      const snapshot = readComposerSnapshot();
+      const cleared = applyPromptReplacement(0, snapshot.value.length, "", {
+        expectedText: snapshot.value,
+        focusEditorAfterReplace: false,
+      });
+      if (cleared) {
+        setComposerHighlightedItemId(null);
+      }
+    }
+
+    useRightPanelStore.getState().open(hostRef, "swarm");
+
+    let swarmId: string | undefined;
+    try {
+      const session = await ensureSwarmSession(environmentId, {
+        projectId: activeProjectId ?? null,
+        coordinatorThreadId: targetThreadId,
+        goal: parsed.goal,
+      });
+      swarmId = session.id;
+    } catch {
+      // Allow coordinator prompt dispatch even if session pre-registration fails.
+    }
+
+    const coordinatorPrompt = buildSwarmCoordinatorPrompt(parsed.goal, swarmId);
+    if (capturedSendContext) {
+      submitComposerDraft({
+        prompt: coordinatorPrompt,
+        submissionTarget: capturedSubmissionTarget,
+        event: undefined,
+        onSend: (sendEvent) => {
+          capturedSend(sendEvent, resolvedDispatchMode, resolvedSubmissionIntent, undefined, {
+            prompt: coordinatorPrompt,
+            sendContext: {
+              ...capturedSendContext,
+              prompt: coordinatorPrompt,
+            },
+          });
+          return true;
+        },
+      });
+      return;
+    }
+
+    const snapshot = readComposerSnapshot();
+    applyPromptReplacement(0, snapshot.value.length, coordinatorPrompt, {
+      expectedText: snapshot.value,
+      focusEditorAfterReplace: false,
+    });
+    submitComposerDraft({
+      prompt: coordinatorPrompt,
+      submissionTarget: capturedSubmissionTarget,
+      event: undefined,
+      onSend: (sendEvent) => {
+        capturedSend(sendEvent, resolvedDispatchMode, resolvedSubmissionIntent);
+        return true;
+      },
+    });
+  };
   const executeBrowserSlashCommand = async (
     parsed: ParsedBrowserSlashCommand,
     options?: { readonly skipPromptClear?: boolean },
@@ -2253,6 +2369,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (applied) {
           setComposerHighlightedItemId(null);
           void executeBrowserSlashCommand({ kind: "open", url: null }, { skipPromptClear: true });
+        }
+        return;
+      }
+      if (item.command === "swarm") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          focusEditorAfterReplace: false,
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          void executeSwarmSlashCommand({ kind: "open" }, { skipPromptClear: true });
         }
         return;
       }
@@ -2529,6 +2656,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       void executeBrowserSlashCommand(liveBrowserCommand);
       return true;
     }
+    const liveSwarmCommand =
+      !activePendingProgress && !isEditingQueuedMessage && composerHoldsOnlyText
+        ? parseSwarmSlashCommand(promptRef.current)
+        : null;
+    if (liveSwarmCommand?.kind === "open") {
+      event?.preventDefault();
+      void executeSwarmSlashCommand(liveSwarmCommand);
+      return true;
+    }
     if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
       return false;
@@ -2554,6 +2690,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         description: gt("Send again once its chip resolves."),
       });
       return false;
+    }
+    if (liveSwarmCommand?.kind === "start") {
+      event?.preventDefault();
+      void executeSwarmSlashCommand(liveSwarmCommand, {
+        ...(dispatchMode !== undefined ? { dispatchMode } : {}),
+        ...(submissionIntent !== undefined ? { submissionIntent } : {}),
+      });
+      return true;
     }
     // An empty draft has nothing to send; Enter does what the Resume thread button does.
     if (showResumeAction && !activePendingProgress && promptRef.current.trim().length === 0) {
@@ -2907,7 +3051,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       usageLimits: props.onUsageLimitsCommand !== undefined,
       codexFeedback: selectedProvider === "codex" && multipleModelSelections === null,
       freshSession: props.onFreshSession !== undefined,
-    }) || isBrowserCommandDraft;
+    }) || isLocalPanelCommandDraft;
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
         {

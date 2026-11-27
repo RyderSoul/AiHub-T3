@@ -287,6 +287,13 @@ export function useComposerMenuItems({
           label: "/browser",
           description: gt("Open built-in browser preview ([url])"),
         },
+        {
+          id: "slash:swarm",
+          type: "slash-command",
+          command: "swarm",
+          label: "/swarm",
+          description: gt("Open swarm board or run cross-model workers ([goal])"),
+        },
         ...(freshSessionAvailable
           ? ([
               {

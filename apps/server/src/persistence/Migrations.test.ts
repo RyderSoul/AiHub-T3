@@ -268,5 +268,29 @@ it.effect("registers every migration file", () =>
       files.toSorted(([a], [b]) => a - b),
       migrationManifest,
     );
+    assert.isTrue(
+      migrationManifest.some(([id, name]) => id === 121 && name === "CrossModelSwarmBoard"),
+    );
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("creates cross-model swarm tables and indexes in 121_CrossModelSwarmBoard", () =>
+  Effect.gen(function* () {
+    const applied = yield* runMigrations();
+    assert.isTrue(applied.some(([id, name]) => id === 121 && name === "CrossModelSwarmBoard"));
+    assert.deepStrictEqual(yield* runMigrations(), []);
+    const sql = yield* SqlClient.SqlClient;
+    const tables = yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'swarm_%' ORDER BY name
+    `;
+    assert.deepStrictEqual(
+      tables.map((row) => row.name),
+      ["swarm_board_messages", "swarm_members", "swarm_sessions"],
+    );
+    const indexes = yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_swarm_%' ORDER BY name
+    `;
+    assert.isTrue(indexes.some((row) => row.name === "idx_swarm_sessions_coordinator_thread_id"));
+    assert.isTrue(indexes.some((row) => row.name === "idx_swarm_board_messages_swarm_seq"));
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

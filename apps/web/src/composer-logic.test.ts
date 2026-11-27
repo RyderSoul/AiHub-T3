@@ -14,6 +14,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildSwarmCoordinatorPrompt,
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
@@ -24,6 +25,7 @@ import {
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
   parseBrowserSlashCommand,
+  parseSwarmSlashCommand,
   replaceTextRange,
 } from "./composer-logic";
 import { slashCommandItemsForPromptPosition } from "./components/chat/composerSlashCommandSearch";
@@ -614,18 +616,21 @@ describe("extendReplacementRangeForTrailingSpace", () => {
 
 describe("side chat slash commands", () => {
   it("are not offered after the start of a message", () => {
-    const items = (["side", "btw", "clear", "browser", "model"] as const).map((command) => ({
-      id: `slash:${command}`,
-      type: "slash-command" as const,
-      command,
-      label: `/${command}`,
-      description: "",
-    }));
+    const items = (["side", "btw", "clear", "browser", "swarm", "model"] as const).map(
+      (command) => ({
+        id: `slash:${command}`,
+        type: "slash-command" as const,
+        command,
+        label: `/${command}`,
+        description: "",
+      }),
+    );
     expect(slashCommandItemsForPromptPosition(items, true).map((item) => item.id)).toEqual([
       "slash:side",
       "slash:btw",
       "slash:clear",
       "slash:browser",
+      "slash:swarm",
       "slash:model",
     ]);
     expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
@@ -694,5 +699,41 @@ describe("parseBrowserSlashCommand", () => {
     });
     expect(parseBrowserSlashCommand("/btw explain this")).toBeNull();
     expect(parseBrowserSlashCommand("/browsersync")).toBeNull();
+  });
+});
+
+describe("parseSwarmSlashCommand", () => {
+  it("parses bare /swarm as opening the Swarm Board", () => {
+    expect(parseSwarmSlashCommand("/swarm")).toEqual({ kind: "open" });
+    expect(parseSwarmSlashCommand("  /SWARM  ")).toEqual({ kind: "open" });
+  });
+
+  it("parses /swarm <goal> preserving multiline task text", () => {
+    expect(parseSwarmSlashCommand("/swarm audit auth and run tests")).toEqual({
+      kind: "start",
+      goal: "audit auth and run tests",
+    });
+    expect(parseSwarmSlashCommand("/swarm   line 1\nline 2  ")).toEqual({
+      kind: "start",
+      goal: "line 1\nline 2",
+    });
+  });
+
+  it("ignores non-matching commands", () => {
+    expect(parseSwarmSlashCommand("/swarms")).toBeNull();
+    expect(parseSwarmSlashCommand("run /swarm later")).toBeNull();
+  });
+});
+
+describe("buildSwarmCoordinatorPrompt", () => {
+  it("includes the goal, optional swarmId, and clean-room swarm MCP guidance", () => {
+    const prompt = buildSwarmCoordinatorPrompt("Verify payments module", "swarm-123");
+    expect(prompt).toContain("[Cross-Model Swarm · swarm-123]");
+    expect(prompt).toContain("Goal: Verify payments module");
+    expect(prompt).toContain("orchestrator_capabilities");
+    expect(prompt).toContain("swarm_spawn_worker");
+    expect(prompt).toContain("oauth-personal");
+    expect(prompt).toContain("swarm_board_read");
+    expect(prompt).toContain("swarm_board_post");
   });
 });

@@ -521,6 +521,50 @@ export const hardPurgeThreadRows = Effect.fn("ProjectionMaintenance.hardPurgeThr
           "mcp_app_model_context",
           sql`DELETE FROM mcp_app_model_context WHERE thread_id = ${threadId} RETURNING 1 AS d`,
         );
+
+        const coordinatorSwarmIds = tables.has("swarm_sessions")
+          ? (yield* sql<{ readonly id: string }>`
+              SELECT id FROM swarm_sessions WHERE coordinator_thread_id = ${threadId}
+            `).map((row) => row.id)
+          : [];
+        if (tables.has("swarm_board_messages")) {
+          yield* runDelete(
+            "swarm_board_messages",
+            coordinatorSwarmIds.length > 0
+              ? sql`
+                  DELETE FROM swarm_board_messages
+                  WHERE author_thread_id = ${threadId} OR swarm_id IN ${sql.in(coordinatorSwarmIds)}
+                  RETURNING 1 AS d
+                `
+              : sql`
+                  DELETE FROM swarm_board_messages
+                  WHERE author_thread_id = ${threadId}
+                  RETURNING 1 AS d
+                `,
+          );
+        }
+        if (tables.has("swarm_members")) {
+          yield* runDelete(
+            "swarm_members",
+            coordinatorSwarmIds.length > 0
+              ? sql`
+                  DELETE FROM swarm_members
+                  WHERE child_thread_id = ${threadId} OR swarm_id IN ${sql.in(coordinatorSwarmIds)}
+                  RETURNING 1 AS d
+                `
+              : sql`
+                  DELETE FROM swarm_members
+                  WHERE child_thread_id = ${threadId}
+                  RETURNING 1 AS d
+                `,
+          );
+        }
+        if (tables.has("swarm_sessions")) {
+          yield* runDelete(
+            "swarm_sessions",
+            sql`DELETE FROM swarm_sessions WHERE coordinator_thread_id = ${threadId} RETURNING 1 AS d`,
+          );
+        }
         if (tables.has("scheduled_tasks")) {
           for (const webhookChild of [
             "scheduled_task_webhook_deliveries",

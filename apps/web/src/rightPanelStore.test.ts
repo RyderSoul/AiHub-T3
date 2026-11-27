@@ -1393,4 +1393,42 @@ describe("rightPanelStore", () => {
     expect(surfaceIds()).toEqual(["browser:tab-a", "terminal:term-1", "diff", "browser:tab-b"]);
     expect(store.getUserActionRevision(refA)).toBe(revision);
   });
+
+  it("opens, persists, closes, and reopens the singleton swarm surface and supports openThread", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "swarm");
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: "swarm",
+      surfaces: [{ id: "swarm", kind: "swarm" }],
+    });
+
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "swarm",
+          surfaces: [{ id: "swarm", kind: "swarm" }],
+        },
+      },
+    });
+    expect(migrated.byThreadKey["env-1:thread-A"]).toEqual({
+      isOpen: true,
+      activeSurfaceId: "swarm",
+      surfaces: [{ id: "swarm", kind: "swarm" }],
+    });
+
+    const childThreadId = ThreadId.make("thread-worker-1");
+    store.openThread(refA, childThreadId);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).activeSurfaceId,
+    ).toBe(`thread:${childThreadId}`);
+
+    store.closeSurface(refA, "swarm");
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.some(
+        (surface) => surface.kind === "swarm",
+      ),
+    ).toBe(false);
+  });
 });

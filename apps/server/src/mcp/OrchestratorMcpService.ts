@@ -1,6 +1,4 @@
 import {
-  AntigravityAuthMethod,
-  AntigravitySettings,
   CommandId,
   type RunId,
   idleCompactionOf,
@@ -144,6 +142,13 @@ import {
   taskPrompt,
 } from "./delegatedTaskModes.ts";
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
+import {
+  ANTIGRAVITY_PERSONAL_CAPABILITY_RISK_NOTICE,
+  ANTIGRAVITY_PERSONAL_DELEGATION_WARNING,
+  ANTIGRAVITY_PERSONAL_FANOUT_ERROR,
+  isPersonalAntigravityInstance,
+  resolveAntigravityAuthMethod,
+} from "./antigravityGuard.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -425,68 +430,6 @@ const advertisedModel = (provider: ServerProvider, model: string) =>
   provider.models.find((candidate) =>
     candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
   );
-
-const ANTIGRAVITY_PERSONAL_CAPABILITY_RISK_NOTICE =
-  "Personal OAuth Antigravity instance: do not schedule multi-agent fan-out or concurrent delegated tasks here to protect account safety (concurrency > 1 is blocked). Prefer codex, claudeAgent, or an Antigravity instance configured with Gemini API key, Vertex AI / Agent Platform, or Gemini Enterprise.";
-
-const ANTIGRAVITY_PERSONAL_FANOUT_ERROR =
-  "Multi-agent fan-out is disabled on personal OAuth Antigravity instances to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance.";
-
-const ANTIGRAVITY_PERSONAL_DELEGATION_WARNING =
-  "Running a single delegated task on a personal OAuth Antigravity instance. Concurrent fan-out is blocked to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance for multi-agent workflows.";
-
-const decodeAntigravitySettings = Schema.decodeUnknownOption(AntigravitySettings);
-const isAntigravityAuthMethod = Schema.is(AntigravityAuthMethod);
-
-function resolveAntigravityAuthMethodFromConfig(
-  rawConfig: unknown,
-  authType?: string,
-): AntigravityAuthMethod {
-  const hasExplicitAuthMethod =
-    rawConfig !== null &&
-    typeof rawConfig === "object" &&
-    "authMethod" in rawConfig &&
-    rawConfig.authMethod !== undefined;
-  if (hasExplicitAuthMethod) {
-    const decoded = decodeAntigravitySettings(rawConfig);
-    if (Option.isSome(decoded)) return decoded.value.authMethod;
-  }
-  if (isAntigravityAuthMethod(authType)) {
-    return authType;
-  }
-  if (rawConfig !== undefined) {
-    const decoded = decodeAntigravitySettings(rawConfig);
-    if (Option.isSome(decoded)) return decoded.value.authMethod;
-  }
-  return "oauth-personal";
-}
-
-function resolveAntigravityAuthMethod(
-  provider: Pick<ServerProvider, "instanceId" | "driver" | "auth">,
-  settings: Pick<ServerSettingsContract, "providerInstances">,
-): AntigravityAuthMethod | null {
-  if (provider.driver !== "antigravity") return null;
-  return resolveAntigravityAuthMethodFromConfig(
-    settings.providerInstances?.[provider.instanceId]?.config,
-    provider.auth.type,
-  );
-}
-
-function isPersonalAntigravityInstance(
-  instanceId: ServerProvider["instanceId"],
-  driver: ServerProvider["driver"] | undefined,
-  providers: ReadonlyArray<ServerProvider>,
-  settings: Pick<ServerSettingsContract, "providerInstances">,
-): boolean {
-  const provider = providers.find((candidate) => candidate.instanceId === instanceId);
-  if (provider !== undefined) {
-    return resolveAntigravityAuthMethod(provider, settings) === "oauth-personal";
-  }
-  const configured = settings.providerInstances?.[instanceId];
-  const resolvedDriver = driver ?? configured?.driver;
-  if (resolvedDriver !== "antigravity") return false;
-  return resolveAntigravityAuthMethodFromConfig(configured?.config) === "oauth-personal";
-}
 
 /** Antigravity 1.3 IDs append the thinking level (`gemini-3.8-flash-high`); the agent still accepts them. */
 function antigravitySuffixedModel(provider: ServerProvider, model: string) {
