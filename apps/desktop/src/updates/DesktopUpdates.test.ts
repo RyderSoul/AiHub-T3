@@ -13,37 +13,40 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
 import { makeHarness } from "./updatesTestHarness.ts";
 
 describe("DesktopUpdates", () => {
-  it.effect("permanently disables automatic updates, listeners, feeds, and background pollers", () => {
-    const harness = makeHarness({
-      platform: "linux",
-      packageType: "deb\n",
-      env: { T3CODE_DESKTOP_MOCK_UPDATES: "true" },
-    });
+  it.effect(
+    "permanently disables automatic updates, listeners, feeds, and background pollers",
+    () => {
+      const harness = makeHarness({
+        platform: "linux",
+        packageType: "deb\n",
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "true" },
+      });
 
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        const desktopState = yield* DesktopState.DesktopState;
-        yield* updates.configure;
-        yield* TestClock.adjust(Duration.hours(10));
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
+          yield* TestClock.adjust(Duration.hours(10));
 
-        const state = yield* updates.getState;
-        assert.equal(state.enabled, false);
-        assert.equal(state.status, "disabled");
-        assert.equal(state.message, "Automatic updates are disabled in this fork.");
-        assert.deepEqual(
-          yield* updates.disabledReason,
-          Option.some("Automatic updates are disabled in this fork."),
-        );
-        assert.isFalse(yield* Ref.get(desktopState.canInstallUpdates));
-        assert.equal(harness.listenerCount(), 0);
-        assert.deepEqual(harness.feedUrls(), []);
-        assert.equal(harness.checkCount(), 0);
-        assert.equal(harness.downloadCount(), 0);
-        assert.equal(harness.quitAndInstalls(), 0);
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
+          const state = yield* updates.getState;
+          assert.equal(state.enabled, false);
+          assert.equal(state.status, "disabled");
+          assert.equal(state.message, "Automatic updates are disabled in this fork.");
+          assert.deepEqual(
+            yield* updates.disabledReason,
+            Option.some("Automatic updates are disabled in this fork."),
+          );
+          assert.isFalse(yield* Ref.get(desktopState.canInstallUpdates));
+          assert.equal(harness.listenerCount(), 0);
+          assert.deepEqual(harness.feedUrls(), []);
+          assert.equal(harness.checkCount(), 0);
+          assert.equal(harness.downloadCount(), 0);
+          assert.equal(harness.quitAndInstalls(), 0);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect("keeps updates disabled across check, download, install, and channel switches", () => {
     const harness = makeHarness();
@@ -157,27 +160,30 @@ describe("DesktopUpdates under a managed policy", () => {
     ...policy,
   });
 
-  it.effect("stays disabled with zero feed configuration even when a policy configures a mirror", () => {
-    const harness = makeHarness({
-      policy: managed({ feedUrl: "https://updates.example.com/t3code" }),
-    });
+  it.effect(
+    "stays disabled with zero feed configuration even when a policy configures a mirror",
+    () => {
+      const harness = makeHarness({
+        policy: managed({ feedUrl: "https://updates.example.com/t3code" }),
+      });
 
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
-        yield* TestClock.adjust("10 minutes");
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* TestClock.adjust("10 minutes");
 
-        const state = yield* updates.getState;
-        assert.equal(state.status, "disabled");
-        assert.equal(state.message, "Automatic updates are disabled in this fork.");
-        assert.isFalse((yield* updates.check("menu")).checked);
-        assert.deepEqual(harness.feedUrls(), []);
-        assert.equal(harness.checkCount(), 0);
-        assert.equal(harness.listenerCount(), 0);
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
+          const state = yield* updates.getState;
+          assert.equal(state.status, "disabled");
+          assert.equal(state.message, "Automatic updates are disabled in this fork.");
+          assert.isFalse((yield* updates.check("menu")).checked);
+          assert.deepEqual(harness.feedUrls(), []);
+          assert.equal(harness.checkCount(), 0);
+          assert.equal(harness.listenerCount(), 0);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect("still enforces managed nightly channel restrictions", () => {
     const harness = makeHarness({ policy: managed({ allowNightly: false }) });

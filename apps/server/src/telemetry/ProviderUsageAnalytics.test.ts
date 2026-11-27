@@ -101,34 +101,32 @@ const settled = (runId: string, childrenRunning = false) => ({
 });
 
 describe("provider usage reporting", () => {
-  it.effect(
-    "is a strict no-op layer with zero telemetry dependencies",
-    () =>
-      Effect.gen(function* () {
-        const analytics = yield* ProviderTurnAnalytics;
-        const root = context("run-a", "initial");
-        yield* analytics.runStarted({ runId: RunId.make("run-a"), driver: "codex", context: root });
-        yield* analytics.turnCompleted({
-          driver: "codex",
-          context: root,
-          providerTurn: turn("root", complete(100, 10, { models: ["gpt-6-sol"] })),
-        });
-        yield* analytics.runSettled(settled("run-a"));
+  it.effect("is a strict no-op layer with zero telemetry dependencies", () =>
+    Effect.gen(function* () {
+      const analytics = yield* ProviderTurnAnalytics;
+      const root = context("run-a", "initial");
+      yield* analytics.runStarted({ runId: RunId.make("run-a"), driver: "codex", context: root });
+      yield* analytics.turnCompleted({
+        driver: "codex",
+        context: root,
+        providerTurn: turn("root", complete(100, 10, { models: ["gpt-6-sol"] })),
+      });
+      yield* analytics.runSettled(settled("run-a"));
 
-        const ledger = new RequestUsageLedger();
-        ledger.start(RunId.make("run-a"), "codex", root);
-        ledger.add({
-          driver: "codex",
-          context: root,
-          providerTurn: turn("root", complete(100, 10, { models: ["gpt-6-sol"] })),
-        });
-        expect(ledger.settle(settled("run-a"), label)).toMatchObject({
-          provider: "codex",
-          inputTokens: 100,
-          outputTokens: 10,
-          usageStatus: "complete",
-        });
-      }).pipe(Effect.provide(layer)),
+      const ledger = new RequestUsageLedger();
+      ledger.start(RunId.make("run-a"), "codex", root);
+      ledger.add({
+        driver: "codex",
+        context: root,
+        providerTurn: turn("root", complete(100, 10, { models: ["gpt-6-sol"] })),
+      });
+      expect(ledger.settle(settled("run-a"), label)).toMatchObject({
+        provider: "codex",
+        inputTokens: 100,
+        outputTokens: 10,
+        usageStatus: "complete",
+      });
+    }).pipe(Effect.provide(layer)),
   );
 
   it("keeps a request partial when its start, a steered segment, or a counter is missing", () => {

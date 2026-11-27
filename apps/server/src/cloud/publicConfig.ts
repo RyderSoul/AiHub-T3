@@ -76,7 +76,11 @@ const buildTimeRelayClientTracing = {
 export function resolveRelayClientTracingConfig(
   _env: Readonly<Record<string, string | undefined>> = process.env,
   _fallback = buildTimeRelayClientTracing,
-): { readonly tracesUrl: string; readonly tracesDataset: string; readonly tracesToken: string } | null {
+): {
+  readonly tracesUrl: string;
+  readonly tracesDataset: string;
+  readonly tracesToken: string;
+} | null {
   return null;
 }
 

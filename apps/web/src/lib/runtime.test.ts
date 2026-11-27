@@ -105,7 +105,7 @@ describe("web runtime relay telemetry policy", () => {
           },
         }),
       );
-    await freshRuntime.runPromise(Effect.void.pipe(Effect.withSpan("user.work")));
+      await freshRuntime.runPromise(Effect.void.pipe(Effect.withSpan("user.work")));
       expect(userSpans).toEqual(["user.work"]);
     } finally {
       setDelegate(null);

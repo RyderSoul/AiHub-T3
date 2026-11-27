@@ -3012,7 +3012,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     if (buildConfig.publish) {
       buildConfig.appImage = {
         artifactName:
-          updateChannel === "nightly" ? "AiHub-T3-Nightly-${arch}.${ext}" : "AiHub-T3-${arch}.${ext}",
+          updateChannel === "nightly"
+            ? "AiHub-T3-Nightly-${arch}.${ext}"
+            : "AiHub-T3-${arch}.${ext}",
       };
     }
     buildConfig.deb = {

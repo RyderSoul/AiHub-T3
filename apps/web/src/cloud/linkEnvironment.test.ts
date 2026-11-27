@@ -240,29 +240,31 @@ describe("web cloud link environment client", () => {
     }),
   );
 
-  it.effect("disconnects locally without contacting T3 Connect when cloud relay config is disabled", () =>
-    Effect.gen(function* () {
-      const fetchMock = vi.fn((_input: RequestInfo | URL) =>
-        Promise.resolve(Response.json({ ok: true, endpointRuntimeStatus: null })),
-      );
-      vi.stubGlobal("fetch", fetchMock);
-      vi.stubGlobal("window", {
-        location: { origin: "t3code://app" },
-        desktopBridge: {
-          getLocalEnvironmentBearerToken: vi.fn().mockResolvedValue("desktop-bearer-token"),
-        } as unknown as DesktopBridge,
-      });
+  it.effect(
+    "disconnects locally without contacting T3 Connect when cloud relay config is disabled",
+    () =>
+      Effect.gen(function* () {
+        const fetchMock = vi.fn((_input: RequestInfo | URL) =>
+          Promise.resolve(Response.json({ ok: true, endpointRuntimeStatus: null })),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        vi.stubGlobal("window", {
+          location: { origin: "t3code://app" },
+          desktopBridge: {
+            getLocalEnvironmentBearerToken: vi.fn().mockResolvedValue("desktop-bearer-token"),
+          } as unknown as DesktopBridge,
+        });
 
-      yield* withServices(
-        unlinkEnvironmentFromCloud({
-          target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
-          clerkToken: "clerk-token",
-        }),
-      );
+        yield* withServices(
+          unlinkEnvironmentFromCloud({
+            target: { environmentId: EnvironmentId.make(TARGET.environmentId) },
+            clerkToken: "clerk-token",
+          }),
+        );
 
-      expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
-        "http://127.0.0.1:3000/api/connect/unlink",
-      ]);
-    }),
+        expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual([
+          "http://127.0.0.1:3000/api/connect/unlink",
+        ]);
+      }),
   );
 });

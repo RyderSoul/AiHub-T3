@@ -71,9 +71,7 @@ export const layer = Layer.unwrap(
     );
 
     return layerOtelWarnings.pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(ServerLogger.layer, layerTraceReferences, layerTracer),
-      ),
+      Layer.provideMerge(Layer.mergeAll(ServerLogger.layer, layerTraceReferences, layerTracer)),
       Layer.provide(
         OtelEnvironment.layerResourceAttributes(config.otelEnvironment.resourceAttributes),
       ),

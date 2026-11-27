@@ -10,7 +10,7 @@ import type { ConnectionCatalogEntry } from "./catalog.ts";
 import { mapRemoteEnvironmentError } from "./errors.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
 
-export const DEFAULT_HEALTH_PROBE_TIMEOUT_MS = 6_000;
+const DEFAULT_HEALTH_PROBE_TIMEOUT_MS = 6_000;
 
 export interface EnvironmentHealthProbeSuccess {
   readonly ok: true;

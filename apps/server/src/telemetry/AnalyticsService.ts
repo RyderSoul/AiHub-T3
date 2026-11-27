@@ -49,7 +49,7 @@ export class AnalyticsService extends Context.Service<
 >()("t3/telemetry/AnalyticsService") {}
 
 /** Telemetry is permanently disabled in this fork; returns a strict local no-op service. */
-export const make = Effect.succeed(
+const make = Effect.succeed(
   AnalyticsService.of({
     record: Effect.fn("AnalyticsService.record")(() => Effect.succeed(false)),
     flush: Effect.void,

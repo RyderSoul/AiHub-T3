@@ -138,7 +138,9 @@ it.effect("does not fall back to public npm when npm is not installed", () =>
       () => Effect.die("npm is not installed"),
       HttpClient.make((request) => {
         urls.push(request.url);
-        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 })));
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 })),
+        );
       }),
       false,
     );

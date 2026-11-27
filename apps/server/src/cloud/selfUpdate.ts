@@ -129,7 +129,11 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
 
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
-  )(function* (_input, _reportProgress = () => Effect.void, _onHandoffAccepted = () => Effect.void) {
+  )(function* (
+    _input,
+    _reportProgress = () => Effect.void,
+    _onHandoffAccepted = () => Effect.void,
+  ) {
     return yield* failWith("Automatic updates are disabled in this fork.");
   });
 

@@ -2012,70 +2012,72 @@ it.effect.skipIf(!symlinksSupported)("preserves relative links when replacing di
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("allows Cargo-free macOS desktop preflight, staging, and build config without resource-monitor", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const stageResourcesDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-no-cargo-" });
-    const staleMonitorDir = path.join(stageResourcesDir, "resource-monitor");
-    yield* fs.makeDirectory(staleMonitorDir, { recursive: true });
-    yield* fs.writeFileString(path.join(staleMonitorDir, "stale"), "remove-me");
+it.effect(
+  "allows Cargo-free macOS desktop preflight, staging, and build config without resource-monitor",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stageResourcesDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-no-cargo-" });
+      const staleMonitorDir = path.join(stageResourcesDir, "resource-monitor");
+      yield* fs.makeDirectory(staleMonitorDir, { recursive: true });
+      yield* fs.writeFileString(path.join(staleMonitorDir, "stale"), "remove-me");
 
-    const noCargoSpawner = Layer.succeed(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make((command) => {
-        const childProcess = command as unknown as { readonly command: string };
-        return Effect.succeed(mockProcess(childProcess.command === "cargo" ? 1 : 0));
-      }),
-    );
+      const noCargoSpawner = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          const childProcess = command as unknown as { readonly command: string };
+          return Effect.succeed(mockProcess(childProcess.command === "cargo" ? 1 : 0));
+        }),
+      );
 
-    yield* preflightMacDesktopBuild("arm64").pipe(Effect.provide(noCargoSpawner));
+      yield* preflightMacDesktopBuild("arm64").pipe(Effect.provide(noCargoSpawner));
 
-    const stagedWithoutCargo = yield* stageResourceMonitor({
-      repoRoot: stageResourcesDir,
-      stageResourcesDir,
-      platform: "mac",
-      arch: "arm64",
-      verbose: false,
-    }).pipe(Effect.provide(noCargoSpawner));
-    assert.isFalse(stagedWithoutCargo);
-    assert.isFalse(yield* fs.exists(staleMonitorDir));
+      const stagedWithoutCargo = yield* stageResourceMonitor({
+        repoRoot: stageResourcesDir,
+        stageResourcesDir,
+        platform: "mac",
+        arch: "arm64",
+        verbose: false,
+      }).pipe(Effect.provide(noCargoSpawner));
+      assert.isFalse(stagedWithoutCargo);
+      assert.isFalse(yield* fs.exists(staleMonitorDir));
 
-    const stagedWhenSkipped = yield* stageResourceMonitor({
-      repoRoot: stageResourcesDir,
-      stageResourcesDir,
-      platform: "mac",
-      arch: "arm64",
-      verbose: false,
-    }).pipe(
-      Effect.provide(
-        Layer.merge(
-          noCargoSpawner,
-          ConfigProvider.layer(
-            ConfigProvider.fromEnv({ env: { T3CODE_SKIP_RESOURCE_MONITOR: "true" } }),
+      const stagedWhenSkipped = yield* stageResourceMonitor({
+        repoRoot: stageResourcesDir,
+        stageResourcesDir,
+        platform: "mac",
+        arch: "arm64",
+        verbose: false,
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            noCargoSpawner,
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { T3CODE_SKIP_RESOURCE_MONITOR: "true" } }),
+            ),
           ),
         ),
-      ),
-    );
-    assert.isFalse(stagedWhenSkipped);
+      );
+      assert.isFalse(stagedWhenSkipped);
 
-    const buildConfig = yield* createBuildConfig(
-      "mac",
-      "dmg",
-      "0.1.0",
-      false,
-      false,
-      undefined,
-      undefined,
-      false,
-      "arm64",
-      stagedWithoutCargo,
-    );
-    assert.equal(buildConfig.productName, "AiHub-T3");
-    assert.equal(buildConfig.artifactName, "AiHub-T3-${version}-${arch}.${ext}");
-    const extraResources = buildConfig.extraResources as ReadonlyArray<{ readonly to: string }>;
-    assert.isFalse(extraResources.some((entry) => entry.to === "resource-monitor"));
-    assert.isTrue(extraResources.some((entry) => entry.to === "node_modules/@cursor"));
-    assert.isTrue(extraResources.some((entry) => entry.to === "apple-speech"));
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+      const buildConfig = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.0",
+        false,
+        false,
+        undefined,
+        undefined,
+        false,
+        "arm64",
+        stagedWithoutCargo,
+      );
+      assert.equal(buildConfig.productName, "AiHub-T3");
+      assert.equal(buildConfig.artifactName, "AiHub-T3-${version}-${arch}.${ext}");
+      const extraResources = buildConfig.extraResources as ReadonlyArray<{ readonly to: string }>;
+      assert.isFalse(extraResources.some((entry) => entry.to === "resource-monitor"));
+      assert.isTrue(extraResources.some((entry) => entry.to === "node_modules/@cursor"));
+      assert.isTrue(extraResources.some((entry) => entry.to === "apple-speech"));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

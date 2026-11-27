@@ -81,7 +81,7 @@ export class ElectronUpdater extends Context.Service<
 >()("@t3tools/desktop/electron/ElectronUpdater") {}
 
 /** Automatic updates are permanently disabled in this fork; strict local no-op stub. */
-export const make = ElectronUpdater.of({
+const make = ElectronUpdater.of({
   setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function* () {}),
   setAutoDownload: Effect.fn("ElectronUpdater.setAutoDownload")(function* () {}),
   setAutoInstallOnAppQuit: Effect.fn("ElectronUpdater.setAutoInstallOnAppQuit")(function* () {}),

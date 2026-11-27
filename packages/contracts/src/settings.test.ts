@@ -12,6 +12,7 @@ import {
   ClientSettingsPatch,
   ClientServerSettingsPatch,
   ClaudeSettings,
+  DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
@@ -132,6 +133,15 @@ describe("storage cleanup settings", () => {
 describe("ClientSettings terminal close confirmation", () => {
   it("keeps confirmation enabled for settings without a saved preference", () => {
     expect(decodeClientSettings({}).confirmTerminalClose).toBe(true);
+  });
+});
+
+describe("ClientSettings default UI language", () => {
+  it("defaults language to Simplified Chinese (zh) while allowing en and system", () => {
+    expect(DEFAULT_CLIENT_SETTINGS.language).toBe("zh");
+    expect(decodeClientSettings({}).language).toBe("zh");
+    expect(decodeClientSettings({ language: "en" }).language).toBe("en");
+    expect(decodeClientSettings({ language: "system" }).language).toBe("system");
   });
 });
 

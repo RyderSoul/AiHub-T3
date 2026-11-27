@@ -9,7 +9,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 
-export function clearDeletedThreadPanelState(ref: ScopedThreadRef): void {
+function clearDeletedThreadPanelState(ref: ScopedThreadRef): void {
   clearThreadPreviewState(ref);
   useRightPanelStore.getState().removeThread(ref);
   useDiffPanelStore.getState().removeThread(ref);
