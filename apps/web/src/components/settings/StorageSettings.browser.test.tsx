@@ -154,14 +154,33 @@ const deleteButton = (container: HTMLElement) =>
     (button) => button.textContent === "Delete now",
   )!;
 
-it("keeps cleanup disabled when settled retention and all other rules are off", async () => {
+it("keeps manual cleanup enabled when automatic rules are off and shows reclaimed summary", async () => {
   setup();
+  state.run.mockResolvedValueOnce({
+    _tag: "Success",
+    value: {
+      counts: { removed: 2, kept: 0, failed: 0 },
+      bytesFreed: 4096,
+      entries: [],
+    },
+  });
   await using screen = await render(panel());
   const button = deleteButton(screen.container);
 
-  expect(button.disabled).toBe(true);
+  expect(button.disabled).toBe(false);
+  expect(screen.container.textContent).toContain(
+    "Sweep orphan worktrees and purge leftover deleted data.",
+  );
   await act(async () => button.click());
-  expect(state.run).not.toHaveBeenCalled();
+  expect(state.run).toHaveBeenCalledTimes(2);
+  const { toastManager } = await import("../ui/toast");
+  expect(toastManager.add).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "success",
+      title: "Cleanup complete",
+      description: expect.stringContaining("2 removed"),
+    }),
+  );
 });
 
 const rule = "Delete old browser artifacts";

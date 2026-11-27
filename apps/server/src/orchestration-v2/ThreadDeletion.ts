@@ -2,17 +2,281 @@ import type {
   OrchestrationV2Command,
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadProjection,
+  ProviderSessionId,
+  ThreadId,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+import {
+  getSqlClientForMaintenance,
+  hardPurgeThreadRows,
+  ProjectionMaintenanceV2,
+  type ProjectionMaintenanceV2Shape,
+  readThreadCleanupMetadata,
+} from "./ProjectionMaintenance.ts";
+import { cleanupDeletedThreadWorktreeAndGitState } from "../vcs/threadWorktreeCleanup.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+
+export interface ThreadResourceCleanupShape {
+  readonly cleanupScheduledTasks: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly cleanupTerminals: (threadId: string) => Effect.Effect<void>;
+  readonly cleanupPreviews: (threadId: string) => Effect.Effect<void>;
+  readonly cleanupDevices: (threadId: ThreadId) => Effect.Effect<void>;
+  readonly cleanupAttachments: (attachmentIds: ReadonlyArray<string>) => Effect.Effect<void>;
+}
 
 export interface ThreadDeletionPlan {
   readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
   readonly effects: ReadonlyArray<PendingOrchestrationEffectV2>;
 }
+
+export interface ImmediateThreadHardCleanupCapturedServices {
+  readonly projectionMaintenance?: ProjectionMaintenanceV2Shape | undefined;
+  readonly resourceCleanup?: ThreadResourceCleanupShape | undefined;
+  readonly detachProviderSession?:
+    | ((input: {
+        readonly providerSessionId: ProviderSessionId;
+        readonly threadId: ThreadId;
+      }) => Effect.Effect<void>)
+    | undefined;
+  readonly fileSystem?: FileSystem.FileSystem | undefined;
+  readonly path?: Path.Path | undefined;
+  readonly gitVcsDriver?: GitVcsDriver.GitVcsDriver["Service"] | undefined;
+  readonly taskFolders?: TaskFolders.TaskFolders["Service"] | undefined;
+}
+
+export interface ImmediateThreadHardCleanupInput {
+  readonly threadId: ThreadId;
+  readonly attachmentIds?: ReadonlyArray<string> | undefined;
+  readonly detachProviderSessions?: Effect.Effect<void> | undefined;
+  readonly runtimeKey?: object | undefined;
+  readonly skipOutboxEffectsCleanup?: boolean | undefined;
+  readonly skipSqlPurge?: boolean | undefined;
+}
+
+const immediateHardCleanupRunners = new WeakMap<
+  object,
+  (input: ImmediateThreadHardCleanupInput) => Effect.Effect<void>
+>();
+
+/**
+ * Registers the executor-backed immediate hard-cleanup runner against a runtime's shared
+ * `ProjectionStoreV2` instance so `Orchestrator` and `ProjectService` run full resource,
+ * worktree, branch, ref, and SQLite hard purge even under stripped caller contexts.
+ */
+export function registerImmediateHardPurgeRunner(
+  runtimeKey: object,
+  runner: (input: ImmediateThreadHardCleanupInput) => Effect.Effect<void>,
+): void {
+  immediateHardCleanupRunners.set(runtimeKey, runner);
+}
+
+/**
+ * Executes best-effort resource teardown (sessions, tasks, terminals, devices, previews,
+ * attachments), dirty Git worktree / branch / ref cleanup, and immediate transactional SQLite
+ * hard purge for a deleted thread.
+ */
+export const runDirectThreadHardCleanup = Effect.fn("ThreadDeletion.runDirectThreadHardCleanup")(
+  function* (
+    input: ImmediateThreadHardCleanupInput,
+    captured: ImmediateThreadHardCleanupCapturedServices = {},
+  ): Effect.fn.Return<void> {
+    const maintenanceOption = yield* Effect.serviceOption(ProjectionMaintenanceV2);
+    const maintenance = captured.projectionMaintenance ?? Option.getOrUndefined(maintenanceOption);
+    const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
+    const sql =
+      Option.getOrUndefined(sqlOption) ??
+      (maintenance !== undefined ? getSqlClientForMaintenance(maintenance) : undefined);
+
+    const metadata =
+      sql !== undefined
+        ? yield* readThreadCleanupMetadata(sql, input.threadId).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to read deleted thread metadata prior to purge", {
+                threadId: input.threadId,
+                cause,
+              }).pipe(Effect.as(null)),
+            ),
+          )
+        : null;
+
+    if (input.detachProviderSessions !== undefined) {
+      yield* input.detachProviderSessions.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to detach provider session during thread deletion", {
+            threadId: input.threadId,
+            cause,
+          }),
+        ),
+      );
+    } else if (
+      captured.detachProviderSession !== undefined &&
+      metadata !== null &&
+      metadata.activeProviderSessionIds.length > 0
+    ) {
+      const detach = captured.detachProviderSession;
+      yield* Effect.forEach(
+        metadata.activeProviderSessionIds,
+        (sessionId) =>
+          detach({
+            providerSessionId: sessionId as ProviderSessionId,
+            threadId: input.threadId,
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to detach provider session during thread deletion", {
+                threadId: input.threadId,
+                providerSessionId: sessionId,
+                cause,
+              }),
+            ),
+          ),
+        { discard: true },
+      );
+    }
+
+    const resourceCleanup = captured.resourceCleanup;
+    const attachmentIds = Array.from(new Set(input.attachmentIds ?? []));
+    if (resourceCleanup !== undefined) {
+      if (input.skipOutboxEffectsCleanup !== true) {
+        yield* Effect.forEach(
+          [
+            resourceCleanup.cleanupScheduledTasks(input.threadId),
+            resourceCleanup.cleanupTerminals(input.threadId),
+            resourceCleanup.cleanupDevices(input.threadId),
+            resourceCleanup.cleanupPreviews(input.threadId),
+            attachmentIds.length > 0
+              ? resourceCleanup.cleanupAttachments(attachmentIds)
+              : Effect.void,
+          ],
+          (task) =>
+            task.pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Best-effort thread resource cleanup failed", {
+                  threadId: input.threadId,
+                  cause,
+                }),
+              ),
+            ),
+          { discard: true },
+        );
+      } else if (attachmentIds.length > 0) {
+        yield* resourceCleanup.cleanupAttachments(attachmentIds).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Best-effort thread attachment cleanup failed", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
+    }
+
+    if (metadata !== null) {
+      const runtimeFs = yield* Effect.serviceOption(FileSystem.FileSystem);
+      const runtimePath = yield* Effect.serviceOption(Path.Path);
+      const fileSystem = Option.getOrUndefined(runtimeFs) ?? captured.fileSystem;
+      const path = Option.getOrUndefined(runtimePath) ?? captured.path;
+      if (fileSystem !== undefined && path !== undefined) {
+        const baseVcsEffect = cleanupDeletedThreadWorktreeAndGitState({
+          threadId: input.threadId,
+          worktreePath: metadata.worktreePath,
+          branch: metadata.branch,
+          projectWorkspaceRoot: metadata.projectWorkspaceRoot,
+          scopeIds: metadata.scopeIds,
+          runIds: metadata.runIds,
+          scopeCwds: metadata.scopeCwds,
+          preservedWorktreePaths: metadata.preservedWorktreePaths,
+          preservedBranches: metadata.preservedBranches,
+          preservedScopeIds: metadata.preservedScopeIds,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+        const withGitDriver =
+          captured.gitVcsDriver !== undefined
+            ? baseVcsEffect.pipe(
+                Effect.provideService(GitVcsDriver.GitVcsDriver, captured.gitVcsDriver),
+              )
+            : baseVcsEffect;
+        const withTaskFolders =
+          captured.taskFolders !== undefined
+            ? withGitDriver.pipe(
+                Effect.provideService(TaskFolders.TaskFolders, captured.taskFolders),
+              )
+            : withGitDriver;
+        yield* withTaskFolders.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Best-effort thread git/worktree cleanup failed", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
+    }
+
+    if (input.skipSqlPurge === true) {
+      return;
+    }
+
+    if (maintenance !== undefined) {
+      yield* maintenance.purgeDeletedThread(input.threadId).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to purge deleted thread via ProjectionMaintenance", {
+            threadId: input.threadId,
+            cause,
+          }),
+        ),
+      );
+      return;
+    }
+
+    if (sql !== undefined) {
+      yield* hardPurgeThreadRows(sql, input.threadId, { requireDeletedTombstone: true }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to hard-purge deleted thread SQLite rows", {
+            threadId: input.threadId,
+            cause,
+          }),
+        ),
+      );
+    }
+  },
+);
+
+export const executeImmediateThreadHardCleanup = Effect.fn(
+  "ThreadDeletion.executeImmediateThreadHardCleanup",
+)(function* (input: ImmediateThreadHardCleanupInput) {
+  const registered =
+    input.runtimeKey === undefined ? undefined : immediateHardCleanupRunners.get(input.runtimeKey);
+  if (registered !== undefined) {
+    yield* registered(input).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Registered immediate thread hard cleanup failed", {
+          threadId: input.threadId,
+          cause,
+        }),
+      ),
+    );
+    return;
+  }
+  yield* runDirectThreadHardCleanup(input).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Direct immediate thread hard cleanup failed", {
+        threadId: input.threadId,
+        cause,
+      }),
+    ),
+  );
+});
 
 export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")(function* (input: {
   readonly command: Extract<OrchestrationV2Command, { readonly type: "thread.delete" }>;

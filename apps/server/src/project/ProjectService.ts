@@ -38,7 +38,10 @@ import {
 } from "../orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
-import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+import {
+  executeImmediateThreadHardCleanup,
+  planThreadDeletion,
+} from "../orchestration-v2/ThreadDeletion.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -714,15 +717,25 @@ export const make = Effect.gen(function* () {
     threadId: ThreadId,
   ) {
     yield* legacyImporter.ensureTranscript(threadId);
-    const projection = yield* threadProjections.getThreadRecords(threadId, [
-      "runs",
-      "attempts",
-      "nodes",
-      "runtimeRequests",
-      "subagents",
-      "providerSessions",
-    ]);
-    if (projection.thread.deletedAt !== null || projection.thread.projectId !== input.projectId) {
+    const projection = yield* threadProjections
+      .getThreadRecords(threadId, [
+        "runs",
+        "attempts",
+        "nodes",
+        "runtimeRequests",
+        "subagents",
+        "providerSessions",
+      ])
+      .pipe(
+        Effect.catchTags({
+          ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+        }),
+      );
+    if (
+      projection === null ||
+      projection.thread.deletedAt !== null ||
+      projection.thread.projectId !== input.projectId
+    ) {
       return;
     }
     const command = {
@@ -757,6 +770,14 @@ export const make = Effect.gen(function* () {
         committed.receipt.error ?? "Thread deletion was previously rejected.",
       );
     }
+    const attachmentIds = plan.effects.flatMap((effect) =>
+      effect.request.type === "attachment.cleanup" ? effect.request.attachmentIds : [],
+    );
+    yield* executeImmediateThreadHardCleanup({
+      threadId,
+      attachmentIds,
+      runtimeKey: threadProjections,
+    });
   });
 
   const deleteChildThreads = Effect.fn("ProjectService.deleteChildThreads")(function* (

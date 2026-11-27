@@ -2269,6 +2269,74 @@ describe("deleted thread worktrees", () => {
   );
 });
 
+const runAutomaticSweep = Effect.fnUntraced(function* (
+  fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
+) {
+  yield* fixture.activate(Stream.empty);
+  yield* fixture.service.reports.pipe(
+    Stream.filter((report) => report !== null),
+    Stream.take(1),
+    Stream.runDrain,
+  );
+  yield* fixture.service.drain;
+  const report = yield* fixture.service.latestReport;
+  if (report === null) return yield* Effect.die("Expected automatic storage cleanup report");
+  return report;
+});
+
+const makeAutomaticSweeper = Effect.fnUntraced(function* (
+  fixture: Effect.Success<ReturnType<typeof cleanupFixture>>,
+) {
+  const events = yield* Queue.unbounded<{
+    readonly event: OrchestrationV2DomainEvent;
+    readonly processed: Deferred.Deferred<void>;
+  }>();
+  yield* fixture.activate(
+    Stream.fromQueue(events).pipe(
+      Stream.flatMap(({ event, processed }) =>
+        Stream.succeed(event).pipe(
+          Stream.concat(
+            Stream.fromEffect(Deferred.succeed(processed, undefined)).pipe(Stream.drain),
+          ),
+        ),
+      ),
+    ),
+  );
+  yield* fixture.service.reports.pipe(
+    Stream.filter((report) => report !== null),
+    Stream.take(1),
+    Stream.runDrain,
+  );
+  yield* fixture.service.drain;
+  let seq = 0;
+  return Effect.gen(function* () {
+    if (seq++ > 0) {
+      const processed = yield* Deferred.make<void>();
+      yield* Queue.offer(events, {
+        event: {
+          id: EventId.make(`auto-sweep-${seq}`),
+          type: "thread.deleted",
+          threadId: ThreadId.make("auto-sweep-trigger"),
+          occurredAt: at(0),
+          payload: {
+            ...shell({
+              id: ThreadId.make("auto-sweep-trigger"),
+              deletedAt: at(0),
+            }),
+            lastVisitedAt: null,
+          },
+        },
+        processed,
+      });
+      yield* Deferred.await(processed);
+      yield* fixture.service.drain;
+    }
+    const report = yield* fixture.service.latestReport;
+    if (report === null) return yield* Effect.die("Expected automatic storage cleanup report");
+    return report;
+  });
+});
+
 describe("orphan worktree reports", () => {
   it.live("keeps orphan results visible when thread results fill the report", () =>
     runCleanupTest(
@@ -2294,7 +2362,7 @@ describe("orphan worktree reports", () => {
           yield* fixture.fs.makeDirectory(orphan, { recursive: true });
           yield* fixture.fs.utimes(orphan, 1, 1);
         }
-        const report = yield* fixture.service.runNow;
+        const report = yield* runAutomaticSweep(fixture);
         expect(report.entries).toHaveLength(200);
         expect(
           report.entries
@@ -2330,7 +2398,7 @@ describe("orphan worktree reports", () => {
                 : worktree,
           ]);
           yield* fixture.fs.utimes(ancestor, 1, 1);
-          expect((yield* fixture.service.runNow).entries).toEqual([]);
+          expect((yield* runAutomaticSweep(fixture)).entries).toEqual([]);
           expect(yield* fixture.fs.exists(worktree)).toBe(true);
         }),
       ),
@@ -2347,7 +2415,7 @@ describe("orphan worktree reports", () => {
         const orphan = `${fixture.config.worktreesDir}/repository/orphan`;
         yield* fixture.fs.makeDirectory(orphan, { recursive: true });
         yield* fixture.fs.utimes(orphan, 1, 1);
-        expect((yield* fixture.service.runNow).entries).toEqual([
+        expect((yield* runAutomaticSweep(fixture)).entries).toEqual([
           expect.objectContaining({ path: orphan, outcome: "kept", bytes: 0 }),
         ]);
       }),
@@ -2376,7 +2444,7 @@ describe("orphan worktree reports", () => {
           yield* fixture.fs.symlink(outside, `${orphan}/linked-directory`);
           yield* fixture.fs.symlink(`${outside}/missing`, `${orphan}/dangling-link`);
           yield* fixture.fs.utimes(orphan, 1, 1);
-          const report = yield* fixture.service.runNow;
+          const report = yield* runAutomaticSweep(fixture);
           expect(report.entries).toEqual([
             {
               kind: "worktree",
@@ -2546,7 +2614,7 @@ describe("orphan worktree reports", () => {
         const orphan = `${projectDirectory}/orphan`;
         yield* fixture.fs.makeDirectory(orphan);
         fixture.disable();
-        expect((yield* fixture.service.runNow).entries).toEqual([]);
+        expect((yield* runAutomaticSweep(fixture)).entries).toEqual([]);
         expect(yield* fixture.fs.exists(orphan)).toBe(true);
       }),
     ),
@@ -2561,7 +2629,7 @@ describe("orphan worktree reports", () => {
         yield* fixture.fs.makeDirectory(folder, { recursive: true });
         yield* fixture.fs.writeFileString(`${folder}/payload`, "leftover data");
         yield* fixture.fs.utimes(folder, 1, 1);
-        const report = yield* fixture.service.runNow;
+        const report = yield* runAutomaticSweep(fixture);
         expect(report.entries).toEqual([
           expect.objectContaining({
             path: folder,
@@ -2596,7 +2664,7 @@ describe("orphan worktree reports", () => {
         for (const folder of [...worktrees, `${deep}/a`, deep, replay]) {
           yield* fixture.fs.utimes(folder, 1, 1);
         }
-        const report = yield* fixture.service.runNow;
+        const report = yield* runAutomaticSweep(fixture);
         expect(
           report.entries
             .map((entry) => ({ path: entry.path, reason: entry.reason }))
@@ -2618,7 +2686,7 @@ describe("orphan worktree reports", () => {
         yield* fixture.fs.rename(worktree, `${replay}/moved`);
         yield* fixture.fs.makeDirectory(worktree);
         yield* fixture.fs.utimes(replay, 1, 1);
-        expect((yield* fixture.service.runNow).entries.map((entry) => entry.path)).toEqual([
+        expect((yield* runAutomaticSweep(fixture)).entries.map((entry) => entry.path)).toEqual([
           replay,
         ]);
       }),
@@ -2680,19 +2748,20 @@ describe("orphan worktree reports", () => {
           const bundle = `${later}/build/bundle.js`;
           yield* fs.writeFileString(bundle, "x".repeat(64 * 1024));
           const size = yield* allocatedBytes(fs, bundle);
-          const first = yield* fixture.service.runNow;
+          const runAuto = yield* makeAutomaticSweeper(fixture);
+          const first = yield* runAuto;
           expect(first.entries.find((entry) => entry.path === later)?.bytes).toBe(size);
 
           slowDirectory = `${cached}/build`;
           yield* fs.remove(bundle);
           yield* fs.makeDirectory(discovered);
           yield* fs.utimes(discovered, 1, 1);
-          const second = yield* fixture.service.runNow;
+          const second = yield* runAuto;
           expect(second.entries.find((entry) => entry.path === discovered)?.bytes).toBe(0);
           expect(second.entries.find((entry) => entry.path === later)?.bytes).toBe(size);
 
           slowDiscovery = parent;
-          const third = yield* fixture.service.runNow;
+          const third = yield* runAuto;
           expect(third.entries.find((entry) => entry.path === later)?.bytes).toBe(0);
         }),
       ),
@@ -2721,8 +2790,9 @@ describe("orphan worktree reports", () => {
         yield* fs.writeFileString(bundle, "build output");
         yield* fs.utimes(orphan, 1, 1);
         const size = yield* allocatedBytes(fs, bundle);
+        const runAuto = yield* makeAutomaticSweeper(fixture);
         const orphanBytes = Effect.map(
-          fixture.service.runNow,
+          runAuto,
           (report) => report.entries.find((entry) => entry.path === orphan)?.bytes,
         );
         expect(yield* orphanBytes).toBe(size);
@@ -2749,7 +2819,7 @@ describe("orphan worktree reports", () => {
         yield* fixture.fs.writeFileString(`${orphan}/file`, "x");
         yield* fixture.fs.chmod(blocked, 0);
         yield* fixture.fs.utimes(orphan, 1, 1);
-        const report = yield* fixture.service.runNow.pipe(
+        const report = yield* runAutomaticSweep(fixture).pipe(
           Effect.ensuring(fixture.fs.chmod(blocked, 0o700).pipe(Effect.orDie)),
         );
         expect(report.entries).toEqual([
@@ -2986,6 +3056,7 @@ describe("storage cleanup reports and local file policies", () => {
         const folder = `${scratchRoot}/quiet-otter`;
         yield* fixture.fs.makeDirectory(folder, { recursive: true });
         yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
+        yield* fixture.fs.remove(fixture.worktree, { recursive: true, force: true });
         fixture.setProjectRoots([scratchRoot]);
         fixture.setStoredWorktreePaths([]);
         // Only this rule lets cleanup delete untracked files, which is all a scratch folder has.
@@ -3045,10 +3116,11 @@ describe("storage cleanup reports and local file policies", () => {
             { recursive: true },
           );
           yield* fixture.fs.writeFileString(`${folder}/notes.md`, "scratch\n");
-          // No thread owns this one, so it is listed and never removed.
+          // No thread owns this one, so it is listed and kept during automatic sweeps.
           const leftover = `${scratchRoot}/leftover`;
           yield* fixture.fs.makeDirectory(leftover);
           yield* fixture.fs.utimes(leftover, 1, 1);
+          yield* fixture.fs.remove(fixture.worktree, { recursive: true, force: true });
           fixture.setProjectRoots([scratchRoot]);
           fixture.setStoredWorktreePaths([]);
           if (policy !== undefined) fixture.setPolicy(policy);
@@ -3056,7 +3128,7 @@ describe("storage cleanup reports and local file policies", () => {
           fixture.setThreads([
             shell({ worktreePath: folder, settledAt: at(-20 * DAY_MS), status: "completed" }),
           ]);
-          const report = yield* fixture.service.runNow;
+          const report = yield* runAutomaticSweep(fixture);
           expect(
             report.entries.map(({ path, outcome, reason }) => ({ path, outcome, reason })),
           ).toEqual([
@@ -4457,3 +4529,116 @@ it.effect("keeps saved usage data when removing a settled checkout", () =>
     }),
   ),
 );
+
+describe("manual orphan worktree sweep and SQLite hard purge", () => {
+  it.live(
+    "sweeps dirty unreferenced orphan worktrees and plain dirs even when automatic rules are off while keeping active ones",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fixture = yield* cleanupFixture();
+          fixture.disable();
+          fixture.setStoredWorktreePaths([]);
+
+          // Active thread owns `fixture.worktree`, which must stay untouched.
+          fixture.setThreads([
+            shell({
+              id: ThreadId.make("active-thread"),
+              branch: "feature",
+              worktreePath: fixture.worktree,
+            }),
+          ]);
+
+          const dirtyOrphan = `${fixture.config.worktreesDir}/repository/dirty-orphan`;
+          yield* fixture.command(fixture.repo, [
+            "worktree",
+            "add",
+            "-b",
+            "t3code/dirty-orphan",
+            dirtyOrphan,
+          ]);
+          yield* fixture.fs.writeFileString(`${dirtyOrphan}/tracked.txt`, "dirty orphan edit\n");
+          yield* fixture.fs.writeFileString(`${dirtyOrphan}/untracked.txt`, "untracked payload\n");
+
+          const plainOrphan = `${fixture.config.worktreesDir}/repository/plain-orphan`;
+          yield* fixture.fs.makeDirectory(plainOrphan, { recursive: true });
+          yield* fixture.fs.writeFileString(`${plainOrphan}/notes.txt`, "stale plain directory");
+
+          // Busy orphan with open terminal stays protected.
+          const terminalOrphan = `${fixture.config.worktreesDir}/repository/terminal-busy`;
+          yield* fixture.fs.makeDirectory(terminalOrphan, { recursive: true });
+          yield* fixture.openTerminal({ cwd: terminalOrphan, worktreePath: terminalOrphan });
+
+          const report = yield* fixture.service.runNow;
+
+          expect(report.trigger).toBe("manual");
+          expect(report.counts.removed).toBe(2);
+          expect(report.bytesFreed).toBeGreaterThan(0);
+          expect(yield* fixture.fs.exists(dirtyOrphan)).toBe(false);
+          expect(yield* fixture.fs.exists(plainOrphan)).toBe(false);
+          expect(yield* fixture.fs.exists(terminalOrphan)).toBe(true);
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+        }),
+      ),
+  );
+
+  it.live("manual sweep purges leftover deleted thread tombstones and events in SQLite", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql);
+        fixture.disable();
+        const nowIso = DateTime.formatIso(at(0));
+
+        yield* sql`
+          INSERT INTO projection_projects (
+            project_id, title, workspace_root, default_model_selection_json, scripts_json,
+            created_at, updated_at, deleted_at
+          ) VALUES (
+            'project-manual-purge', 'Project', ${fixture.repo}, '{}', '[]',
+            ${nowIso}, ${nowIso}, NULL
+          )
+        `;
+        const tombstoneId = ThreadId.make("thread-leftover-tombstone");
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+          ) VALUES (
+            ${tombstoneId}, 'project-manual-purge', 'Leftover Tombstone', 'codex', 'full-access',
+            'default', NULL, ${nowIso}, ${nowIso}, NULL, ${nowIso},
+            '{"id":"thread-leftover-tombstone","deletedAt":"2026-06-01T00:00:00.000Z"}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version,
+            event_type, occurred_at, command_id, causation_event_id, correlation_id,
+            actor_kind, payload_json, metadata_json
+          ) VALUES (
+            'evt-leftover-tombstone', 'thread', ${tombstoneId}, 1,
+            'thread.deleted', ${nowIso}, 'cmd-leftover', NULL, NULL,
+            'server', '{}', '{}'
+          )
+        `;
+
+        fixture.setStoredWorktreePaths([]);
+        fixture.setThreads([]);
+        // Remove fixture worktree so manual sweep focuses cleanly on SQLite purge + orphan dirs.
+        yield* fixture.command(fixture.repo, ["worktree", "remove", "--force", fixture.worktree]);
+
+        const report = yield* fixture.service.runNow;
+        expect(report.trigger).toBe("manual");
+
+        const remainingTombstones = yield* sql`
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id = ${tombstoneId}
+        `;
+        const remainingEvents = yield* sql`
+          SELECT event_id FROM orchestration_events WHERE stream_id = ${tombstoneId}
+        `;
+        expect(remainingTombstones).toEqual([]);
+        expect(remainingEvents).toEqual([]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+});

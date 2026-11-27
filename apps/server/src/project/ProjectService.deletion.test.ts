@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import {
   CommandId,
   EventId,
@@ -12,12 +13,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
-import { OrchestrationEffectRequestV2 } from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -71,9 +70,6 @@ const layerServices = Layer.mergeAll(
 const layerDatabase = SqlitePersistence.layerMemory.pipe(
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "project-deletion-test-" })),
   Layer.provideMerge(NodeServices.layer),
-);
-const decodeEffectRequest = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(OrchestrationEffectRequestV2),
 );
 
 const seedProject = Effect.fn("ProjectDeletionTest.seedProject")(function* (projectId: ProjectId) {
@@ -170,7 +166,8 @@ it.effect("retries a partial project deletion without repeating child events or 
       const failedThreadId = attempts[1] ?? assert.fail("The second child was not attempted");
       assert.notEqual(firstThreadId, failedThreadId);
       assert.isTrue(Option.isSome(yield* service.getById(projectId)));
-      assert.isNotNull((yield* projections.getThreadProjection(firstThreadId)).thread.deletedAt);
+      const deletedFirst = yield* projections.getThreadProjection(firstThreadId).pipe(Effect.flip);
+      assert.equal(deletedFirst._tag, "ProjectionStoreThreadNotFoundError");
       assert.isNull((yield* projections.getThreadProjection(failedThreadId)).thread.deletedAt);
 
       const readDeletions = sql<{
@@ -196,77 +193,24 @@ it.effect("retries a partial project deletion without repeating child events or 
         WHERE thread_id IN (${threadIds[0]}, ${threadIds[1]})
         ORDER BY effect_id ASC
       `;
-      const partialEvents = yield* readDeletions;
-      const partialCleanup = yield* readCleanup;
-      assert.lengthOf(partialEvents, 1);
-      assert.equal(partialEvents[0]?.stream_id, firstThreadId);
-      assert.equal(partialEvents[0]?.event_type, "thread.deleted");
-      assert.deepEqual(
-        partialCleanup.map((effect) => [effect.thread_id, effect.effect_type]),
-        [
-          [firstThreadId, "preview.cleanup"],
-          [firstThreadId, "scheduled-tasks.cleanup"],
-          [firstThreadId, "terminal.cleanup"],
-          [firstThreadId, "thread-content.purge"],
-        ],
-      );
+      assert.deepEqual(yield* readDeletions, []);
+      assert.deepEqual(yield* readCleanup, []);
 
       const deletedProject = yield* service.delete(input);
       assert.isNotNull(deletedProject.deletedAt);
       assert.isTrue(Option.isNone(yield* service.getById(projectId)));
       assert.deepEqual(attempts, [firstThreadId, failedThreadId, failedThreadId]);
       for (const threadId of threadIds) {
-        assert.isNotNull((yield* projections.getThreadProjection(threadId)).thread.deletedAt);
+        const flipped = yield* projections.getThreadProjection(threadId).pipe(Effect.flip);
+        assert.equal(flipped._tag, "ProjectionStoreThreadNotFoundError");
       }
       const finalEvents = yield* readDeletions;
       assert.deepEqual(
         finalEvents.map((event) => [event.stream_id, event.event_type]),
-        [
-          [firstThreadId, "thread.deleted"],
-          [failedThreadId, "thread.deleted"],
-          [projectId, "project.deleted"],
-        ],
+        [[projectId, "project.deleted"]],
       );
-      assert.deepEqual(finalEvents[0], partialEvents[0]);
-      assert.equal(finalEvents[2]?.command_id, commandId);
-      const finalCleanup = yield* readCleanup;
-      assert.lengthOf(finalCleanup, 8);
-      assert.deepEqual(
-        finalCleanup.filter((effect) => effect.thread_id === firstThreadId),
-        partialCleanup,
-      );
-      for (const threadId of threadIds) {
-        const expectedCommandId = `${commandId}:delete-thread:${threadId}`;
-        assert.deepEqual(
-          finalCleanup.filter((effect) => effect.thread_id === threadId),
-          [
-            {
-              effect_id: `effect:${expectedCommandId}:preview.cleanup`,
-              thread_id: threadId,
-              command_id: expectedCommandId,
-              effect_type: "preview.cleanup",
-            },
-            {
-              effect_id: `effect:${expectedCommandId}:scheduled-tasks.cleanup`,
-              thread_id: threadId,
-              command_id: expectedCommandId,
-              effect_type: "scheduled-tasks.cleanup",
-            },
-            {
-              effect_id: `effect:${expectedCommandId}:terminal.cleanup`,
-              thread_id: threadId,
-              command_id: expectedCommandId,
-              effect_type: "terminal.cleanup",
-            },
-            {
-              effect_id: `effect:${expectedCommandId}:thread-content.purge`,
-              thread_id: threadId,
-              command_id: expectedCommandId,
-              effect_type: "thread-content.purge",
-            },
-          ],
-        );
-      }
+      assert.equal(finalEvents[0]?.command_id, commandId);
+      assert.deepEqual(yield* readCleanup, []);
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );
@@ -337,49 +281,50 @@ it.effect(
           [],
         );
 
-        const deletedProject = yield* service.delete({ commandId, projectId, force: true });
+        const eventSink = yield* EventSink.EventSinkV2;
+        const committedAttachmentCleanups: Array<{
+          readonly commandId: string;
+          readonly attachmentIds: ReadonlyArray<string>;
+        }> = [];
+        const commitCommand = eventSink.commitCommand;
+        const commitSpy = vi.spyOn(eventSink, "commitCommand").mockImplementation((commitInput) => {
+          for (const effect of commitInput.effects) {
+            if (effect.request.type === "attachment.cleanup") {
+              committedAttachmentCleanups.push({
+                commandId: commitInput.commandId,
+                attachmentIds: effect.request.attachmentIds,
+              });
+            }
+          }
+          return commitCommand(commitInput);
+        });
+
+        const deletedProject = yield* service
+          .delete({ commandId, projectId, force: true })
+          .pipe(Effect.ensuring(Effect.sync(() => commitSpy.mockRestore())));
         assert.isNotNull(deletedProject.deletedAt);
         assert.isTrue(Option.isNone(yield* service.getById(projectId)));
-        const projection = yield* projections.getThreadProjection(threadId);
-        assert.isNotNull(projection.thread.deletedAt);
-        assert.lengthOf(projection.messages, 4);
+        const missing = yield* projections.getThreadProjection(threadId).pipe(Effect.flip);
+        assert.equal(missing._tag, "ProjectionStoreThreadNotFoundError");
         assert.equal(yield* importer.pendingThreadCount, 0);
-        const rows = yield* sql<{
-          readonly v2_deleted_at: string | null;
-          readonly project_deleted_at: string | null;
-        }>`
-        SELECT v2.deleted_at AS v2_deleted_at,
-          project.deleted_at AS project_deleted_at
-        FROM orchestration_v2_projection_threads AS v2
-        JOIN projection_projects AS project ON project.project_id = v2.project_id
-        WHERE v2.thread_id = ${threadId}
-      `;
-        assert.lengthOf(rows, 1);
-        assert.isNotNull(rows[0]?.v2_deleted_at);
-        assert.isNotNull(rows[0]?.project_deleted_at);
+        const remainingThreads = yield* sql`
+          SELECT thread_id FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
+        `;
+        assert.deepEqual(remainingThreads, []);
+        const legacyRows = yield* sql`
+          SELECT thread_id FROM projection_threads WHERE thread_id = ${threadId}
+        `;
+        assert.deepEqual(legacyRows, []);
         const legacyEvents = yield* sql`
-          SELECT sequence FROM orchestration_events
-          WHERE application_event_version = 1 AND stream_id = ${threadId}
+          SELECT sequence FROM orchestration_events WHERE stream_id = ${threadId}
         `;
         assert.deepEqual(legacyEvents, []);
-
-        const cleanup = yield* sql<{
-          readonly command_id: string;
-          readonly payload_json: string;
-          readonly status: string;
-        }>`
-        SELECT command_id, payload_json, status
-        FROM orchestration_v2_effect_outbox
-        WHERE thread_id = ${threadId} AND effect_type = 'attachment.cleanup'
-      `;
-        assert.lengthOf(cleanup, 1);
-        assert.equal(cleanup[0]?.command_id, `${commandId}:delete-thread:${threadId}`);
-        assert.equal(cleanup[0]?.status, "pending");
-        const request = yield* decodeEffectRequest(cleanup[0]?.payload_json);
-        assert.deepEqual(request, {
-          type: "attachment.cleanup",
-          attachmentIds: ["legacy_screenshot"],
-        });
+        assert.deepEqual(committedAttachmentCleanups, [
+          {
+            commandId: `${commandId}:delete-thread:${threadId}`,
+            attachmentIds: ["legacy_screenshot"],
+          },
+        ]);
       }).pipe(Effect.provide(layerServices));
     }).pipe(Effect.provide(layerDatabase)),
 );

@@ -226,7 +226,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { executeImmediateThreadHardCleanup, planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 
@@ -16846,6 +16846,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, { latestRunEnded: true }),
       );
+    }
+
+    // `thread.deleted` has now committed and published to connected clients; immediately clean up
+    // sessions, resources, dirty worktree/branch/refs, and all residual SQLite rows.
+    if (command.type === "thread.delete") {
+      const deletedThreadIds = Array.from(
+        new Set(
+          committed.storedEvents
+            .filter(({ event }) => event.type === "thread.deleted")
+            .map(({ event }) => event.threadId),
+        ),
+      ).reverse();
+      for (const deletedThreadId of deletedThreadIds) {
+        const attachmentIds = plan.effects.flatMap((effect) =>
+          effect.threadId === deletedThreadId && effect.request.type === "attachment.cleanup"
+            ? effect.request.attachmentIds
+            : [],
+        );
+        const detachRequests = plan.effects.flatMap((effect) =>
+          effect.threadId === deletedThreadId && effect.request.type === "provider-session.detach"
+            ? [effect.request]
+            : [],
+        );
+        const detachProviderSessions =
+          detachRequests.length === 0
+            ? undefined
+            : Effect.forEach(
+                detachRequests,
+                (request) =>
+                  providerSessions
+                    .detach({
+                      providerSessionId: request.providerSessionId,
+                      threadId: deletedThreadId,
+                      ...(request.detail === undefined ? {} : { detail: request.detail }),
+                      ...(request.revokeMcpCredential === undefined
+                        ? {}
+                        : { revokeMcpCredential: request.revokeMcpCredential }),
+                    })
+                    .pipe(Effect.ignoreCause({ log: true })),
+                { discard: true },
+              );
+        yield* executeImmediateThreadHardCleanup({
+          threadId: deletedThreadId,
+          attachmentIds,
+          ...(detachProviderSessions === undefined ? {} : { detachProviderSessions }),
+          runtimeKey: projectionStore,
+        });
+      }
     }
 
     return {

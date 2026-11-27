@@ -6,9 +6,11 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Metric from "effect/Metric";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
@@ -32,7 +34,10 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
+import { registerImmediateHardPurgeRunner, runDirectThreadHardCleanup } from "./ThreadDeletion.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
@@ -120,6 +125,47 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const fileSystemOption = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const pathOption = yield* Effect.serviceOption(Path.Path);
+    const gitVcsDriverOption = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
+    const taskFoldersOption = yield* Effect.serviceOption(TaskFolders.TaskFolders);
+    const capturedCleanupServices = {
+      projectionMaintenance,
+      resourceCleanup: {
+        cleanupScheduledTasks: (threadId: import("@t3tools/contracts").ThreadId) =>
+          resourceCleanup.cleanupScheduledTasks(threadId).pipe(Effect.ignoreCause({ log: true })),
+        cleanupTerminals: (threadId: string) =>
+          resourceCleanup.cleanupTerminals(threadId).pipe(Effect.ignoreCause({ log: true })),
+        cleanupPreviews: (threadId: string) =>
+          resourceCleanup.cleanupPreviews(threadId).pipe(Effect.ignoreCause({ log: true })),
+        cleanupDevices: (threadId: import("@t3tools/contracts").ThreadId) =>
+          resourceCleanup.cleanupDevices(threadId).pipe(Effect.ignoreCause({ log: true })),
+        cleanupAttachments: (attachmentIds: ReadonlyArray<string>) =>
+          resourceCleanup.cleanupAttachments(attachmentIds).pipe(Effect.ignoreCause({ log: true })),
+      },
+      detachProviderSession: ({
+        providerSessionId,
+        threadId,
+      }: {
+        readonly providerSessionId: import("@t3tools/contracts").ProviderSessionId;
+        readonly threadId: import("@t3tools/contracts").ThreadId;
+      }) =>
+        providerSessions
+          .detach({
+            providerSessionId,
+            threadId,
+            detail: "Thread deleted.",
+            revokeMcpCredential: true,
+          })
+          .pipe(Effect.ignoreCause({ log: true })),
+      fileSystem: Option.getOrUndefined(fileSystemOption),
+      path: Option.getOrUndefined(pathOption),
+      gitVcsDriver: Option.getOrUndefined(gitVcsDriverOption),
+      taskFolders: Option.getOrUndefined(taskFoldersOption),
+    } as const;
+    registerImmediateHardPurgeRunner(projectionStore, (cleanupInput) =>
+      runDirectThreadHardCleanup(cleanupInput, capturedCleanupServices),
+    );
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
@@ -683,8 +729,21 @@ export const layerExecutor: Layer.Layer<
             );
           }
           case "thread-content.purge":
-            return projectionMaintenance.purgeDeletedThread(effect.threadId).pipe(
-              Effect.asVoid,
+            return Effect.gen(function* () {
+              const attachmentIds = yield* projectionStore
+                .getThreadAttachmentIds(effect.threadId)
+                .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+              yield* runDirectThreadHardCleanup(
+                {
+                  threadId: effect.threadId,
+                  attachmentIds,
+                  skipOutboxEffectsCleanup: true,
+                  skipSqlPurge: true,
+                },
+                capturedCleanupServices,
+              );
+              yield* projectionMaintenance.purgeDeletedThread(effect.threadId);
+            }).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -965,6 +1024,13 @@ export const layerWithOptions = (
               const completed = yield* outbox.succeed({ effectId: effect.id, workerId });
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
+                // Hard deletion deletes the thread's own outbox rows inside `thread-content.purge`.
+                if (
+                  effect.request.type === "thread-content.purge" &&
+                  Option.isNone(yield* outbox.get(effect.id))
+                ) {
+                  return true;
+                }
                 return yield* new OrchestrationEffectWorkerError({
                   operation: "complete",
                   effectId: effect.id,

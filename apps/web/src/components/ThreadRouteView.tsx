@@ -14,6 +14,7 @@ import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { purgeDeletedThreadClientState } from "../lib/purgeDeletedThreadClientState";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
   useEnvironmentThreadRefs,
@@ -148,19 +149,38 @@ export function ThreadRouteView({
   });
   const environmentHasAnyThreads = environmentThreadRefs.length > 0 || environmentHasDraftThreads;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
+  const isConfirmedDeleted =
+    target.kind === "server" &&
+    bootstrapComplete &&
+    renderState === "missing" &&
+    (serverThreadShell?.deletedAt != null ||
+      unlistedThreadDetail.status === "deleted" ||
+      (unlistedThread !== null && unlistedThread.deletedAt !== null));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears deleted thread caches/drafts/drops and navigates home once a server thread is confirmed missing
   useEffect(() => {
     if (target.kind !== "server" || !bootstrapComplete) {
       return;
     }
     if (renderState === "missing") {
-      const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
-      clearPendingFileDropsForThread(target.threadRef);
+      if (isConfirmedDeleted) {
+        purgeDeletedThreadClientState(target.threadRef);
+      } else {
+        useSidebarPendingFileDropStore.getState().clearPendingFileDropsForThread(target.threadRef);
+      }
       if (environmentHasAnyThreads && !background) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, environmentHasAnyThreads, navigate, renderState, target]);
+  }, [
+    background,
+    bootstrapComplete,
+    environmentHasAnyThreads,
+    isConfirmedDeleted,
+    navigate,
+    renderState,
+    target,
+  ]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;

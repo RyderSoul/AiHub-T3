@@ -474,12 +474,17 @@ function CleanupSection() {
           ? gt("Could not load the last run.")
           : query?.loading
             ? gt("Loading last run…")
-            : gt("Cleanup hasn't run yet."),
+            : !hasRules
+              ? gt("Sweep orphan worktrees and purge leftover deleted data.")
+              : gt("Cleanup hasn't run yet."),
     };
   });
   const deleteNow = async () => {
     if (pending) return;
     setPending(true);
+    let totalRemoved = 0;
+    let totalBytesFreed = 0;
+    let anySuccess = false;
     await Promise.all(
       supported
         .filter((environment) =>
@@ -488,6 +493,9 @@ function CleanupSection() {
         .map(async (environment) => {
           const result = await run({ environmentId: environment.environmentId, input: {} });
           if (result._tag === "Success") {
+            anySuccess = true;
+            totalRemoved += result.value.counts.removed;
+            totalBytesFreed += result.value.bytesFreed;
             const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
             if (failures.length > 0)
               toastManager.add({
@@ -503,7 +511,20 @@ function CleanupSection() {
             });
           }
         }),
-    ).finally(() => setPending(false));
+    )
+      .then(() => {
+        if (anySuccess) {
+          toastManager.add({
+            type: "success",
+            title: gt("Cleanup complete"),
+            description: gt("{removed} removed, {bytes} recovered.", {
+              removed: totalRemoved,
+              bytes: formatBytes(totalBytesFreed),
+            }),
+          });
+        }
+      })
+      .finally(() => setPending(false));
   };
   return (
     <SettingsSection id="storage-cleanup" title={gt("Cleanup")} variant="plain">
@@ -512,21 +533,19 @@ function CleanupSection() {
           {...setting("storage-delete-now")}
           description={
             <span>
-              {!hasRules
-                ? gt("Turn on a cleanup rule to use this.")
-                : summaries.map(({ environment, label, description }) => (
-                    <span key={environment.environmentId} className="block">
-                      {supported.length > 1 ? `${label}: ` : ""}
-                      {description}
-                    </span>
-                  ))}
+              {summaries.map(({ environment, label, description }) => (
+                <span key={environment.environmentId} className="block">
+                  {supported.length > 1 ? `${label}: ` : ""}
+                  {description}
+                </span>
+              ))}
             </span>
           }
           control={
             <Button
               variant="outline"
               size="sm"
-              disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
+              disabled={pending || !state.some((entry) => entry.allowed)}
               onClick={() => void deleteNow()}
             >
               {pending ? gt("Deleting…") : gt("Delete now")}
