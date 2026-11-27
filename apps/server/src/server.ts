@@ -124,6 +124,10 @@ import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
+import * as NotificationDispatcher from "./notifications/NotificationDispatcher.ts";
+import * as NotificationService from "./notifications/NotificationService.ts";
+import * as NotificationStore from "./notifications/NotificationStore.ts";
+import * as NotificationHttp from "./notifications/http.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
@@ -871,24 +875,38 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
-const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
-  Layer.provideMerge(layerUsage),
-  Layer.provideMerge(layerBackground),
-  // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
-  Layer.provideMerge(ThreadViewers.layer),
-  Layer.provideMerge(layerResourceDiagnostics),
-  Layer.provideMerge(TraceDiagnostics.layer),
-  Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
-  // Layers memoize by reference, so this is the same policy the settings layer reads.
-  Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),
-  Layer.provideMerge(ExternalLauncher.layer),
-  Layer.provideMerge(RemoteOpenTargets.layer),
-  Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
-  Layer.provideMerge(ServerLifecycleEvents.layer),
-  // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
-  // fetch interval goes in context here, before the first build captures it.
-  Layer.provideMerge(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerServerSettings))),
-  Layer.provide(NetService.layer),
+const layerNotificationSupport = Layer.effectDiscard(
+  Effect.gen(function* () {
+    yield* (yield* NotificationService.NotificationService).start();
+  }),
+).pipe(
+  Layer.provide(NotificationService.layer),
+  Layer.provideMerge(NotificationDispatcher.layer),
+  Layer.provideMerge(NotificationStore.layer),
+);
+
+const layerRuntimeDependencies = layerNotificationSupport.pipe(
+  Layer.provideMerge(
+    layerRuntimeCoreDependencies.pipe(
+      Layer.provideMerge(layerUsage),
+      Layer.provideMerge(layerBackground),
+      // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
+      Layer.provideMerge(ThreadViewers.layer),
+      Layer.provideMerge(layerResourceDiagnostics),
+      Layer.provideMerge(TraceDiagnostics.layer),
+      Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
+      // Layers memoize by reference, so this is the same policy the settings layer reads.
+      Layer.provideMerge(AnalyticsService.layer.pipe(Layer.provide(ManagedPolicy.layer))),
+      Layer.provideMerge(ExternalLauncher.layer),
+      Layer.provideMerge(RemoteOpenTargets.layer),
+      Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
+      Layer.provideMerge(ServerLifecycleEvents.layer),
+      // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
+      // fetch interval goes in context here, before the first build captures it.
+      Layer.provideMerge(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerServerSettings))),
+      Layer.provide(NetService.layer),
+    ),
+  ),
 );
 
 const layerCommandReadiness = HttpRouter.middleware(
@@ -921,6 +939,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    NotificationHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
