@@ -15,7 +15,12 @@ import {
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
+import { openPreviewSession } from "../preview/openPreviewSession";
+import { isPreviewAvailableFor, usePreviewAvailable } from "../../browser/previewRuntime";
+import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver";
+import { previewEnvironment } from "../../state/preview";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   importPastedComposerText,
   type PastedComposerClipboard,
@@ -49,6 +54,7 @@ import type {
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
+  AuthPreviewOperateScope,
   clampManagedRuntimeMode,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -56,7 +62,12 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
@@ -92,6 +103,8 @@ import {
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
   extendReplacementRangeForTrailingSpace,
+  parseBrowserSlashCommand,
+  type ParsedBrowserSlashCommand,
   replaceTextRange,
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
@@ -255,7 +268,7 @@ import { importComposerThreadAttachment } from "./composerThreadImport";
 import { observeResize } from "~/lib/observeResize";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
-import { toastManager } from "../ui/toast";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
 import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
@@ -285,7 +298,11 @@ import { Kbd } from "../ui/kbd";
 import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { usePanelAnimationSettings } from "../../panelAnimations";
-import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
+import {
+  readEnvironmentScope,
+  readPreparedConnection,
+  useEnvironmentScope,
+} from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import {
@@ -639,6 +656,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
+  const previewAvailable = usePreviewAvailable(environmentId);
+  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -2054,6 +2074,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     attachmentTargetKey,
     submissionBlocked,
   );
+  const replyTo = composerDraft?.replyTo ?? null;
+  const composerHoldsOnlyText =
+    composerImages.length + composerFiles.length === 0 &&
+    composerSendState.sendableTerminalContexts.length === 0 &&
+    composerPreviewAnnotations.length === 0 &&
+    composerReviewComments.length === 0 &&
+    composerThreadContexts.length === 0 &&
+    composerEnvironmentContexts.length === 0 &&
+    replyTo === null;
+  const parsedDraftBrowserCommand =
+    !activePendingProgress && !isEditingQueuedMessage && composerHoldsOnlyText
+      ? parseBrowserSlashCommand(prompt)
+      : null;
+  const isBrowserCommandDraft = parsedDraftBrowserCommand !== null;
   // The pending Submit button follows the answer's own blockers, matching submitComposer.
   const primaryActionSendDisabledReason =
     (activePendingProgress ? attachmentBlockReason : sendDisabledReason) ??
@@ -2061,6 +2095,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+  const effectivePrimaryActionSendDisabledReason = isBrowserCommandDraft
+    ? null
+    : primaryActionSendDisabledReason;
+  const effectivePrimaryActionEnvironmentUnavailable = isBrowserCommandDraft
+    ? false
+    : primaryActionEnvironmentUnavailable;
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -2084,6 +2124,81 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const { onUsageLimitsCommand } = props;
+  const executeBrowserSlashCommand = async (
+    parsed: ParsedBrowserSlashCommand,
+    options?: { readonly skipPromptClear?: boolean },
+  ) => {
+    if (parsed.kind === "invalid") {
+      toastManager.add({
+        type: "error",
+        title: gt("Invalid browser URL"),
+        description:
+          parsed.reason === "unsupported-scheme"
+            ? gt("Only http and https URLs are supported.")
+            : gt("Enter a valid http(s) URL or host:port (e.g. localhost:5173)."),
+      });
+      return;
+    }
+
+    if (!options?.skipPromptClear) {
+      const snapshot = readComposerSnapshot();
+      const cleared = applyPromptReplacement(0, snapshot.value.length, "", {
+        expectedText: snapshot.value,
+        focusEditorAfterReplace: false,
+      });
+      if (cleared) {
+        setComposerHighlightedItemId(null);
+      }
+    }
+
+    const hostRef = rightPanelHostRef(routeThreadRef);
+    if (parsed.url === null) {
+      useRightPanelStore.getState().openBrowser(hostRef, null);
+      return;
+    }
+
+    const resolvedUrl = resolveDiscoveredServerUrl(hostRef.environmentId, parsed.url);
+    const canUseServerPreview =
+      canOperatePreview &&
+      (hostRef.environmentId === environmentId
+        ? previewAvailable
+        : isPreviewAvailableFor(hostRef.environmentId));
+    if (!canUseServerPreview) {
+      useRightPanelStore.getState().openBrowser(hostRef, null);
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: gt("Opened browser panel"),
+          description: gt(
+            "Direct preview navigation to {url} is unavailable in this environment.",
+            { url: resolvedUrl },
+          ),
+        }),
+      );
+      return;
+    }
+
+    const result = await openPreviewSession({
+      openPreview,
+      threadRef: hostRef,
+      url: resolvedUrl,
+    });
+    if (result._tag === "Success") {
+      useRightPanelStore.getState().openBrowser(hostRef, result.value.tabId);
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      useRightPanelStore.getState().openBrowser(hostRef, null);
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: gt("Could not load preview URL"),
+          description: thrownErrorMessage(error, m) ?? gt("Opened the browser panel instead."),
+        }),
+      );
+    }
+  };
   const onSelectComposerItem = (item: ComposerCommandItem) => {
     if (composerSelectLockRef.current) return;
     composerSelectLockRef.current = true;
@@ -2127,6 +2242,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (applied) {
           setComposerHighlightedItemId(null);
           props.onFreshSession?.();
+        }
+        return;
+      }
+      if (item.command === "browser") {
+        const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+          expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+          focusEditorAfterReplace: false,
+        });
+        if (applied) {
+          setComposerHighlightedItemId(null);
+          void executeBrowserSlashCommand({ kind: "open", url: null }, { skipPromptClear: true });
         }
         return;
       }
@@ -2393,6 +2519,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       });
       return false;
+    }
+    const liveBrowserCommand =
+      !activePendingProgress && !isEditingQueuedMessage && composerHoldsOnlyText
+        ? parseBrowserSlashCommand(promptRef.current)
+        : null;
+    if (liveBrowserCommand) {
+      event?.preventDefault();
+      void executeBrowserSlashCommand(liveBrowserCommand);
+      return true;
     }
     if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
@@ -2764,22 +2899,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   // An open question owns the space above the composer. Only a machine problem,
   // which is why an answer could not go through, stays beside it.
-  const replyTo = composerDraft?.replyTo ?? null;
-  const draftRunsLocally = composerRunsDraftLocally({
-    text: prompt,
-    holdsOnlyText:
-      composerImages.length + composerFiles.length === 0 &&
-      composerSendState.sendableTerminalContexts.length === 0 &&
-      composerPreviewAnnotations.length === 0 &&
-      composerReviewComments.length === 0 &&
-      composerThreadContexts.length === 0 &&
-      composerEnvironmentContexts.length === 0 &&
-      replyTo === null,
-    sideChat: props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null,
-    usageLimits: props.onUsageLimitsCommand !== undefined,
-    codexFeedback: selectedProvider === "codex" && multipleModelSelections === null,
-    freshSession: props.onFreshSession !== undefined,
-  });
+  const draftRunsLocally =
+    composerRunsDraftLocally({
+      text: prompt,
+      holdsOnlyText: composerHoldsOnlyText,
+      sideChat: props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null,
+      usageLimits: props.onUsageLimitsCommand !== undefined,
+      codexFeedback: selectedProvider === "codex" && multipleModelSelections === null,
+      freshSession: props.onFreshSession !== undefined,
+    }) || isBrowserCommandDraft;
   const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
     ? [
         {
@@ -4146,8 +4274,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     voiceInputActive={voiceInputActive}
                     isSendBusy={isSendBusy}
                     isSendHeld={composerSendHeld}
-                    sendDisabledReason={primaryActionSendDisabledReason}
-                    isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
+                    sendDisabledReason={effectivePrimaryActionSendDisabledReason}
+                    isEnvironmentUnavailable={effectivePrimaryActionEnvironmentUnavailable}
                     isPreparingWorktree={isPreparingWorktree}
                     hasSendableContent={hasMessageToSend || voiceInputActive}
                     canResume={showResumeAction}

@@ -28,6 +28,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { resolveAgyCliTerminalLabel } from "./terminal/launchAgyCliTerminal";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   closestCenter,
@@ -153,6 +154,7 @@ export interface RightPanelTabsProps {
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;
   onAddTerminal: () => void;
+  onLaunchAgyCli?: (() => void) | undefined;
   onAddDiff: () => void;
   onAddFiles: () => void;
   onAddPullRequest: () => void;
@@ -605,9 +607,10 @@ function surfaceTitle(
         Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
       );
     case "terminal":
-      return (
+      return resolveAgyCliTerminalLabel(
+        surface.activeTerminalId,
         terminalLabelsById.get(surface.activeTerminalId) ??
-        getTerminalLabel(surface.activeTerminalId, resolve)
+          getTerminalLabel(surface.activeTerminalId, resolve),
       );
     case "pull-request":
       return `#${surface.number}`;
@@ -1611,11 +1614,53 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                       </SurfaceMenuItem>
                     );
                   })}
+                  {props.onLaunchAgyCli ? (
+                    <MenuItem
+                      key="agy-cli"
+                      className={
+                        !props.terminalAvailable ? "data-disabled:pointer-events-auto" : undefined
+                      }
+                      disabled={!props.terminalAvailable}
+                      onClick={() => {
+                        setAddSurfaceMenuOpen(false);
+                        props.onLaunchAgyCli?.();
+                      }}
+                    >
+                      <TerminalSquare />
+                      <span>
+                        <T>agy CLI</T>
+                      </span>
+                    </MenuItem>
+                  ) : null}
                 </MenuPopup>
               </Menu>
             ) : null}
           </div>
         </ScrollArea>
+        {!props.layoutControls &&
+        focusedSurface?.kind === "terminal" &&
+        props.terminalAvailable &&
+        props.onLaunchAgyCli ? (
+          <SharedTooltipTrigger
+            render={<span className="inline-flex shrink-0 [-webkit-app-region:no-drag]" />}
+            label={gt("Launch native agy CLI in terminal")}
+          >
+            <Button
+              type="button"
+              size="micro"
+              variant="ghost"
+              className="shrink-0"
+              aria-label={gt("Launch native agy CLI in terminal")}
+              onClick={props.onLaunchAgyCli}
+              data-launch-agy-cli-button
+            >
+              <TerminalSquare className="size-3.5" />
+              <span className="font-mono text-2xs font-medium">
+                <T>agy CLI</T>
+              </span>
+            </Button>
+          </SharedTooltipTrigger>
+        ) : null}
         {tabScrollState.hasOverflow ? (
           <div
             className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"

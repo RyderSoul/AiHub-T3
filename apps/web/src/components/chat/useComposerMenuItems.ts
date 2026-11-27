@@ -280,6 +280,13 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        {
+          id: "slash:browser",
+          type: "slash-command",
+          command: "browser",
+          label: "/browser",
+          description: gt("Open built-in browser preview ([url])"),
+        },
         ...(freshSessionAvailable
           ? ([
               {

@@ -20,11 +20,17 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
-import { type SetStateAction } from "react";
+import { useEffect, type SetStateAction } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  type AgyCliLaunchTarget,
+  buildAgyCliLaunchCommand,
+  registerAgyCliLauncher,
+  resolveAgyCliTerminalLabel,
+} from "../terminal/launchAgyCliTerminal";
 import { MAX_TERMINALS_PER_GROUP } from "../../types";
 import {
   selectThreadRightPanelState,
@@ -80,6 +86,7 @@ interface ChatTerminalActionsInput {
   readonly panelTerminalIds: ReadonlySet<string>;
   readonly canReuseTerminal: boolean;
   readonly gitCwd: string | null;
+  readonly customAntigravityBinaryPath?: string | null | undefined;
   readonly setTerminalUiLaunchContext: Dispatch<SetStateAction<TerminalLaunchContext | null>>;
   readonly setThreadError: ReturnType<typeof makeThreadErrorSetter>;
 }
@@ -104,6 +111,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     panelTerminalIds,
     canReuseTerminal,
     gitCwd,
+    customAntigravityBinaryPath,
     setTerminalUiLaunchContext,
     setThreadError,
   } = input;
@@ -199,6 +207,58 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     void launched.result;
   };
   const createNewTerminalStable = useStableCallback(createNewTerminal);
+  const launchAgyCliTerminal = async (options?: { readonly target?: AgyCliLaunchTarget }) => {
+    if (!activeThreadRef || !hasTerminalWriteAccess() || !activeProject) return;
+    const targetMode = options?.target ?? "auto";
+    const openInPanel =
+      targetMode === "panel" ||
+      (targetMode === "auto" &&
+        !terminalUiState.terminalOpen &&
+        activeRightPanelSurface?.kind === "terminal");
+    const targetCwd = gitCwd ?? activeProject.workspaceRoot;
+    const targetWorktreePath = activeThread?.worktreePath ?? null;
+    const launched = terminalActions.launchTerminal({
+      idPrefix: "agy-cli",
+      place: (terminalId) =>
+        openInPanel
+          ? useRightPanelStore.getState().openTerminal(activeThreadRef, terminalId)
+          : storeNewTerminal(activeThreadRef, terminalId),
+      location: { cwd: targetCwd, worktreePath: targetWorktreePath },
+    });
+    if (!launched) return;
+    const targetTerminalId = launched.terminalId;
+    focusTerminal(activeThreadRef, targetTerminalId);
+    const openResult = await launched.result;
+    if (openResult._tag === "Failure") {
+      if (!isAtomCommandInterrupted(openResult)) {
+        const error = squashAtomCommandFailure(openResult);
+        setThreadError(
+          activeThreadRef.threadId,
+          thrownErrorMessage(error, m) ?? m(msg("Failed to launch native agy CLI.")),
+        );
+      }
+      return;
+    }
+
+    const command = buildAgyCliLaunchCommand(customAntigravityBinaryPath);
+    const writeResult = await terminalActions.writeToTerminal(targetTerminalId, `${command}\r`);
+    if (!writeResult) return;
+    if (writeResult._tag === "Failure" && !isAtomCommandInterrupted(writeResult)) {
+      const error = squashAtomCommandFailure(writeResult);
+      setThreadError(
+        activeThreadRef.threadId,
+        thrownErrorMessage(error, m) ?? m(msg("Failed to launch native agy CLI.")),
+      );
+    }
+  };
+  const launchAgyCliTerminalStable = useStableCallback(launchAgyCliTerminal);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the active thread's agy CLI launcher so drawer and panel terminal headers invoke the shared launch path
+  useEffect(() => {
+    if (!activeThreadRef) return;
+    return registerAgyCliLauncher(activeThreadRef, (options) => {
+      void launchAgyCliTerminalStable(options);
+    });
+  }, [activeThreadRef, launchAgyCliTerminalStable]);
   const closeTerminal = (terminalId: string) => {
     if (!hasTerminalWriteAccess() || !activeThreadRef) return;
     terminalActions.closeTerminalSession(terminalId, activeThreadRef);
@@ -395,7 +455,10 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const closePanelTerminalStable = useStableCallback(closePanelTerminal);
   const requestCloseTerminal = (terminalId: string) => {
     if (!hasTerminalWriteAccess()) return;
-    const label = activeTerminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m);
+    const label = resolveAgyCliTerminalLabel(
+      terminalId,
+      activeTerminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m),
+    );
     void confirmTerminalClose([label]).then((confirmed) => {
       if (confirmed && readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
         closeTerminal(terminalId);
@@ -405,7 +468,10 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const requestCloseTerminalStable = useStableCallback(requestCloseTerminal);
   const requestClosePanelTerminal = (terminalId: string) => {
     if (!hasTerminalWriteAccess()) return;
-    const label = activeTerminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m);
+    const label = resolveAgyCliTerminalLabel(
+      terminalId,
+      activeTerminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId, m),
+    );
     void confirmTerminalClose([label]).then((confirmed) => {
       if (confirmed && readEnvironmentScope(environmentId, AuthTerminalOperateScope)) {
         closePanelTerminal(terminalId);
@@ -470,6 +536,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     closePanelTerminalStable,
     createNewTerminalStable,
     lastInvokedScriptByProjectId,
+    launchAgyCliTerminalStable,
     requestClosePanelTerminalStable,
     requestCloseTerminalStable,
     runProjectScriptStable,
