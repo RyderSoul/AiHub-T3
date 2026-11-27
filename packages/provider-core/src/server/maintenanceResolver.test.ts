@@ -299,7 +299,7 @@ it.layer(
     ),
   );
 
-  it.effect("reads the latest version from the npm registry", () =>
+  it.effect("skips remote npm registry lookups and returns null", () =>
     resolveLatestProviderVersion(manualPackageTool).pipe(
       Effect.provide(ProviderLatestVersions.layer),
       Effect.provideService(
@@ -309,7 +309,7 @@ it.layer(
         ),
       ),
       Effect.map((version) => {
-        expect(version).toBe("1.2.3");
+        expect(version).toBeNull();
       }),
     ),
   );

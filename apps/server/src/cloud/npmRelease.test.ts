@@ -131,32 +131,25 @@ it.effect.each([
   }),
 );
 
-it.effect("falls back to public npm only when npm is not installed", () =>
+it.effect("does not fall back to public npm when npm is not installed", () =>
   Effect.gen(function* () {
     const urls: string[] = [];
     const service = yield* makeService(
       () => Effect.die("npm is not installed"),
       HttpClient.make((request) => {
         urls.push(request.url);
-        const response = request.url.endsWith("/nightly")
-          ? new Response(JSON.stringify({ version, t3code: { databaseMigration: 42 } }))
-          : request.url.endsWith("/latest")
-            ? new Response(new ReadableStream())
-            : new Response("{}", { status: 404 });
-        return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+        return Effect.succeed(HttpClientResponse.fromWeb(request, new Response("{}", { status: 404 })));
       }),
       false,
     );
-    expect(yield* service.get({ spec: "nightly" })).toEqual({ version, databaseMigration: 42 });
-    expect(yield* service.get({ spec: "9.9.9" })).toBeNull();
-    const stalled = yield* service.get({ spec: "latest" }).pipe(Effect.result, Effect.forkChild);
-    yield* TestClock.adjust("15 seconds");
-    expect(Result.isFailure(yield* Fiber.join(stalled))).toBe(true);
-    expect(urls).toEqual([
-      "https://registry.npmjs.org/t3/nightly",
-      "https://registry.npmjs.org/t3/9.9.9",
-      "https://registry.npmjs.org/t3/latest",
-    ]);
+    for (const spec of ["nightly", "9.9.9", "latest"]) {
+      const found = yield* service.get({ spec }).pipe(Effect.result);
+      expect(Result.isFailure(found)).toBe(true);
+      if (Result.isFailure(found)) {
+        expect(found.failure).toBeInstanceOf(ServerNpmReleaseError);
+      }
+    }
+    expect(urls).toEqual([]);
   }),
 );
 
