@@ -362,4 +362,61 @@ describe("DesktopConnectionCatalogStore", () => {
       assert.isNotEmpty(yield* savedFilesHolding(stateDir, original));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
+
+  it.effect("persists and round-trips 5+ direct BearerConnectionTarget hosts without any cap", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+        const hostCount = 6;
+        const targets = Array.from({ length: hostCount }, (_, index) => {
+          const n = index + 1;
+          return {
+            _tag: "BearerConnectionTarget" as const,
+            environmentId: EnvironmentId.make(`direct-host-${n}`),
+            label: `Worker Host ${n}`,
+            connectionId: `bearer:direct-host-${n}:https://host-${n}.tailnet.ts.net`,
+          };
+        });
+        const profiles = Array.from({ length: hostCount }, (_, index) => {
+          const n = index + 1;
+          return {
+            _tag: "BearerConnectionProfile" as const,
+            connectionId: `bearer:direct-host-${n}:https://host-${n}.tailnet.ts.net`,
+            environmentId: EnvironmentId.make(`direct-host-${n}`),
+            label: `Worker Host ${n}`,
+            httpBaseUrl: `https://host-${n}.tailnet.ts.net/`,
+            wsBaseUrl: `wss://host-${n}.tailnet.ts.net/`,
+          };
+        });
+        const credentials = Array.from({ length: hostCount }, (_, index) => {
+          const n = index + 1;
+          return {
+            connectionId: `bearer:direct-host-${n}:https://host-${n}.tailnet.ts.net`,
+            credential: {
+              _tag: "BearerConnectionCredential" as const,
+              token: `secret-token-${n}`,
+            },
+          };
+        });
+
+        const payload = JSON.stringify({
+          schemaVersion: 1,
+          targets,
+          profiles,
+          credentials,
+          remoteDpopTokens: [],
+          disabledEnvironmentIds: [],
+        });
+
+        assert.isTrue(yield* store.set(payload));
+        const loaded = yield* store.get;
+        assert.isTrue(Option.isSome(loaded));
+        const decoded = yield* decodeConnectionCatalog(Option.getOrThrow(loaded));
+        assert.equal(decoded.targets.length, hostCount);
+        assert.equal(decoded.profiles.length, hostCount);
+        assert.equal(decoded.credentials.length, hostCount);
+        assert.equal(decoded.targets[5]?.label, "Worker Host 6");
+      }),
+    ),
+  );
 });

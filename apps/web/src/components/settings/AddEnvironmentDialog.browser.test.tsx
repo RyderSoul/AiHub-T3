@@ -154,4 +154,16 @@ describe("AddEnvironmentDialog", () => {
       .toBeEnabled();
     await expect.element(page.getByText(/dismissed SSH attempt/)).not.toBeInTheDocument();
   });
+
+  it("defaults to direct Remote link without T3 Connect relay prompts", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(page.getByText(/Tailscale, LAN IP, or custom HTTPS URL/))
+      .toBeInTheDocument();
+    await expect.element(page.getByText(/T3 Connect/)).not.toBeInTheDocument();
+  });
 });

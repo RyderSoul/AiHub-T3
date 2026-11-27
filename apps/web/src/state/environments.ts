@@ -2,14 +2,21 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
   hasRelayRoute,
+  type EnvironmentHealthProbeResult,
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { Atom } from "effect/reactivity";
+import { msg } from "gt-react";
 import { useState } from "react";
 
+import { m } from "../i18n/messages";
+
 import { environmentCatalog } from "../connection/catalog";
+import { probeEnvironmentHealth } from "../connection/onboarding";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   environmentPresentations,
@@ -136,4 +143,179 @@ export function useEnvironmentMachines() {
 
 export function useConnectedEnvironmentIds() {
   return useAtomValue(environmentSummaries.connectedEnvironmentIdsAtom);
+}
+
+const ACTIVE_ENVIRONMENT_STORAGE_KEY = "t3code:active-environment-id";
+
+function readPersistedActiveEnvironmentId(): EnvironmentId | null {
+  try {
+    if (typeof window === "undefined" || typeof window.localStorage === "undefined") return null;
+    const raw = window.localStorage.getItem(ACTIVE_ENVIRONMENT_STORAGE_KEY)?.trim();
+    return raw ? (raw as EnvironmentId) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedActiveEnvironmentId(environmentId: EnvironmentId | null): void {
+  try {
+    if (typeof window === "undefined" || typeof window.localStorage === "undefined") return;
+    if (environmentId === null) {
+      window.localStorage.removeItem(ACTIVE_ENVIRONMENT_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(ACTIVE_ENVIRONMENT_STORAGE_KEY, environmentId);
+    }
+  } catch {
+    // Storage access can fail in restricted browser contexts.
+  }
+}
+
+export const selectedActiveEnvironmentIdAtom = Atom.make<EnvironmentId | null>(
+  readPersistedActiveEnvironmentId(),
+).pipe(Atom.keepAlive, Atom.withLabel("web-selected-active-environment-id"));
+
+export function resolveActiveEnvironmentId(input: {
+  readonly selectedId: EnvironmentId | null;
+  readonly primaryId: EnvironmentId | null;
+  readonly environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly connection: { readonly phase: string };
+    readonly entry: { readonly enabled: boolean };
+  }>;
+}): EnvironmentId | null {
+  if (
+    input.selectedId !== null &&
+    input.environments.some(
+      (environment) => environment.environmentId === input.selectedId && environment.entry.enabled,
+    )
+  ) {
+    return input.selectedId;
+  }
+  if (
+    input.primaryId !== null &&
+    input.environments.some((environment) => environment.environmentId === input.primaryId)
+  ) {
+    return input.primaryId;
+  }
+  const connected = input.environments.find(
+    (environment) => environment.entry.enabled && environment.connection.phase === "connected",
+  );
+  if (connected) return connected.environmentId;
+  const enabled = input.environments.find((environment) => environment.entry.enabled);
+  if (enabled) return enabled.environmentId;
+  return input.environments[0]?.environmentId ?? null;
+}
+
+export const activeEnvironmentIdAtom = Atom.make((get) => {
+  const selectedId = get(selectedActiveEnvironmentIdAtom);
+  const primaryId = get(primaryEnvironmentIdAtom);
+  const presentations = get(environmentPresentations.presentationsAtom);
+  const environments = [...presentations.entries()].map(([environmentId, presentation]) => ({
+    environmentId,
+    connection: presentation.connection,
+    entry: presentation.entry,
+  }));
+  return resolveActiveEnvironmentId({ selectedId, primaryId, environments });
+}).pipe(Atom.withLabel("web-active-environment-id"));
+
+export function setActiveEnvironmentId(environmentId: EnvironmentId | null): void {
+  writePersistedActiveEnvironmentId(environmentId);
+  appAtomRegistry.set(selectedActiveEnvironmentIdAtom, environmentId);
+}
+
+export function readActiveEnvironmentId(): EnvironmentId | null {
+  return appAtomRegistry.get(activeEnvironmentIdAtom);
+}
+
+export function useActiveEnvironmentId(): EnvironmentId | null {
+  return useAtomValue(activeEnvironmentIdAtom);
+}
+
+export function useActiveEnvironment(): EnvironmentPresentation | null {
+  return useEnvironment(useActiveEnvironmentId());
+}
+
+export type EnvironmentHealthProbeState =
+  | { readonly status: "probing" }
+  | {
+      readonly status: "ready";
+      readonly reachable: boolean;
+      readonly rttMs: number;
+      readonly checkedAt: number;
+      readonly error: string | null;
+      readonly environmentMismatch: boolean;
+    };
+
+export const environmentHealthProbesAtom = Atom.make<
+  ReadonlyMap<EnvironmentId, EnvironmentHealthProbeState>
+>(new Map()).pipe(Atom.keepAlive, Atom.withLabel("web-environment-health-probes"));
+
+const setHealthProbeEntry = (
+  environmentId: EnvironmentId,
+  state: EnvironmentHealthProbeState,
+): void => {
+  appAtomRegistry.update(environmentHealthProbesAtom, (current) => {
+    const next = new Map(current);
+    next.set(environmentId, state);
+    return next;
+  });
+};
+
+export async function probeEnvironmentHealthState(
+  environmentId: EnvironmentId,
+  activeHttpBaseUrl?: string | null,
+): Promise<EnvironmentHealthProbeResult | null> {
+  setHealthProbeEntry(environmentId, { status: "probing" });
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    probeEnvironmentHealth,
+    {
+      environmentId,
+      ...(activeHttpBaseUrl ? { httpBaseUrl: activeHttpBaseUrl } : {}),
+    },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") {
+    setHealthProbeEntry(environmentId, {
+      status: "ready",
+      reachable: false,
+      rttMs: 0,
+      checkedAt: Date.now(),
+      error: m(msg("Probe failed.")),
+      environmentMismatch: false,
+    });
+    return null;
+  }
+  const probe = result.value;
+  setHealthProbeEntry(environmentId, {
+    status: "ready",
+    reachable: probe.ok,
+    rttMs: probe.rttMs,
+    checkedAt: Date.now(),
+    error: probe.ok ? null : probe.error,
+    environmentMismatch: probe.ok ? probe.environmentMismatch : false,
+  });
+  return probe;
+}
+
+export async function probeAllEnvironmentHealthStates(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+): Promise<void> {
+  await Promise.all(
+    environments.map((environment) => probeEnvironmentHealthState(environment.environmentId)),
+  );
+}
+
+export function useEnvironmentHealthProbes(): ReadonlyMap<
+  EnvironmentId,
+  EnvironmentHealthProbeState
+> {
+  return useAtomValue(environmentHealthProbesAtom);
+}
+
+export function useEnvironmentHealthProbe(
+  environmentId: EnvironmentId | null,
+): EnvironmentHealthProbeState | null {
+  const probes = useEnvironmentHealthProbes();
+  return environmentId === null ? null : (probes.get(environmentId) ?? null);
 }

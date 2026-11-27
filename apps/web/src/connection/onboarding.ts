@@ -43,3 +43,24 @@ export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
       Effect.flatMap((onboarding) => onboarding.reaches(input)),
     ),
 });
+
+export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:update-bearer",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "serial",
+    key: (input: ConnectionOnboarding.BearerConnectionUpdateInput) => input.environmentId,
+  },
+  execute: (input: ConnectionOnboarding.BearerConnectionUpdateInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.updateBearer(input)),
+    ),
+});
+
+export const probeEnvironmentHealth = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:probe-environment",
+  execute: (input: ConnectionOnboarding.ProbeEnvironmentInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.probe(input)),
+    ),
+});
