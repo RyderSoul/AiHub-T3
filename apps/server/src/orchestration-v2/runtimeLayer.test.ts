@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeChildProcess from "node:child_process";
+
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
@@ -42,6 +45,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -960,10 +964,16 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         yield* Deferred.succeed(releaseUpdate, undefined);
         yield* Fiber.join(updateFiber);
         const deletedProject = yield* Fiber.join(deleteFiber);
-        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const projectionAfterDelete = yield* orchestrator
+          .getThreadProjection(threadId)
+          .pipe(Effect.flip);
         assert.isNotNull(deletedProject.deletedAt);
-        assert.isNotNull(projection.thread.deletedAt);
-        assert.equal(projection.thread.title, "Updated before deletion");
+        assert.equal(projectionAfterDelete._tag, "OrchestratorProjectionError");
+        assert.deepEqual(
+          yield* eventSink.readByCommandId({ commandId: updateCommandId }).pipe(Stream.runCollect),
+          [],
+        );
+        assert.equal(yield* orchestrator.getThreadEventSequence(threadId), 0);
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
@@ -1077,9 +1087,17 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
           yield* Deferred.succeed(releaseUpdate, undefined);
           yield* Fiber.join(updateFiber);
           yield* Fiber.join(deleteFiber);
-          const sideChat = yield* orchestrator.getThreadProjection(sideChatId);
-          assert.isNotNull(sideChat.thread.deletedAt);
-          assert.equal(sideChat.thread.title, "Updated before deletion");
+          const sideChatAfterDelete = yield* orchestrator
+            .getThreadProjection(sideChatId)
+            .pipe(Effect.flip);
+          assert.equal(sideChatAfterDelete._tag, "OrchestratorProjectionError");
+          assert.deepEqual(
+            yield* eventSink
+              .readByCommandId({ commandId: updateCommandId })
+              .pipe(Stream.runCollect),
+            [],
+          );
+          assert.equal(yield* orchestrator.getThreadEventSequence(sideChatId), 0);
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
@@ -1183,8 +1201,14 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         yield* Deferred.succeed(releaseDelete, undefined);
         yield* Fiber.join(deleteFiber);
         yield* Fiber.join(forkFiber);
-        assert.isNotNull((yield* orchestrator.getThreadProjection(parentId)).thread.deletedAt);
-        assert.isNotNull((yield* orchestrator.getThreadProjection(sideChatId)).thread.deletedAt);
+        const parentAfterDelete = yield* orchestrator
+          .getThreadProjection(parentId)
+          .pipe(Effect.flip);
+        const sideChatAfterDelete = yield* orchestrator
+          .getThreadProjection(sideChatId)
+          .pipe(Effect.flip);
+        assert.equal(parentAfterDelete._tag, "OrchestratorProjectionError");
+        assert.equal(sideChatAfterDelete._tag, "OrchestratorProjectionError");
       }).pipe(Effect.ensuring(Effect.sync(() => lockSpy.mockRestore())));
     }),
   );
@@ -1345,7 +1369,10 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       );
       assert.deepEqual(
         { afterLastForks: yield* pagesOnDisk, forkOfDeleted },
-        { afterLastForks: [false, false, false], forkOfDeleted: `Thread ${first} was deleted.` },
+        {
+          afterLastForks: [false, false, false],
+          forkOfDeleted: `ProjectionStoreThreadNotFoundError: No orchestration projection exists for thread ${first}.`,
+        },
       );
     }),
   );
@@ -1875,7 +1902,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             threadId,
           });
           const deletedCommandId = CommandId.make("runtime-rollback-deleted");
-          const deletedSequence = yield* orchestrator.getThreadEventSequence(threadId);
           const deleted = yield* orchestrator
             .dispatch({
               type: "checkpoint.rollback",
@@ -1886,9 +1912,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               restoreFiles: false,
             })
             .pipe(Effect.flip);
-          assert.instanceOf(deleted, Orchestrator.OrchestratorDispatchError);
-          assert.equal(deleted.cause, `Thread ${threadId} is deleted.`);
-          assert.equal(yield* orchestrator.getThreadEventSequence(threadId), deletedSequence);
+          assert.instanceOf(deleted, Orchestrator.OrchestratorProjectionError);
+          assert.equal(yield* orchestrator.getThreadEventSequence(threadId), 0);
           assert.deepEqual(yield* outbox.listByCommandId(deletedCommandId), []);
         } else {
           const error = yield* rollback.pipe(Effect.flip);
@@ -3987,15 +4012,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         },
       );
 
-      const projection = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(projection.thread.title, "Renamed lifecycle thread");
-      assert.equal(projection.thread.branch, "feature/v2");
-      assert.equal(projection.thread.worktreePath, "/tmp/t3-v2-worktree");
-      assert.equal(projection.thread.runtimeMode, "approval-required");
-      assert.equal(projection.thread.interactionMode, "plan");
-      assert.equal(projection.thread.modelSelection.model, "gpt-5.5");
-      assert.isNotNull(projection.thread.archivedAt);
-      assert.isNotNull(projection.thread.deletedAt);
+      const deletedEvent = remove.storedEvents[0]?.event;
+      assert.equal(deletedEvent?.type, "thread.deleted");
+      if (deletedEvent?.type === "thread.deleted") {
+        assert.equal(deletedEvent.payload.title, "Renamed lifecycle thread");
+        assert.equal(deletedEvent.payload.branch, "feature/v2");
+        assert.equal(deletedEvent.payload.worktreePath, "/tmp/t3-v2-worktree");
+        assert.equal(deletedEvent.payload.runtimeMode, "approval-required");
+        assert.equal(deletedEvent.payload.interactionMode, "plan");
+        assert.equal(deletedEvent.payload.modelSelection.model, "gpt-5.5");
+        assert.isNotNull(deletedEvent.payload.archivedAt);
+        assert.isNotNull(deletedEvent.payload.deletedAt);
+      }
+      const missingAfterDelete = yield* orchestrator
+        .getThreadProjection(threadId)
+        .pipe(Effect.flip);
+      assert.equal(missingAfterDelete._tag, "OrchestratorProjectionError");
     }),
   );
 
@@ -14816,6 +14848,466 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
             resumedQueuedRun?.queueHeld,
             "a refused resume re-holds the queue instead of leaving it looking resumable",
           );
+        }),
+    );
+  },
+);
+
+const layerHardDeleteFullTest = Layer.mergeAll(
+  RuntimeLayer.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
+  RuntimeLayer.layerProjectService,
+  RuntimeLayer.layerEventSink,
+  ProjectionStore.layer,
+  ThreadCommandExecutor.layer,
+).pipe(
+  Layer.provide(
+    Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
+      peek: () =>
+        Effect.succeed({
+          repositoryIdentity: null,
+          faviconPath: null,
+          repositoryIdentityResolved: false,
+        }),
+      getAvailable: () =>
+        Effect.succeed({
+          repositoryIdentity: null,
+          faviconPath: null,
+          repositoryIdentityResolved: false,
+        }),
+      invalidate: () => Effect.void,
+    }),
+  ),
+  Layer.provide(
+    Layer.mock(WorkspacePaths.WorkspacePaths)({
+      normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot),
+    }),
+  ),
+  Layer.provideMerge(layerResourceCleanupTest),
+  Layer.provide(McpSessionRegistryTestkit.layer),
+  Layer.provide(McpProviderSessions.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(layerCheckpointStoreTest),
+  Layer.provideMerge(layerServerConfig),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(layerTestProviderInstanceRegistry),
+  Layer.provide(layerGitWorkflowTest),
+  Layer.provideMerge(layerPlatformTest),
+);
+
+it.layer(layerHardDeleteFullTest)(
+  "hard-delete full-stack SQLite and dirty worktree cleanup",
+  (it) => {
+    it.effect(
+      "broadcasts thread.deleted, purges every SQLite table in sqlite_master, and cleans dirty worktree, branch, refs, and attachments",
+      () =>
+        Effect.gen(function* () {
+          const projects = yield* ProjectService.ProjectService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sql = yield* SqlClient.SqlClient;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const config = yield* ServerConfig.ServerConfig;
+
+          const runGit = (cwd: string, args: ReadonlyArray<string>, allowFailure = false) => {
+            try {
+              return NodeChildProcess.execFileSync("git", [...args], {
+                cwd,
+                encoding: "utf8",
+                env: {
+                  ...process.env,
+                  GIT_TERMINAL_PROMPT: "0",
+                  GCM_INTERACTIVE: "never",
+                },
+              }).trim();
+            } catch (error) {
+              if (allowFailure) return null;
+              throw error;
+            }
+          };
+
+          const tempRoot = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: "t3-hard-delete-e2e-",
+          });
+          const repoRoot = path.join(tempRoot, "repo");
+          const worktreesDir = path.join(tempRoot, "worktrees");
+          yield* fileSystem.makeDirectory(repoRoot, { recursive: true });
+          yield* fileSystem.makeDirectory(worktreesDir, { recursive: true });
+
+          runGit(repoRoot, ["init", "-b", "main"]);
+          runGit(repoRoot, ["config", "user.email", "hard-delete@example.test"]);
+          runGit(repoRoot, ["config", "user.name", "Hard Delete Test"]);
+          yield* fileSystem.writeFileString(path.join(repoRoot, "tracked.txt"), "base content\n");
+          runGit(repoRoot, ["add", "."]);
+          runGit(repoRoot, ["commit", "-m", "Initial commit"]);
+
+          const deletedBranch = "t3code/hard-delete-target";
+          const deletedWorktree = path.join(worktreesDir, "deleted-dirty");
+          runGit(repoRoot, ["worktree", "add", "-b", deletedBranch, deletedWorktree]);
+          yield* fileSystem.writeFileString(
+            path.join(deletedWorktree, "tracked.txt"),
+            "modified tracked work\n",
+          );
+          yield* fileSystem.writeFileString(
+            path.join(deletedWorktree, "untracked.txt"),
+            "untracked local notes\n",
+          );
+          yield* fileSystem.makeDirectory(path.join(deletedWorktree, ".scratch"), {
+            recursive: true,
+          });
+          yield* fileSystem.writeFileString(
+            path.join(deletedWorktree, ".scratch", "temp.log"),
+            "temp\n",
+          );
+
+          const liveBranch = "t3code/live-keep";
+          const liveWorktree = path.join(worktreesDir, "live-keep");
+          runGit(repoRoot, ["worktree", "add", "-b", liveBranch, liveWorktree]);
+
+          const projectId = ProjectId.make("project-hard-delete-e2e");
+          const deletedThreadId = ThreadId.make("thread-hard-delete-e2e");
+          const liveThreadId = ThreadId.make("thread-hard-delete-live");
+
+          yield* projects.create({
+            commandId: CommandId.make("cmd:hd:project"),
+            projectId,
+            title: "Hard Delete Repo",
+            workspaceRoot: repoRoot,
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:hd:create-deleted"),
+            threadId: deletedThreadId,
+            projectId,
+            title: "Sensitive Deleted Thread",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: deletedBranch,
+            worktreePath: deletedWorktree,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd:hd:create-live"),
+            threadId: liveThreadId,
+            projectId,
+            title: "Surviving Live Thread",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: liveBranch,
+            worktreePath: liveWorktree,
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const attachment = {
+            type: "image",
+            id: createAttachmentId(deletedThreadId)!,
+            name: "secret.png",
+            mimeType: "image/png",
+            sizeBytes: 12,
+          } as const;
+          const attachmentPath = path.join(config.attachmentsDir, `${attachment.id}.png`);
+          yield* fileSystem.makeDirectory(config.attachmentsDir, { recursive: true });
+          yield* fileSystem.writeFileString(attachmentPath, "secret-image");
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("cmd:hd:msg"),
+            threadId: deletedThreadId,
+            messageId: MessageId.make("msg:hard-delete-e2e"),
+            text: "unique_hard_delete_token_88123",
+            attachments: [attachment],
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          const beforeProjection = yield* orchestrator.getThreadProjection(deletedThreadId);
+          const runId = beforeProjection.runs[0]!.id;
+          const nodeId = beforeProjection.nodes[0]!.id;
+          const nowIso = DateTime.formatIso(yield* DateTime.now);
+          const scopeId = "scope:hard-delete-e2e";
+          const providerSessionId = "session:hard-delete-only";
+          const providerThreadId = "pthread:hard-delete-only";
+          const providerTurnId = "pturn:hard-delete-only";
+          const checkpointId = "chk:hard-delete-e2e";
+
+          const scopeDigestHex = NodeChildProcess.execFileSync(
+            process.execPath,
+            [
+              "-e",
+              `process.stdout.write(require("node:crypto").createHash("sha256").update(${JSON.stringify(scopeId)}).digest("hex").slice(0,32))`,
+            ],
+            { encoding: "utf8" },
+          );
+          const guideRunId = RunId.make("review-guide-hard-delete-1");
+          const runPayloadRows = yield* sql<{ readonly payload_json: string }>`
+          SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id = ${runId}
+        `;
+          const guideRunPayloadJson = JSON.stringify({
+            ...(JSON.parse(runPayloadRows[0]!.payload_json) as Record<string, unknown>),
+            id: guideRunId,
+            ordinal: 99,
+            status: "completed",
+            completedAt: nowIso,
+          });
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_thread_id, status,
+            requested_at, completed_at, payload_json
+          ) VALUES (
+            ${guideRunId}, ${deletedThreadId}, 99, 'codex', NULL, 'completed',
+            ${nowIso}, ${nowIso}, ${guideRunPayloadJson}
+          )
+        `;
+          const checkpointRefs = [
+            `refs/t3/checkpoints/${Base64Url.encode(deletedThreadId)}/turn/1`,
+            `refs/t3/orchestration-v2/checkpoints/${Base64Url.encode(scopeDigestHex)}/1`,
+            `refs/t3/review-guide/${guideRunId}/base`,
+            `refs/t3code/${deletedThreadId}/state`,
+          ];
+          for (const ref of checkpointRefs) {
+            runGit(repoRoot, ["update-ref", ref, "HEAD"]);
+          }
+          const liveRef = `refs/t3code/${liveThreadId}/state`;
+          runGit(repoRoot, ["update-ref", liveRef, "HEAD"]);
+
+          const providerSessionPayloadJson = JSON.stringify({
+            id: providerSessionId,
+            driver: "codex",
+            providerInstanceId: "codex",
+            status: "stopped",
+            cwd: deletedWorktree,
+            model: "gpt-5.4",
+            capabilities: CodexProviderCapabilitiesV2,
+            extensionStatuses: [],
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            lastError: null,
+          });
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_sessions (
+            provider_session_id, thread_id, provider, status, model, updated_at, payload_json
+          ) VALUES (
+            ${providerSessionId}, ${deletedThreadId}, 'codex', 'stopped', 'gpt-5.4', ${nowIso}, ${providerSessionPayloadJson}
+          )
+        `;
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_session_bindings (
+            provider_session_id, thread_id
+          ) VALUES (${providerSessionId}, ${deletedThreadId})
+        `;
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_threads (
+            provider_thread_id, thread_id, owner_node_id, provider, provider_session_id,
+            status, first_run_ordinal, last_run_ordinal, updated_at, payload_json
+          ) VALUES (
+            ${providerThreadId}, ${deletedThreadId}, ${nodeId}, 'codex', ${providerSessionId},
+            'stopped', 1, 1, ${nowIso}, '{}'
+          )
+        `;
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_provider_turns (
+            provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id,
+            ordinal, status, started_at, completed_at, payload_json
+          ) VALUES (
+            ${providerTurnId}, ${deletedThreadId}, ${providerThreadId}, ${nodeId}, NULL,
+            1, 'completed', ${nowIso}, ${nowIso}, '{}'
+          )
+        `;
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_checkpoint_scopes (
+            scope_id, thread_id, run_id, node_id, parent_scope_id, provider_thread_id,
+            kind, ordinal_within_parent, advances_app_run_count, created_at, payload_json
+          ) VALUES (
+            ${scopeId}, ${deletedThreadId}, ${runId}, ${nodeId}, NULL, ${providerThreadId},
+            'thread', 1, 1, ${nowIso}, '{}'
+          )
+        `;
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_checkpoints (
+            checkpoint_id, thread_id, scope_id, run_id, node_id, parent_checkpoint_id,
+            ordinal_within_scope, app_run_ordinal, status, captured_at, payload_json
+          ) VALUES (
+            ${checkpointId}, ${deletedThreadId}, ${scopeId}, ${runId}, ${nodeId}, NULL,
+            1, 1, 'ready', ${nowIso}, '{}'
+          )
+        `;
+          yield* sql`
+          INSERT INTO provider_session_runtime (
+            thread_id, provider_name, adapter_key, runtime_mode, status, last_seen_at
+          ) VALUES (${deletedThreadId}, 'codex', 'codex', 'full-access', 'stopped', ${nowIso})
+        `;
+          yield* sql`
+          INSERT INTO mcp_app_model_context (
+            thread_id, item_id, server, tool, text, updated_at
+          ) VALUES (${deletedThreadId}, 'item:mcp', 'srv', 'tool', 'ctx', ${nowIso})
+        `;
+          yield* sql`
+          INSERT INTO agent_feedback (
+            id, thread_id, run_id, created_at, kind, subject, expected, actual, workaround, source
+          ) VALUES (
+            'feedback:hard-delete', ${deletedThreadId}, ${runId}, ${nowIso},
+            'bug', 'subj', 'exp', 'act', 'work', 'test'
+          )
+        `;
+          yield* sql`
+          INSERT INTO orchestration_v2_thread_launch_workflows (
+            command_id, thread_id, project_id, status, title, created_at, updated_at
+          ) VALUES (
+            'launch:hard-delete', ${deletedThreadId}, ${projectId}, 'completed', 'launch', ${nowIso}, ${nowIso}
+          )
+        `;
+          yield* sql`
+          INSERT INTO orchestration_v2_legacy_imports (
+            thread_id, source_updated_at, shell_imported_at
+          ) VALUES (${deletedThreadId}, ${nowIso}, ${nowIso})
+        `;
+          yield* sql`
+          INSERT INTO projection_threads (
+            thread_id, project_id, title, model_selection_json,
+            runtime_mode, interaction_mode, branch, worktree_path, latest_turn_id,
+            created_at, updated_at, archived_at, deleted_at
+          ) VALUES (
+            ${deletedThreadId}, ${projectId}, 'V1 copy', '{"instanceId":"codex","model":"gpt-5.4"}',
+            'full-access', 'default', ${deletedBranch}, ${deletedWorktree}, NULL,
+            ${nowIso}, ${nowIso}, NULL, NULL
+          )
+        `;
+          yield* sql`
+          INSERT INTO projection_thread_messages (
+            message_id, thread_id, turn_id, role, text, attachments_json,
+            is_streaming, created_at, updated_at
+          ) VALUES (
+            'v1-msg:hard-delete', ${deletedThreadId}, NULL, 'user', 'v1 text', '[]',
+            0, ${nowIso}, ${nowIso}
+          )
+        `;
+
+          const subscriptionStarted = yield* Deferred.make<void>();
+          const deletedEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+          const listenerFiber = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.tap(() => Effect.void),
+            Stream.filter(
+              (event) => event.type === "thread.deleted" && event.threadId === deletedThreadId,
+            ),
+            Stream.take(1),
+            Stream.runForEach((event) => Queue.offer(deletedEvents, event)),
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Deferred.succeed(subscriptionStarted, undefined);
+          yield* Deferred.await(subscriptionStarted);
+          yield* Effect.yieldNow;
+
+          yield* orchestrator.dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make("cmd:hd:delete"),
+            threadId: deletedThreadId,
+          });
+          yield* worker.drain();
+          yield* Fiber.join(listenerFiber);
+
+          const broadcast = yield* Queue.take(deletedEvents);
+          assert.equal(broadcast.type, "thread.deleted");
+          assert.equal(broadcast.threadId, deletedThreadId);
+
+          const missingProjection = yield* orchestrator
+            .getThreadProjection(deletedThreadId)
+            .pipe(Effect.flip);
+          assert.equal(missingProjection._tag, "OrchestratorProjectionError");
+
+          // Scan EVERY table in sqlite_master to prove zero residual rows remain for deletedThreadId.
+          const tables = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'table'
+            AND name NOT LIKE 'sqlite_%'
+            AND name NOT LIKE 'orchestration_v2_message_search%'
+          ORDER BY name ASC
+        `;
+          const needleTokens = [
+            deletedThreadId,
+            runId,
+            guideRunId,
+            nodeId,
+            providerSessionId,
+            providerThreadId,
+            providerTurnId,
+            scopeId,
+            checkpointId,
+          ];
+          const residualRefs: Array<{ readonly table: string; readonly count: number }> = [];
+          const matchColumns = new Set([
+            "thread_id",
+            "source_thread_id",
+            "target_thread_id",
+            "child_thread_id",
+            "parent_thread_id",
+            "stream_id",
+            "aggregate_id",
+            "source_proposed_plan_thread_id",
+            "implementation_thread_id",
+            "run_id",
+            "node_id",
+            "provider_session_id",
+            "provider_thread_id",
+            "provider_turn_id",
+            "scope_id",
+            "checkpoint_id",
+          ]);
+          for (const { name } of tables) {
+            const cols = yield* sql<{ readonly name: string }>`
+            SELECT name FROM pragma_table_info(${name})
+          `;
+            for (const col of cols) {
+              if (matchColumns.has(col.name)) {
+                const rows = yield* sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count FROM ${sql(name)}
+                WHERE ${sql(col.name)} IN ${sql.in(needleTokens)}
+              `;
+                const count = rows[0]?.count ?? 0;
+                if (count > 0) residualRefs.push({ table: `${name}.${col.name}`, count });
+              } else if (col.name === "payload_json") {
+                const rows = yield* sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count FROM ${sql(name)}
+                WHERE payload_json LIKE ${`%${deletedThreadId}%`}
+              `;
+                const count = rows[0]?.count ?? 0;
+                if (count > 0) residualRefs.push({ table: `${name}.payload_json`, count });
+              }
+            }
+          }
+          assert.deepEqual(residualRefs, []);
+
+          const ftsMatches = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM orchestration_v2_message_search
+          WHERE orchestration_v2_message_search MATCH '"unique_hard_delete_token_88123"'
+        `;
+          assert.equal(ftsMatches[0]?.count, 0);
+
+          // Worktree directory, temp branch, thread refs, and attachment file are completely gone.
+          assert.isFalse(yield* fileSystem.exists(deletedWorktree));
+          assert.isNull(
+            runGit(repoRoot, ["show-ref", "--verify", `refs/heads/${deletedBranch}`], true),
+          );
+          for (const ref of checkpointRefs) {
+            assert.isNull(runGit(repoRoot, ["show-ref", "--verify", ref], true));
+          }
+          assert.isFalse(yield* fileSystem.exists(attachmentPath));
+
+          // Sibling live thread and its worktree, branch, and ref stay completely intact.
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(liveThreadId)).thread.id,
+            liveThreadId,
+          );
+          assert.isTrue(yield* fileSystem.exists(liveWorktree));
+          assert.isNotNull(
+            runGit(repoRoot, ["show-ref", "--verify", `refs/heads/${liveBranch}`], true),
+          );
+          assert.isNotNull(runGit(repoRoot, ["show-ref", "--verify", liveRef], true));
         }),
     );
   },

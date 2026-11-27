@@ -909,7 +909,8 @@ it.effect(
         commandId: CommandId.make("delete-with-old-history"),
         threadId,
       });
-      assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+      const deletedMissing = yield* projections.getThread(threadId).pipe(Effect.flip);
+      assert.equal(deletedMissing._tag, "ProjectionStoreThreadNotFoundError");
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1921,10 +1922,14 @@ it.effect.each([false, true])("rejects thread.create for an existing id (deleted
         commandId: CommandId.make(`delete:${threadId}`),
         threadId,
       });
+      const deletedMissing = yield* projections.getThread(threadId).pipe(Effect.flip);
+      assert.equal(deletedMissing._tag, "ProjectionStoreThreadNotFoundError");
+      assert.equal(yield* orchestrator.getThreadEventSequence(threadId), 0);
+      return;
     }
     const before = yield* projections.getThread(threadId);
     assert.isNotNull(before.activeProviderThreadId);
-    assert.equal(before.deletedAt !== null, deleted);
+    assert.isNull(before.deletedAt);
     const sequence = yield* orchestrator.getThreadEventSequence(threadId);
     yield* TestClock.adjust("1 second");
     const duplicate = {

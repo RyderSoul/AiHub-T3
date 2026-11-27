@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type * as SqlError from "effect/sql/SqlError";
 
 import {
   EVENT_LOG_PRUNE_MARK,
@@ -56,15 +55,10 @@ const RETAINED_EVENT_HISTORY = Duration.days(1);
 // Small pages bound work on the reader worker and synchronous fallback.
 const PAGE_SIZE = 50;
 const REFERENCE_SCAN_WINDOW = 1000;
-// Bounds how long one purge statement holds the writer: on a real database a 500-row batch of
-// turn items took about 400 ms, index and count-trigger work included.
-const PURGE_BATCH_SIZE = 50;
-// Titles default to the first message, so a tombstone cannot keep the real one.
+// Placeholder title retained as an exported constant for compatibility with older callers/tests.
 export const DELETED_THREAD_TITLE = "Deleted thread";
 
-// Every thread_id table that holds conversation text. The thread row stays as the tombstone, and
-// the metadata that storage cleanup and usage history still read (checkpoints, provider sessions,
-// provider turns, run attempts, context transfers) stays with it.
+// Core V2/V1 tables referencing a thread directly by `thread_id`.
 export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_turn_item_positions",
   "orchestration_v2_projection_turn_items",
@@ -76,9 +70,718 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_projection_runtime_requests",
   "orchestration_v2_projection_plans",
   "mcp_app_model_context",
-  // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
 ] as const;
+
+export interface ThreadSqlCleanupMetadata {
+  readonly threadId: ThreadId;
+  readonly worktreePath: string | null;
+  readonly branch: string | null;
+  readonly projectWorkspaceRoot: string | null;
+  readonly scopeIds: ReadonlyArray<string>;
+  readonly scopeCwds: ReadonlyArray<string>;
+  readonly runIds: ReadonlyArray<string>;
+  readonly activeProviderSessionIds: ReadonlyArray<string>;
+  readonly preservedWorktreePaths: ReadonlyArray<string>;
+  readonly preservedBranches: ReadonlyArray<string>;
+  readonly preservedScopeIds: ReadonlyArray<string>;
+  readonly remainingForkReferencedThreadIds: ReadonlyArray<string>;
+}
+
+const maintenanceSqlClients = new WeakMap<ProjectionMaintenanceV2Shape, SqlClient.SqlClient>();
+
+export function getSqlClientForMaintenance(
+  maintenance: ProjectionMaintenanceV2Shape,
+): SqlClient.SqlClient | undefined {
+  return maintenanceSqlClients.get(maintenance);
+}
+
+const listExistingTables = (sql: SqlClient.SqlClient) =>
+  sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table'
+  `.pipe(Effect.map((rows) => new Set(rows.map((row) => row.name))));
+
+/**
+ * Reads all Git/worktree/fork metadata for a thread before its SQLite rows are permanently purged.
+ */
+export const readThreadCleanupMetadata = Effect.fn(
+  "ProjectionMaintenance.readThreadCleanupMetadata",
+)(function* (
+  sql: SqlClient.SqlClient,
+  threadId: ThreadId,
+): Effect.fn.Return<ThreadSqlCleanupMetadata, import("effect/sql/SqlError").SqlError> {
+  const tables = yield* listExistingTables(sql).pipe(NodeSqliteClient.readOnly);
+
+  let worktreePath: string | null = null;
+  let branch: string | null = null;
+  let projectId: string | null = null;
+  let projectWorkspaceRoot: string | null = null;
+
+  if (tables.has("orchestration_v2_projection_threads")) {
+    const rows = tables.has("projection_projects")
+      ? yield* sql<{
+          readonly projectId: string;
+          readonly branch: string | null;
+          readonly worktreePath: string | null;
+          readonly workspaceRoot: string | null;
+        }>`
+            SELECT
+              t.project_id AS "projectId",
+              json_extract(t.payload_json, '$.branch') AS branch,
+              json_extract(t.payload_json, '$.worktreePath') AS "worktreePath",
+              p.workspace_root AS "workspaceRoot"
+            FROM orchestration_v2_projection_threads t
+            LEFT JOIN projection_projects p ON p.project_id = t.project_id
+            WHERE t.thread_id = ${threadId}
+            LIMIT 1
+          `.pipe(NodeSqliteClient.readOnly)
+      : yield* sql<{
+          readonly projectId: string;
+          readonly branch: string | null;
+          readonly worktreePath: string | null;
+          readonly workspaceRoot: string | null;
+        }>`
+            SELECT
+              project_id AS "projectId",
+              json_extract(payload_json, '$.branch') AS branch,
+              json_extract(payload_json, '$.worktreePath') AS "worktreePath",
+              NULL AS "workspaceRoot"
+            FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${threadId}
+            LIMIT 1
+          `.pipe(NodeSqliteClient.readOnly);
+    if (rows[0]) {
+      projectId = rows[0].projectId;
+      branch = rows[0].branch;
+      worktreePath = rows[0].worktreePath;
+      projectWorkspaceRoot = rows[0].workspaceRoot;
+    }
+  }
+
+  if (projectId === null && tables.has("projection_threads")) {
+    const rows = tables.has("projection_projects")
+      ? yield* sql<{
+          readonly projectId: string;
+          readonly branch: string | null;
+          readonly worktreePath: string | null;
+          readonly workspaceRoot: string | null;
+        }>`
+            SELECT
+              t.project_id AS "projectId",
+              t.branch AS branch,
+              t.worktree_path AS "worktreePath",
+              p.workspace_root AS "workspaceRoot"
+            FROM projection_threads t
+            LEFT JOIN projection_projects p ON p.project_id = t.project_id
+            WHERE t.thread_id = ${threadId}
+            LIMIT 1
+          `.pipe(NodeSqliteClient.readOnly)
+      : [];
+    if (rows[0]) {
+      projectId = rows[0].projectId;
+      branch = rows[0].branch;
+      worktreePath = rows[0].worktreePath;
+      projectWorkspaceRoot = rows[0].workspaceRoot;
+    }
+  }
+
+  const scopeRows = tables.has("orchestration_v2_projection_checkpoint_scopes")
+    ? yield* sql<{ readonly scopeId: string; readonly cwd: string | null }>`
+          SELECT scope_id AS "scopeId", json_extract(payload_json, '$.cwd') AS cwd
+          FROM orchestration_v2_projection_checkpoint_scopes
+          WHERE thread_id = ${threadId}
+        `.pipe(NodeSqliteClient.readOnly)
+    : [];
+
+  const runRows = tables.has("orchestration_v2_projection_runs")
+    ? yield* sql<{ readonly runId: string }>`
+          SELECT run_id AS "runId"
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${threadId}
+        `.pipe(NodeSqliteClient.readOnly)
+    : [];
+
+  const activeProviderSessionIds = tables.has("orchestration_v2_projection_provider_sessions")
+    ? (yield* sql<{ readonly id: string }>`
+            SELECT provider_session_id AS id
+            FROM orchestration_v2_projection_provider_sessions
+            WHERE thread_id = ${threadId} AND status <> 'stopped'
+          `.pipe(NodeSqliteClient.readOnly)).map((row) => row.id)
+    : [];
+
+  const preservedWorktreePaths: string[] = [];
+  const preservedBranches: string[] = [];
+  const remainingForkReferencedThreadIds = new Set<string>();
+  if (tables.has("orchestration_v2_projection_threads")) {
+    const otherThreads = yield* sql<{
+      readonly projectId: string;
+      readonly worktreePath: string | null;
+      readonly branch: string | null;
+      readonly forkedFromThreadId: string | null;
+    }>`
+        SELECT
+          project_id AS "projectId",
+          json_extract(payload_json, '$.worktreePath') AS "worktreePath",
+          json_extract(payload_json, '$.branch') AS branch,
+          json_extract(payload_json, '$.forkedFrom.threadId') AS "forkedFromThreadId"
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id <> ${threadId} AND deleted_at IS NULL
+      `.pipe(NodeSqliteClient.readOnly);
+    for (const row of otherThreads) {
+      if (row.worktreePath) preservedWorktreePaths.push(row.worktreePath);
+      if (row.branch && (projectId === null || row.projectId === projectId)) {
+        preservedBranches.push(row.branch);
+      }
+      if (row.forkedFromThreadId) {
+        remainingForkReferencedThreadIds.add(row.forkedFromThreadId);
+      }
+    }
+  }
+
+  const preservedScopeIds: string[] = tables.has("orchestration_v2_projection_checkpoint_scopes")
+    ? (yield* sql<{ readonly scopeId: string }>`
+            SELECT scope_id AS "scopeId"
+            FROM orchestration_v2_projection_checkpoint_scopes
+            WHERE thread_id <> ${threadId}
+          `.pipe(NodeSqliteClient.readOnly)).map((row) => row.scopeId)
+    : [];
+
+  return {
+    threadId,
+    worktreePath,
+    branch,
+    projectWorkspaceRoot,
+    scopeIds: scopeRows.map((row) => row.scopeId),
+    scopeCwds: scopeRows.flatMap((row) => (row.cwd ? [row.cwd] : [])),
+    runIds: runRows.map((row) => row.runId),
+    activeProviderSessionIds,
+    preservedWorktreePaths,
+    preservedBranches,
+    preservedScopeIds,
+    remainingForkReferencedThreadIds: [...remainingForkReferencedThreadIds],
+  };
+});
+
+/**
+ * Transactionally deletes all SQLite rows referencing `threadId` in trigger-safe order.
+ * If `requireDeletedTombstone` is true and a live row exists, returns 0 without deleting.
+ */
+export const hardPurgeThreadRows = Effect.fn("ProjectionMaintenance.hardPurgeThreadRows")(
+  function* (
+    sql: SqlClient.SqlClient,
+    threadId: ThreadId,
+    options?: { readonly requireDeletedTombstone?: boolean },
+  ) {
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const tables = yield* listExistingTables(sql);
+
+        if (options?.requireDeletedTombstone === true) {
+          if (tables.has("orchestration_v2_projection_threads")) {
+            const v2Rows = yield* sql<{ readonly deleted_at: string | null }>`
+            SELECT deleted_at FROM orchestration_v2_projection_threads
+            WHERE thread_id = ${threadId}
+            LIMIT 1
+          `;
+            if (v2Rows[0] && v2Rows[0].deleted_at === null) {
+              return 0;
+            }
+          }
+          if (tables.has("projection_threads")) {
+            const v1Rows = yield* sql<{ readonly deleted_at: string | null }>`
+            SELECT deleted_at FROM projection_threads
+            WHERE thread_id = ${threadId}
+            LIMIT 1
+          `;
+            if (
+              v1Rows[0] &&
+              v1Rows[0].deleted_at === null &&
+              (!tables.has("orchestration_v2_projection_threads") ||
+                (yield* sql<{ readonly count: number }>`
+                  SELECT COUNT(*) AS count FROM orchestration_v2_projection_threads
+                  WHERE thread_id = ${threadId}
+                `)[0]?.count === 0)
+            ) {
+              return 0;
+            }
+          }
+        }
+
+        let deletedCount = 0;
+        const runDelete = (
+          tableName: string,
+          stmt: Effect.Effect<ReadonlyArray<unknown>, import("effect/sql/SqlError").SqlError>,
+        ) =>
+          tables.has(tableName)
+            ? stmt.pipe(Effect.tap((rows) => Effect.sync(() => (deletedCount += rows.length))))
+            : Effect.void;
+
+        const runIds = tables.has("orchestration_v2_projection_runs")
+          ? (yield* sql<{ readonly run_id: string }>`
+              SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}
+            `).map((row) => row.run_id)
+          : [];
+
+        const sessionIdSet = new Set<string>();
+        for (const [table, column] of [
+          ["orchestration_v2_projection_provider_session_bindings", "thread_id"],
+          ["orchestration_v2_projection_provider_sessions", "thread_id"],
+          ["orchestration_v2_projection_provider_threads", "thread_id"],
+        ] as const) {
+          if (!tables.has(table)) continue;
+          const rows = yield* sql<{ readonly provider_session_id: string | null }>`
+          SELECT provider_session_id FROM ${sql(table)} WHERE ${sql(column)} = ${threadId}
+        `;
+          for (const row of rows) {
+            if (row.provider_session_id) sessionIdSet.add(row.provider_session_id);
+          }
+        }
+
+        // 1. Leaf projection rows & triggers: turn_items before runs & counts; messages triggers FTS5 delete.
+        yield* runDelete(
+          "orchestration_v2_turn_item_positions",
+          sql`DELETE FROM orchestration_v2_turn_item_positions WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_turn_items",
+          sql`DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_messages",
+          sql`DELETE FROM orchestration_v2_projection_messages WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_nodes",
+          sql`DELETE FROM orchestration_v2_projection_nodes WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_provider_turns",
+          sql`DELETE FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_run_attempts",
+          sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+
+        if (tables.has("agent_feedback")) {
+          yield* runDelete(
+            "agent_feedback",
+            runIds.length > 0
+              ? sql`
+                DELETE FROM agent_feedback
+                WHERE thread_id = ${threadId} OR run_id IN ${sql.in(runIds)}
+                RETURNING 1 AS d
+              `
+              : sql`DELETE FROM agent_feedback WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+          );
+        }
+        if (tables.has("workflow_steps")) {
+          yield* runDelete(
+            "workflow_steps",
+            sql`DELETE FROM workflow_steps WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+          );
+        }
+
+        yield* runDelete(
+          "orchestration_v2_projection_runs",
+          sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_turn_item_counts",
+          sql`DELETE FROM orchestration_v2_projection_turn_item_counts WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_thread_item_counts",
+          sql`DELETE FROM orchestration_v2_projection_thread_item_counts WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_checkpoints",
+          sql`DELETE FROM orchestration_v2_projection_checkpoints WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_checkpoint_scopes",
+          sql`DELETE FROM orchestration_v2_projection_checkpoint_scopes WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_runtime_requests",
+          sql`DELETE FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_plans",
+          sql`DELETE FROM orchestration_v2_projection_plans WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_context_handoffs",
+          sql`DELETE FROM orchestration_v2_projection_context_handoffs WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_context_transfers",
+          sql`
+          DELETE FROM orchestration_v2_projection_context_transfers
+          WHERE source_thread_id = ${threadId} OR target_thread_id = ${threadId}
+          RETURNING 1 AS d
+        `,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_subagents",
+          sql`
+          DELETE FROM orchestration_v2_projection_subagents
+          WHERE thread_id = ${threadId} OR child_thread_id = ${threadId}
+          RETURNING 1 AS d
+        `,
+        );
+
+        // 2. Provider session bindings / sessions / threads (preserve sessions shared with other live bindings).
+        yield* runDelete(
+          "orchestration_v2_projection_provider_session_bindings",
+          sql`
+          DELETE FROM orchestration_v2_projection_provider_session_bindings
+          WHERE thread_id = ${threadId}
+          RETURNING 1 AS d
+        `,
+        );
+        for (const sessionId of sessionIdSet) {
+          const survivingBindings = tables.has(
+            "orchestration_v2_projection_provider_session_bindings",
+          )
+            ? yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id
+              FROM orchestration_v2_projection_provider_session_bindings
+              WHERE provider_session_id = ${sessionId}
+              LIMIT 1
+            `
+            : [];
+          const otherThreadId = survivingBindings[0]?.thread_id;
+          if (otherThreadId !== undefined) {
+            if (tables.has("orchestration_v2_projection_provider_sessions")) {
+              yield* sql`
+              UPDATE orchestration_v2_projection_provider_sessions
+              SET thread_id = ${otherThreadId}
+              WHERE provider_session_id = ${sessionId} AND thread_id = ${threadId}
+            `;
+            }
+            if (
+              tables.has("orchestration_v2_projection_provider_threads") &&
+              tables.has("orchestration_v2_projection_runs")
+            ) {
+              yield* sql`
+              UPDATE orchestration_v2_projection_provider_threads
+              SET thread_id = ${otherThreadId}
+              WHERE provider_session_id = ${sessionId}
+                AND thread_id = ${threadId}
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs AS run
+                  WHERE run.thread_id = ${otherThreadId}
+                    AND run.provider_thread_id = orchestration_v2_projection_provider_threads.provider_thread_id
+                )
+            `;
+            }
+            yield* runDelete(
+              "orchestration_v2_projection_provider_threads",
+              sql`
+              DELETE FROM orchestration_v2_projection_provider_threads
+              WHERE thread_id = ${threadId}
+              RETURNING 1 AS d
+            `,
+            );
+          } else {
+            yield* runDelete(
+              "orchestration_v2_projection_provider_threads",
+              sql`
+              DELETE FROM orchestration_v2_projection_provider_threads
+              WHERE thread_id = ${threadId} OR provider_session_id = ${sessionId}
+              RETURNING 1 AS d
+            `,
+            );
+            yield* runDelete(
+              "orchestration_v2_projection_provider_sessions",
+              sql`
+              DELETE FROM orchestration_v2_projection_provider_sessions
+              WHERE thread_id = ${threadId} OR provider_session_id = ${sessionId}
+              RETURNING 1 AS d
+            `,
+            );
+          }
+        }
+        yield* runDelete(
+          "orchestration_v2_projection_provider_threads",
+          sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_projection_provider_sessions",
+          sql`DELETE FROM orchestration_v2_projection_provider_sessions WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+
+        // 3. Auxiliary runtime / app / automation state.
+        yield* runDelete(
+          "provider_session_runtime",
+          sql`DELETE FROM provider_session_runtime WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "mcp_app_model_context",
+          sql`DELETE FROM mcp_app_model_context WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        if (tables.has("scheduled_tasks")) {
+          for (const webhookChild of [
+            "scheduled_task_webhook_deliveries",
+            "scheduled_task_webhook_relay_deliveries",
+            "scheduled_task_webhook_replay_keys",
+            "scheduled_task_webhook_pending",
+          ] as const) {
+            yield* runDelete(
+              webhookChild,
+              sql`
+              DELETE FROM ${sql(webhookChild)}
+              WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id = ${threadId})
+              RETURNING 1 AS d
+            `,
+            );
+          }
+          yield* runDelete(
+            "scheduled_tasks",
+            sql`DELETE FROM scheduled_tasks WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+          );
+        }
+
+        // 4. Launch workflows, legacy import markers, outbox, command receipts, and events.
+        yield* runDelete(
+          "orchestration_v2_thread_launch_workflows",
+          sql`DELETE FROM orchestration_v2_thread_launch_workflows WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_legacy_imports",
+          sql`DELETE FROM orchestration_v2_legacy_imports WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_effect_outbox",
+          sql`DELETE FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_v2_command_receipts",
+          sql`DELETE FROM orchestration_v2_command_receipts WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_command_receipts",
+          sql`
+          DELETE FROM orchestration_command_receipts
+          WHERE aggregate_kind = 'thread' AND aggregate_id = ${threadId}
+          RETURNING 1 AS d
+        `,
+        );
+        yield* runDelete(
+          "orchestration_v2_events",
+          sql`DELETE FROM orchestration_v2_events WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+        yield* runDelete(
+          "orchestration_events",
+          sql`
+          DELETE FROM orchestration_events
+          WHERE aggregate_kind = 'thread' AND stream_id = ${threadId}
+          RETURNING 1 AS d
+        `,
+        );
+
+        // 5. V1 legacy tables (including historical tables if present in older DB schemas).
+        for (const v1Table of [
+          "projection_thread_messages",
+          "projection_thread_sessions",
+          "projection_thread_pull_requests",
+          "projection_thread_activities",
+          "projection_pending_approvals",
+          "checkpoint_diff_blobs",
+        ] as const) {
+          yield* runDelete(
+            v1Table,
+            sql`DELETE FROM ${sql(v1Table)} WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+          );
+        }
+        if (tables.has("projection_turns")) {
+          yield* runDelete(
+            "projection_turns",
+            sql`
+            DELETE FROM projection_turns
+            WHERE thread_id = ${threadId} OR source_proposed_plan_thread_id = ${threadId}
+            RETURNING 1 AS d
+          `,
+          );
+        }
+        if (tables.has("projection_thread_proposed_plans")) {
+          yield* runDelete(
+            "projection_thread_proposed_plans",
+            sql`
+            DELETE FROM projection_thread_proposed_plans
+            WHERE thread_id = ${threadId} OR implementation_thread_id = ${threadId}
+            RETURNING 1 AS d
+          `,
+          );
+        }
+        yield* runDelete(
+          "projection_threads",
+          sql`DELETE FROM projection_threads WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+
+        // 6. Thread tombstone itself.
+        yield* runDelete(
+          "orchestration_v2_projection_threads",
+          sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId} RETURNING 1 AS d`,
+        );
+
+        return deletedCount;
+      }),
+    );
+  },
+);
+
+/**
+ * Returns deleted thread IDs whose rows can be permanently purged without breaking
+ * live run-fork descendants, active delegated child threads, pending merge-backs,
+ * or (when scanning all threads) active effect-outbox work.
+ */
+export const findPurgeableDeletedThreadIds = Effect.fnUntraced(function* (
+  sql: SqlClient.SqlClient,
+  deletedThreadId?: ThreadId | undefined,
+) {
+  const tables = yield* listExistingTables(sql).pipe(NodeSqliteClient.readOnly);
+  const ids = new Set<string>();
+  const blocked = new Set<string>();
+  const outboxBusy = new Set<string>();
+
+  if (tables.has("orchestration_v2_projection_threads")) {
+    const hasTransfers = tables.has("orchestration_v2_projection_context_transfers");
+    const hasSubagents = tables.has("orchestration_v2_projection_subagents");
+    const hasOutbox = tables.has("orchestration_v2_effect_outbox");
+
+    const shownCte = hasTransfers
+      ? sql`
+          WITH RECURSIVE shown(thread_id) AS (
+            SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+            UNION
+            SELECT transfer.source_thread_id
+            FROM orchestration_v2_projection_context_transfers AS transfer
+            JOIN orchestration_v2_projection_threads AS target
+              ON target.thread_id = transfer.target_thread_id
+            WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
+              AND target.deleted_at IS NULL
+            UNION
+            SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+            FROM shown
+            JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
+            WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+          )
+        `
+      : sql`
+          WITH RECURSIVE shown(thread_id) AS (
+            SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
+            UNION
+            SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+            FROM shown
+            JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
+            WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+          )
+        `;
+
+    const blockedRows = yield* sql<{ readonly thread_id: string }>`
+      ${shownCte}
+      SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
+      ${
+        hasSubagents
+          ? sql`
+              UNION
+              SELECT task.child_thread_id AS thread_id
+              FROM orchestration_v2_projection_subagents AS task
+              JOIN orchestration_v2_projection_threads AS parent ON parent.thread_id = task.thread_id
+              WHERE task.status IN ('idle', 'pending', 'running', 'waiting')
+                AND parent.deleted_at IS NULL
+                AND task.child_thread_id IS NOT NULL
+            `
+          : sql``
+      }
+    `.pipe(NodeSqliteClient.readOnly);
+    for (const row of blockedRows) blocked.add(row.thread_id);
+
+    if (deletedThreadId === undefined && hasOutbox) {
+      const busyRows = yield* sql<{ readonly thread_id: string }>`
+        SELECT DISTINCT thread_id
+        FROM orchestration_v2_effect_outbox
+        WHERE status IN ('pending', 'running')
+          AND effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
+      `.pipe(NodeSqliteClient.readOnly);
+      for (const row of busyRows) outboxBusy.add(row.thread_id);
+    }
+
+    const candidateRows = yield* (
+      deletedThreadId === undefined
+        ? sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM orchestration_v2_projection_threads
+            WHERE deleted_at IS NOT NULL
+          `
+        : sql<{ readonly thread_id: string }>`
+            WITH RECURSIVE candidate(thread_id) AS (
+              SELECT ${deletedThreadId}
+              UNION
+              SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+              FROM candidate
+              JOIN orchestration_v2_projection_threads AS fork
+                ON fork.thread_id = candidate.thread_id
+              WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+            )
+            SELECT thread.thread_id
+            FROM candidate
+            JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
+            WHERE thread.deleted_at IS NOT NULL
+          `
+    ).pipe(NodeSqliteClient.readOnly);
+    for (const row of candidateRows) {
+      if (!blocked.has(row.thread_id) && !outboxBusy.has(row.thread_id)) {
+        ids.add(row.thread_id);
+      }
+    }
+  }
+
+  if (tables.has("projection_threads")) {
+    const rows = yield* (
+      deletedThreadId === undefined
+        ? sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM projection_threads WHERE deleted_at IS NOT NULL
+          `
+        : sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM projection_threads
+            WHERE thread_id = ${deletedThreadId} AND deleted_at IS NOT NULL
+          `
+    ).pipe(NodeSqliteClient.readOnly);
+    for (const row of rows) {
+      if (!blocked.has(row.thread_id) && !outboxBusy.has(row.thread_id)) {
+        ids.add(row.thread_id);
+      }
+    }
+  }
+
+  if (tables.has("orchestration_events")) {
+    const rows = yield* (
+      deletedThreadId === undefined
+        ? sql<{ readonly stream_id: string }>`
+            SELECT DISTINCT stream_id
+            FROM orchestration_events
+            WHERE aggregate_kind = 'thread'
+              AND event_type = 'thread.deleted'
+          `
+        : sql<{ readonly stream_id: string }>`
+            SELECT DISTINCT stream_id
+            FROM orchestration_events
+            WHERE aggregate_kind = 'thread'
+              AND stream_id = ${deletedThreadId}
+              AND event_type = 'thread.deleted'
+          `
+    ).pipe(NodeSqliteClient.readOnly);
+    for (const row of rows) {
+      if (!blocked.has(row.stream_id) && !outboxBusy.has(row.stream_id)) {
+        ids.add(row.stream_id);
+      }
+    }
+  }
+
+  return [...ids].map((id) => ThreadId.make(id));
+});
 
 type MetadataRow = {
   readonly projection_name: string;
@@ -288,227 +991,16 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       return { deletedEventCount, deletedReceiptCount };
     });
 
-    // A run fork shows its source's history without copying it, through any chain of forks, and a
-    // pending merge-back still reads its source. Such a deleted thread keeps its content until
-    // every live thread that shows it is deleted too.
-    const purgeableThreads = (deletedThreadId: ThreadId | undefined) =>
-      sql<{
-        readonly thread_id: string;
-      }>`
-      WITH RECURSIVE shown(thread_id) AS (
-        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
-        UNION
-        SELECT transfer.source_thread_id
-        FROM orchestration_v2_projection_context_transfers AS transfer
-        JOIN orchestration_v2_projection_threads AS target
-          ON target.thread_id = transfer.target_thread_id
-        WHERE transfer.type = 'merge_back' AND transfer.status = 'pending'
-          AND target.deleted_at IS NULL
-        UNION
-        SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
-        FROM shown
-        JOIN orchestration_v2_projection_threads AS fork ON fork.thread_id = shown.thread_id
-        WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-      ),
-      candidate(thread_id) AS (${
-        deletedThreadId === undefined
-          ? sql`SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL`
-          : // Deleting a fork can release the deleted sources it was the last to show.
-            sql`
-              SELECT ${deletedThreadId}
-              UNION
-              SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
-              FROM candidate
-              JOIN orchestration_v2_projection_threads AS fork
-                ON fork.thread_id = candidate.thread_id
-              WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
-            `
-      })
-      SELECT thread.thread_id
-      FROM candidate
-      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
-      WHERE thread.deleted_at IS NOT NULL
-        AND thread.thread_id NOT IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
-        -- Earlier effects still read the thread; a later purge or sweep takes it.
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_effect_outbox AS effect
-          WHERE effect.thread_id = thread.thread_id
-            AND effect.status IN ('pending', 'running')
-            -- Title generation has its own lane and needs nothing the purge removes.
-            AND effect.effect_type NOT IN ('thread-content.purge', 'thread-title.generate')
-        )
-        -- A live parent settles its delegated task from this child's runs.
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_subagents AS task
-          JOIN orchestration_v2_projection_threads AS parent ON parent.thread_id = task.thread_id
-          WHERE task.child_thread_id = thread.thread_id
-            AND task.status IN ('idle', 'pending', 'running', 'waiting')
-            AND parent.deleted_at IS NULL
-        )
-        -- The delete's own purge always runs; the sweep only takes threads with something left.
-        AND ${
-          deletedThreadId !== undefined
-            ? sql`1 = 1`
-            : sql.or([
-                sql`thread.title <> ${DELETED_THREAD_TITLE}`,
-                // A thread renamed to the placeholder still has its first title in thread.created.
-                sql`EXISTS (
-            SELECT 1 FROM orchestration_events
-              INDEXED BY idx_orchestration_events_agent_stream_sequence
-            WHERE application_event_version = 2
-              AND aggregate_kind = 'thread'
-              AND stream_id = thread.thread_id
-              AND event_type IN ('thread.created', 'thread.deleted')
-              AND json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE}
-          )`,
-                sql`json_type(thread.payload_json, '$.guestShare') IS NOT NULL`,
-                // An interrupted pass leaves events the purge does not keep.
-                sql`EXISTS (
-                  SELECT 1 FROM orchestration_events
-                    INDEXED BY idx_orchestration_events_agent_stream_sequence
-                  WHERE application_event_version = 2
-                    AND aggregate_kind = 'thread'
-                    AND stream_id = thread.thread_id
-                    AND event_type NOT IN ('thread.created', 'thread.deleted')
-                    AND NOT (
-                      event_type = 'run.updated'
-                      AND json_extract(payload_json, '$.status') = 'running'
-                    )
-                )`,
-                // The purge deletes settled requests and clears a failed one's error.
-                sql`EXISTS (
-                  SELECT 1 FROM orchestration_v2_effect_outbox AS effect
-                  WHERE effect.thread_id = thread.thread_id
-                    AND effect.effect_type <> 'thread-content.purge'
-                    AND (
-                      effect.status IN ('succeeded', 'cancelled')
-                      OR (effect.status = 'failed' AND effect.last_error IS NOT NULL)
-                    )
-                )`,
-                ...DELETED_THREAD_CONTENT_TABLES.map(
-                  (table) =>
-                    sql`EXISTS (SELECT 1 FROM ${sql(table)} WHERE thread_id = thread.thread_id)`,
-                ),
-              ])
-        }
-    `.pipe(NodeSqliteClient.readOnly);
-
     const purgeThreads = Effect.fnUntraced(function* (
       deletedThreadId: ThreadId | undefined,
       betweenPages: Effect.Effect<void>,
     ) {
-      const threads = yield* purgeableThreads(deletedThreadId);
-      const now = DateTime.formatIso(yield* DateTime.now);
+      const threadIds = yield* findPurgeableDeletedThreadIds(sql, deletedThreadId);
       let purged = 0;
-      // Each statement commits on its own, so a huge thread never holds the writer for long.
-      const drain = Effect.fnUntraced(function* (
-        deleteBatch: Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>,
-      ) {
-        for (;;) {
-          const rows = yield* deleteBatch;
-          purged += rows.length;
-          yield* Effect.yieldNow;
-          yield* betweenPages;
-          if (rows.length < PURGE_BATCH_SIZE) return;
-        }
-      });
-      for (const { thread_id: threadId } of threads) {
-        const tombstone = sql`(
-          SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
-          FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
-        )`;
-        yield* sql`
-          UPDATE orchestration_events
-          SET payload_json = json_remove(
-            json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
-            '$.guestShare'
-          )
-          WHERE application_event_version = 2
-            AND aggregate_kind = 'thread'
-            AND stream_id = ${threadId}
-            AND event_type IN ('thread.created', 'thread.deleted')
-        `;
-        // The head row only holds the stream's position, so any other head becomes the tombstone.
-        // First, so the head never borrows a prompt from an anchor already deleted below.
-        yield* sql`
-          UPDATE orchestration_events
-          SET event_type = 'thread.deleted', payload_json = ${tombstone}, metadata_json = '{}'
-          WHERE sequence = (
-              SELECT MAX(sequence) FROM orchestration_events
-              WHERE application_event_version = 2
-                AND aggregate_kind = 'thread'
-                AND stream_id = ${threadId}
-            )
-            AND event_type NOT IN ('thread.created', 'thread.deleted')
-            AND NOT (
-              event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
-            )
-        `;
-        for (const table of DELETED_THREAD_CONTENT_TABLES) {
-          yield* drain(sql`
-            DELETE FROM ${sql(table)}
-            WHERE rowid IN (
-              SELECT rowid FROM ${sql(table)} WHERE thread_id = ${threadId} LIMIT ${PURGE_BATCH_SIZE}
-            )
-            RETURNING 1 AS purged
-          `);
-        }
-        // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
-        yield* drain(sql`
-          DELETE FROM orchestration_events
-          WHERE sequence IN (
-            SELECT sequence FROM orchestration_events
-              INDEXED BY idx_orchestration_events_agent_stream_sequence
-            WHERE application_event_version = 2
-              AND aggregate_kind = 'thread'
-              AND stream_id = ${threadId}
-              AND event_type NOT IN ('thread.created', 'thread.deleted')
-              AND NOT (
-                event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
-              )
-              AND sequence < (
-                SELECT MAX(sequence) FROM orchestration_events
-                WHERE application_event_version = 2
-                  AND aggregate_kind = 'thread'
-                  AND stream_id = ${threadId}
-              )
-            -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
-            ORDER BY sequence DESC
-            LIMIT ${PURGE_BATCH_SIZE}
-          )
-          RETURNING 1 AS purged
-        `);
-        // Settled requests can hold answers, feedback, and titles. A failed one stays as the
-        // marker that keeps a deleted thread's worktree, so only its text goes.
-        yield* sql`
-          DELETE FROM orchestration_v2_effect_outbox
-          WHERE thread_id = ${threadId} AND status IN ('succeeded', 'cancelled')
-        `;
-        yield* sql`
-          UPDATE orchestration_v2_effect_outbox
-          SET payload_json = CASE
-            WHEN json_type(payload_json, '$.title') = 'text'
-              THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
-            ELSE json_remove(payload_json, '$.feedback', '$.answers')
-          END,
-            last_error = NULL
-          WHERE thread_id = ${threadId} AND status = 'failed'
-        `;
-        // Its v1 events then go with the imported-history prune, and no import refills it.
-        yield* sql`
-          UPDATE orchestration_v2_legacy_imports
-          SET transcript_imported_at = ${now}
-          WHERE thread_id = ${threadId} AND transcript_imported_at IS NULL
-        `;
-        // Last, because the new title is what marks the purge as done.
-        yield* sql`
-          UPDATE projection_threads SET title = ${DELETED_THREAD_TITLE} WHERE thread_id = ${threadId}
-        `;
-        yield* sql`
-          UPDATE orchestration_v2_projection_threads
-          SET title = ${DELETED_THREAD_TITLE}, payload_json = ${tombstone}
-          WHERE thread_id = ${threadId}
-        `;
+      for (const threadId of threadIds) {
+        purged += yield* hardPurgeThreadRows(sql, threadId, { requireDeletedTombstone: true });
+        yield* Effect.yieldNow;
+        yield* betweenPages;
       }
       return purged;
     });
@@ -588,6 +1080,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       ),
     );
 
-    return ProjectionMaintenanceV2.of({ pruneEventStore, purgeDeletedThread });
+    const service = ProjectionMaintenanceV2.of({ pruneEventStore, purgeDeletedThread });
+    maintenanceSqlClients.set(service, sql);
+    return service;
   }),
 );

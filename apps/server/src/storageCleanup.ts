@@ -61,7 +61,12 @@ import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirect
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
+import { forceRemoveWorktreeDirectory } from "./vcs/threadWorktreeCleanup.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
+import {
+  findPurgeableDeletedThreadIds,
+  hardPurgeThreadRows,
+} from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -563,15 +568,27 @@ const make = Effect.gen(function* () {
     entries: StorageCleanupReportEntry[],
     scratchRoot: string | null,
     trigger: StorageCleanupReport["trigger"],
+    activeThreads: ReadonlyArray<
+      Pick<OrchestrationV2ThreadShell, "worktreePath" | "deletedAt">
+    > = [],
+    isDirectoryBusy: (worktreePath: string) => Effect.Effect<string | null> = () =>
+      Effect.succeed(null),
   ) {
     const rows = yield* sql<{ worktreePath: string }>`
       SELECT DISTINCT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
       FROM orchestration_v2_projection_threads
-      WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
+      WHERE deleted_at IS NULL
+        AND json_extract(payload_json, '$.worktreePath') IS NOT NULL
     `.pipe(NodeSqliteClient.readOnly);
+    const activeWorktreePaths = new Set<string>(rows.map((row) => row.worktreePath));
+    for (const thread of activeThreads) {
+      if (thread.deletedAt === null && thread.worktreePath !== null) {
+        activeWorktreePaths.add(thread.worktreePath);
+      }
+    }
     const referenced = new Set<string>();
-    for (const row of rows) {
-      const resolved = path.resolve(row.worktreePath);
+    for (const worktreePath of activeWorktreePaths) {
+      const resolved = path.resolve(worktreePath);
       referenced.add(pathKey(resolved));
       referenced.add(
         pathKey(yield* fs.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved))),
@@ -618,7 +635,10 @@ const make = Effect.gen(function* () {
       return result;
     });
     const now = yield* Clock.currentTimeMillis;
-    const reported = new Map<string, { path: string; reason: string }>();
+    const reported = new Map<
+      string,
+      { path: string; reason: string; linked: boolean; scratch: boolean }
+    >();
     const report = Effect.fnUntraced(
       function* (worktreePath: string, scratch = false) {
         const key = pathKey(worktreePath);
@@ -629,12 +649,16 @@ const make = Effect.gen(function* () {
           projectRoots.some((root) => pathKey(root) === key || inside(worktreePath, root))
         )
           return;
-        const modified = Option.getOrNull((yield* fs.stat(worktreePath)).mtime);
-        if (modified !== null && modified.getTime() > now - ORPHAN_WORKTREE_GRACE_MS) return;
+        if (trigger !== "manual") {
+          const modified = Option.getOrNull((yield* fs.stat(worktreePath)).mtime);
+          if (modified !== null && modified.getTime() > now - ORPHAN_WORKTREE_GRACE_MS) return;
+        }
         const gitPath = path.join(worktreePath, ".git");
         const linked = (yield* fs.exists(gitPath)) && (yield* isLinkedWorktree(worktreePath));
         reported.set(key, {
           path: worktreePath,
+          linked,
+          scratch,
           reason: linked
             ? "No thread uses this worktree"
             : scratch
@@ -684,11 +708,103 @@ const make = Effect.gen(function* () {
     if (scratchRoot !== null)
       for (const folder of yield* directories(scratchRoot, null)) yield* report(folder, true);
 
+    if (trigger === "manual") {
+      for (const [key, orphan] of reported) {
+        const busyReason = yield* isDirectoryBusy(orphan.path);
+        if (busyReason !== null) {
+          const cachedBytes = orphanSizes.get(key) ?? null;
+          entries.push({
+            kind: "worktree",
+            outcome: "kept",
+            reason: sentence(busyReason),
+            path: orphan.path,
+            projectPath: null,
+            threadId: null,
+            threadTitle: null,
+            bytes: cachedBytes,
+            files: null,
+          });
+          continue;
+        }
+        const measured = yield* measureWorktreeBounded(orphan.path);
+        const bytes = measured.bytes ?? orphanSizes.get(key) ?? 0;
+        let repoCwd: string | null = null;
+        if (orphan.linked) {
+          const commonDirResult = yield* git
+            .execute({
+              operation: "StorageCleanup.orphanCommonDir",
+              cwd: orphan.path,
+              args: ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+              allowNonZeroExit: true,
+            })
+            .pipe(Effect.orElseSucceed(() => null));
+          if (commonDirResult !== null && commonDirResult.exitCode === 0) {
+            const commonDir = commonDirResult.stdout.trim();
+            if (commonDir.length > 0) {
+              const resolvedCommon = path.resolve(orphan.path, commonDir);
+              repoCwd =
+                path.basename(resolvedCommon) === ".git"
+                  ? path.dirname(resolvedCommon)
+                  : resolvedCommon;
+            }
+          }
+        }
+        const removed = yield* withWorkspaceLease(
+          orphan.path,
+          forceRemoveWorktreeDirectory({ worktreePath: orphan.path, repoCwd }),
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+          Effect.provideService(TaskFolders.TaskFolders, taskFolders),
+          Effect.catchCause(() => Effect.succeed(false)),
+        );
+        const stillExists = yield* fs.exists(orphan.path).pipe(Effect.orElseSucceed(() => true));
+        if (removed || !stillExists) {
+          orphanSizes.delete(key);
+          if (repoCwd !== null) {
+            yield* gitManager.invalidateStatus(repoCwd).pipe(Effect.ignore);
+          }
+          entries.push({
+            kind: "worktree",
+            outcome: "removed",
+            reason: orphan.linked
+              ? "Removed orphan worktree"
+              : orphan.scratch
+                ? "Removed orphan scratch folder"
+                : "Removed orphan directory",
+            path: orphan.path,
+            projectPath: repoCwd,
+            threadId: null,
+            threadTitle: null,
+            bytes,
+            files: null,
+          });
+        } else {
+          entries.push({
+            kind: "worktree",
+            outcome: "failed",
+            reason: "Failed to remove orphan worktree directory",
+            path: orphan.path,
+            projectPath: repoCwd,
+            threadId: null,
+            threadTitle: null,
+            bytes: null,
+            files: null,
+          });
+        }
+      }
+      for (const key of orphanSizes.keys()) {
+        if (!reported.has(key)) orphanSizes.delete(key);
+      }
+      return;
+    }
+
     // Discovery runs git probes, so the measurement budget starts after it.
     const measurementDeadline = (yield* Clock.currentTimeMillis) + 30_000;
     // Give the first new folder a full walk so every sweep can make progress.
     let firstMeasurement = true;
-    const refresh = trigger === "manual" ? [...orphanSizes] : [];
+    const refresh = [...orphanSizes];
     for (const [key, { path }] of reported) {
       if (orphanSizes.has(key)) continue;
       const remaining = measurementDeadline - (yield* Clock.currentTimeMillis);
@@ -711,7 +827,8 @@ const make = Effect.gen(function* () {
     }
     for (const [key, orphan] of reported) {
       entries.push({
-        ...orphan,
+        path: orphan.path,
+        reason: orphan.reason,
         kind: "worktree",
         outcome: "kept",
         projectPath: null,
@@ -1215,8 +1332,10 @@ const make = Effect.gen(function* () {
     entries: StorageCleanupReportEntry[],
     trigger: StorageCleanupReport["trigger"],
   ) {
-    if (!anyWorktreePolicy(serverSettings, worktreeCleanupEnabled))
+    const hasWorktreePolicy = anyWorktreePolicy(serverSettings, worktreeCleanupEnabled);
+    if (!hasWorktreePolicy && trigger !== "manual") {
       return { waiting: false, kept: [] };
+    }
     let waiting = false;
     const kept: string[] = [];
     const roots: Array<string> = [];
@@ -1394,7 +1513,7 @@ const make = Effect.gen(function* () {
       ),
       ...deletedThreads.filter((_thread, index) => !groups.has(deletedKeys[index]!)),
     ];
-    for (const thread of candidates) {
+    for (const thread of hasWorktreePolicy ? candidates : []) {
       const settings = resolveWorktreeCleanup(serverSettings, thread.projectId);
       if (!worktreeCleanupEnabled(settings)) continue;
       const worktreePath = path.resolve(thread.worktreePath!);
@@ -1958,6 +2077,29 @@ const make = Effect.gen(function* () {
       entries,
       scratchRoot,
       trigger,
+      snapshot.threads,
+      (orphanPath: string) =>
+        Effect.gen(function* () {
+          const orphanKey = yield* canonical(orphanPath);
+          const paths = [orphanPath, orphanKey];
+          if (yield* hasTerminal(paths)) return "Terminal is running in this directory";
+          const sessionRows = yield* sql<{ payload_json: string }>`
+            SELECT payload_json FROM orchestration_v2_projection_provider_sessions
+            WHERE status != 'stopped'
+          `.pipe(NodeSqliteClient.readOnly);
+          const sessions = yield* Effect.forEach(sessionRows, (row) =>
+            decodeCleanupSession(row.payload_json),
+          );
+          for (const session of sessions) {
+            if (
+              (yield* occupies(paths, session.cwd)) &&
+              (yield* providerSessions.isLive(session.id))
+            ) {
+              return "Provider session is running in this directory";
+            }
+          }
+          return null;
+        }).pipe(Effect.orElseSucceed(() => null)),
     );
     return { waiting, kept };
   });
@@ -2119,6 +2261,37 @@ const make = Effect.gen(function* () {
   let keptDeletedWorktrees: ReadonlyArray<string> = [];
   let deletions = 0;
   let sweptDeletions = 0;
+  const databaseStorageBytes = Effect.fnUntraced(function* () {
+    const dbPath = config.dbPath;
+    if (!dbPath || dbPath === ":memory:") return 0;
+    let total = 0;
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const target = `${dbPath}${suffix}`;
+      const stat = yield* fs.stat(target).pipe(Effect.option);
+      if (Option.isSome(stat)) total += Number(stat.value.size);
+    }
+    return total;
+  });
+
+  const purgeLeftoverDeletedThreadsAndVacuum = Effect.fn(
+    "StorageCleanup.purgeLeftoverDeletedThreadsAndVacuum",
+  )(function* () {
+    const beforeBytes = yield* databaseStorageBytes();
+    const deletedIds = yield* findPurgeableDeletedThreadIds(sql);
+    for (const threadId of deletedIds) {
+      yield* hardPurgeThreadRows(sql, threadId, { requireDeletedTombstone: true });
+    }
+    const mode = yield* sql<{ readonly auto_vacuum: number }>`PRAGMA auto_vacuum`.pipe(
+      Effect.orElseSucceed(() => []),
+    );
+    if (mode[0]?.auto_vacuum === 2) {
+      yield* sql`PRAGMA incremental_vacuum`.pipe(Effect.ignore);
+    }
+    yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`.pipe(Effect.ignore);
+    const afterBytes = yield* databaseStorageBytes();
+    return Math.max(0, beforeBytes - afterBytes);
+  });
+
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
   ) {
@@ -2220,8 +2393,18 @@ const make = Effect.gen(function* () {
         ),
       );
     }
+    let databaseBytesFreed = 0;
+    if (trigger === "manual") {
+      databaseBytesFreed = yield* purgeLeftoverDeletedThreadsAndVacuum().pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("deleted thread SQLite sweep/vacuum failed", { cause }).pipe(
+            Effect.as(0),
+          ),
+        ),
+      );
+    }
     const counts = { removed: 0, kept: 0, failed: 0 };
-    let bytesFreed = 0;
+    let bytesFreed = databaseBytesFreed;
     for (const entry of entries) {
       counts[entry.outcome]++;
       if (entry.outcome !== "kept") bytesFreed += entry.bytes ?? 0;

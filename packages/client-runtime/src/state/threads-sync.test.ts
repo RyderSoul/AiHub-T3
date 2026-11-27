@@ -2776,4 +2776,48 @@ describe("EnvironmentThreads", () => {
       expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBe(CACHED_SNAPSHOT_SEQUENCE + 4);
     }),
   );
+
+  it.effect(
+    "drops cached thread data and deletes persistent cache when thread.deleted arrives",
+    () =>
+      Effect.gen(function* () {
+        const owner = { label: "owner" };
+        const resumeCache: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]> = {
+          snapshot: {
+            sequence: CACHED_SNAPSHOT_SEQUENCE,
+            state: {
+              status: "live",
+              data: Option.some(BASE_PROJECTION),
+              error: Option.none(),
+              history: {
+                expanded: false,
+                loading: false,
+                error: null,
+                hasMoreHistory: false,
+                historyCursor: null,
+                latestLocalTurnOrdinal: null,
+              },
+              sequence: CACHED_SNAPSHOT_SEQUENCE,
+            },
+            persisted: true,
+            acceptsBoundedSnapshots: true,
+          },
+          owner,
+        };
+        const harness = yield* makeHarness({ cached: BASE_PROJECTION, resumeCache });
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        expect(Option.isSome(resumeCache.snapshot!.state.data)).toBe(true);
+
+        yield* Queue.offer(harness.inputs, deleted(CACHED_SNAPSHOT_SEQUENCE + 1));
+        const deletedState = yield* awaitThreadState(
+          harness.observed,
+          (value) => value.status === "deleted" && Option.isNone(value.data),
+        );
+        expect(deletedState.status).toBe("deleted");
+        expect(Option.isNone(deletedState.data)).toBe(true);
+        expect(resumeCache.snapshot?.state.status).toBe("deleted");
+        expect(Option.isNone(resumeCache.snapshot!.state.data)).toBe(true);
+        expect(yield* Ref.get(harness.removedThreads)).toEqual([THREAD_ID]);
+      }),
+  );
 });

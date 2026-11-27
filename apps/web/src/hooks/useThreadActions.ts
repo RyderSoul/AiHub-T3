@@ -36,7 +36,6 @@ import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { refreshArchivedThreadsForEnvironment } from "../lib/archivedThreadsState";
-import { releaseComposerDraftUploads } from "../lib/composerDraftUploads";
 import { announce } from "../lib/announce";
 import { m } from "../i18n/messages";
 import { readLocalApi } from "../localApi";
@@ -50,10 +49,7 @@ import {
   readThreadShells,
 } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
-import { useDiffPanelStore } from "../diffPanelStore";
-import { usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
-import { clearThreadPreviewState } from "../previewStateStore";
-import { useRightPanelStore } from "../rightPanelStore";
+import { purgeDeletedThreadClientState } from "../lib/purgeDeletedThreadClientState";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
@@ -264,13 +260,6 @@ const LIST_PLACEMENT_UNDO_KINDS = ["settle", "snooze", "pin"];
 
 function expireThreadUndos(target: ScopedThreadRef, kinds: readonly string[]) {
   for (const kind of kinds) ThreadUndo.invalidate(kind, scopedThreadKey(target));
-}
-
-function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
-  clearThreadPreviewState(ref);
-  useRightPanelStore.getState().removeThread(ref);
-  useDiffPanelStore.getState().removeThread(ref);
-  usePreviewMiniPlayerStore.getState().removeThread(ref);
 }
 
 /** A No project thread that already has its own folder, on a server that can promote it. */
@@ -507,13 +496,14 @@ export function useThreadActions() {
             )
             .map((entry) => scopeThreadRef(target.environmentId, entry.id)),
         ]) {
-          releaseComposerDraftUploads(ref);
-          clearComposerDraftForThread(ref);
+          purgeDeletedThreadClientState(ref, {
+            clearDraftThread: clearComposerDraftForThread,
+            clearTerminalUiState: null,
+          });
         }
         expireThreadUndos(target, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
         refreshArchivedThreadsForEnvironment(target.environmentId);
         clearTerminalUiState(target);
-        clearDeletedThreadPanelState(target);
       }
       return result;
     }
@@ -644,23 +634,26 @@ export function useThreadActions() {
     }
     expireThreadUndos(threadRef, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
     refreshArchivedThreadsForEnvironment(threadRef.environmentId);
-    releaseComposerDraftUploads(threadRef);
-    clearComposerDraftForThread(threadRef);
+    purgeDeletedThreadClientState(threadRef, {
+      clearDraftThread: clearComposerDraftForThread,
+      clearTerminalUiState: null,
+    });
     // The server deletes the thread's side chats with it.
     for (const entry of threads) {
       if (entry.lineage.sideChat !== true || entry.lineage.parentThreadId !== threadRef.threadId) {
         continue;
       }
       const sideChatRef = scopeThreadRef(threadRef.environmentId, entry.id);
-      releaseComposerDraftUploads(sideChatRef);
-      clearComposerDraftForThread(sideChatRef);
+      purgeDeletedThreadClientState(sideChatRef, {
+        clearDraftThread: clearComposerDraftForThread,
+        clearTerminalUiState: null,
+      });
     }
     clearProjectDraftThreadById(
       scopeProjectRef(threadRef.environmentId, thread.projectId),
       threadRef,
     );
     clearTerminalUiState(threadRef);
-    clearDeletedThreadPanelState(threadRef);
 
     if (shouldNavigateToFallback && !navigatedDuringDelete) {
       const fallbackThread = fallbackThreadId

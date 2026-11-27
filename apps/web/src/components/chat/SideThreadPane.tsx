@@ -15,7 +15,7 @@ import { useEffect, useState } from "react";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
-import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
+import { purgeDeletedThreadClientState } from "../../lib/purgeDeletedThreadClientState";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
 import {
@@ -86,6 +86,15 @@ export default function SideThreadPane(props: {
     unlistedThreadDetail: unlistedDetail,
     draftThreadExists: false,
   });
+  const isConfirmedDeleted =
+    bootstrapComplete &&
+    renderState === "missing" &&
+    (shell?.deletedAt != null || unlistedDetail.status === "deleted");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears cached client state when a side chat or subagent is deleted passively
+  useEffect(() => {
+    if (!isConfirmedDeleted) return;
+    purgeDeletedThreadClientState(scopeThreadRef(parentRef.environmentId, threadId));
+  }, [isConfirmedDeleted, parentRef.environmentId, threadId]);
   const projection = useQuietThreadProjection(threadRef)?.projection;
   const thread = shell ?? projection?.thread ?? null;
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
@@ -129,8 +138,7 @@ export default function SideThreadPane(props: {
     });
     setDeleting(false);
     if (result._tag === "Success") {
-      releaseComposerDraftUploads(threadRef);
-      useComposerDraftStore.getState().clearDraftThread(threadRef);
+      purgeDeletedThreadClientState(threadRef);
       useRightPanelStore.getState().closeSurface(parentRef, surface.id);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
