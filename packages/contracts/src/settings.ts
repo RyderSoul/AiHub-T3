@@ -901,7 +901,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Sign-in method",
         description:
-          "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+          "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted on it. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for multi-agent workflows.",
         providerSettingsForm: {
           control: "select",
           options: ANTIGRAVITY_AUTH_METHODS,
@@ -948,6 +948,17 @@ export const AntigravitySettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    disableTelemetry: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(true)),
+      Schema.annotateKey({
+        title: "Disable CLI telemetry",
+        description: "Pass --disable-telemetry when launching agy acp.",
+        providerSettingsForm: {
+          control: "switch",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
     binaryPath: TrimmedString.pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -961,7 +972,9 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
-  { order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"] },
+  {
+    order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "disableTelemetry", "binaryPath"],
+  },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 

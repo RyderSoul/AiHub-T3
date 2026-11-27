@@ -92,7 +92,14 @@ describe("Antigravity process environment", () => {
     expect(baseEnv).toEqual(original);
     expect(spawn).toEqual({
       command: "/usr/bin/agy",
-      args: ["acp", "--gemini-dir", profile.geminiHome, "--app-data-dir", "antigravity-acp"],
+      args: [
+        "acp",
+        "--disable-telemetry",
+        "--gemini-dir",
+        profile.geminiHome,
+        "--app-data-dir",
+        "antigravity-acp",
+      ],
       cwd: "/project",
       extendEnv: false,
       env: {
@@ -156,6 +163,37 @@ describe("Antigravity process environment", () => {
       spawnFor({ authMethod: "oauth-personal", apiKey: "", gcpProject: "", gcpLocation: "" })
         .SSH_CONNECTION,
     ).toBe("127.0.0.1 0 127.0.0.1 0");
+  });
+
+  it("includes --disable-telemetry by default and omits it only when disableTelemetry is false", () => {
+    const enabledSpawn = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy" },
+      profile,
+      cwd: "/project",
+      disableTelemetry: true,
+    });
+    expect(enabledSpawn.args).toEqual([
+      "acp",
+      "--disable-telemetry",
+      "--gemini-dir",
+      profile.geminiHome,
+      "--app-data-dir",
+      "antigravity-acp",
+    ]);
+
+    const disabledSpawn = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy" },
+      profile,
+      cwd: "/project",
+      disableTelemetry: false,
+    });
+    expect(disabledSpawn.args).toEqual([
+      "acp",
+      "--gemini-dir",
+      profile.geminiHome,
+      "--app-data-dir",
+      "antigravity-acp",
+    ]);
   });
 
   it("isolates TEMP and TMP to the profile directory on Windows", () => {

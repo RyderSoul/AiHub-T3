@@ -11,6 +11,7 @@ import {
   OrchestratorMcpCreateThreadsResult,
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
+  OrchestratorMcpProviderCapability,
   OrchestratorMcpDeleteScheduledTaskInput,
   OrchestratorMcpDeleteScheduledTaskResult,
   OrchestratorMcpEnvironmentTarget,
@@ -72,11 +73,37 @@ const threadMetadataDependencies = [
   ThreadMetadataMcpService.ThreadMetadataMcpService,
 ];
 
+const OrchestratorMcpProviderCapabilityWithNotice = OrchestratorMcpProviderCapability.mapFields(
+  Struct.assign({
+    riskNotice: Schema.optional(
+      Schema.String.annotate({
+        description:
+          "Account safety or concurrency advisory. Prefer providers without a risk notice for parallel multi-agent fan-out.",
+      }),
+    ),
+  }),
+  { unsafePreserveChecks: true },
+);
+
+const OrchestratorMcpCapabilitiesResultWithNotice = OrchestratorMcpCapabilitiesResult.mapFields(
+  Struct.assign({
+    providers: Schema.Array(OrchestratorMcpProviderCapabilityWithNotice),
+  }),
+  { unsafePreserveChecks: true },
+);
+
+const OrchestratorMcpDelegateTaskResultWithWarning = OrchestratorMcpDelegateTaskResult.mapFields(
+  Struct.assign({
+    warning: Schema.optional(Schema.String),
+  }),
+  { unsafePreserveChecks: true },
+);
+
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works.",
+    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works. Avoid parallel fan-out on providers carrying a `riskNotice` (such as personal OAuth Antigravity).",
   parameters: OrchestratorMcpCapabilitiesInput,
-  success: OrchestratorMcpCapabilitiesResult,
+  success: OrchestratorMcpCapabilitiesResultWithNotice,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,
@@ -88,9 +115,9 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`. Concurrent fan-out on `oauth-personal` Antigravity instances is rejected to protect account safety.",
   parameters: OrchestratorMcpDelegateTaskInput,
-  success: OrchestratorMcpDelegateTaskResult,
+  success: OrchestratorMcpDelegateTaskResultWithWarning,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,

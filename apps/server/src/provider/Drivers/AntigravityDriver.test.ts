@@ -364,6 +364,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         for (const launch of agentLaunches) {
           expect(launch.args).toEqual([
             "acp",
+            "--disable-telemetry",
             "--gemini-dir",
             h.profileDirectory,
             "--app-data-dir",
@@ -463,6 +464,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           });
           expect(h.launches.at(-1)?.args).toEqual([
             "acp",
+            "--disable-telemetry",
             "--gemini-dir",
             h.profileDirectory,
             "--app-data-dir",
@@ -888,6 +890,25 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           }),
         );
         expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-low")).toBe("high");
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "omits --disable-telemetry from agy acp when disableTelemetry is configured false",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({ config: { disableTelemetry: false } });
+        yield* h.refresh();
+        const agentLaunches = h.launches.filter((launch) => launch.tempDirectory !== undefined);
+        expect(agentLaunches).toHaveLength(1);
+        expect(agentLaunches[0]?.args).toEqual([
+          "acp",
+          "--gemini-dir",
+          h.profileDirectory,
+          "--app-data-dir",
+          "antigravity-acp",
+        ]);
         yield* h.assertClosed;
       }),
   );

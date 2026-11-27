@@ -27,3 +27,65 @@ it("refuses a t3_thread_update whose fields do not fit its action", () => {
     true,
   );
 });
+
+it("preserves optional riskNotice in orchestrator_capabilities and warning in delegate_task success schemas", () => {
+  const encodeCapabilities = Schema.encodeSync(
+    OrchestratorToolkit.tools.orchestrator_capabilities.successSchema,
+  );
+  const encodedCapabilities = encodeCapabilities({
+    parentThreadId: null,
+    inheritedProviderInstanceId: null,
+    inheritedModel: null,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    providers: [
+      {
+        providerInstanceId: "antigravity" as never,
+        driverKind: "antigravity" as never,
+        displayName: "Antigravity",
+        models: [],
+        canRunChildTask: true,
+        canRunCrossProviderChildTask: true,
+        constraints: [],
+        riskNotice: "Avoid concurrent fan-out on personal OAuth.",
+      },
+    ],
+    features: {
+      appOwnedSubagents: true,
+      asyncPolling: true,
+      cancellation: true,
+      batchThreadCreation: true,
+      threadManagement: true,
+      incrementalThreadRead: true,
+      scheduledTasks: true,
+      maxBatchThreads: 20,
+    },
+  });
+  expect(encodedCapabilities.providers[0]?.riskNotice).toBe(
+    "Avoid concurrent fan-out on personal OAuth.",
+  );
+
+  const encodeDelegate = Schema.encodeSync(OrchestratorToolkit.tools.delegate_task.successSchema);
+  const encodedDelegate = encodeDelegate({
+    taskId: "node-1" as never,
+    childThreadId: "thread-1" as never,
+    childRunId: null,
+    childNodeId: "node-1" as never,
+    status: "running",
+    workState: "working",
+    hasPendingChildRuns: false,
+    latestTerminalRunId: null,
+    latestTerminalStatus: null,
+    latestTerminalSummary: null,
+    latestTerminalResultContextTransferId: null,
+    providerInstanceId: "antigravity" as never,
+    model: "gemini-4-neon",
+    summary: null,
+    resultContextTransferId: null,
+    hasPendingQuestion: false,
+    pendingApproval: null,
+    waitTimedOut: false,
+    warning: "Single delegated task warning.",
+  });
+  expect(encodedDelegate.warning).toBe("Single delegated task warning.");
+});

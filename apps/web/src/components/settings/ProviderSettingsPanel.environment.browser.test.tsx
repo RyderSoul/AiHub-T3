@@ -569,6 +569,42 @@ describe("EnvironmentProviderSettings instance removal", () => {
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
   });
 
+  it("shows the Antigravity safety notice and defaults Disable CLI telemetry to enabled", async () => {
+    await setup();
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const antigravity = ProviderDriverKind.make("antigravity");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [antigravityId]: {
+          driver: antigravity,
+          enabled: true,
+          config: { authMethod: "oauth-personal" },
+        },
+      },
+    };
+    await setProviders([{ ...provider(), instanceId: antigravityId, driver: antigravity }]);
+    await using _screen = await render(panel({ targetInstanceId: antigravityId }));
+
+    await expect.element(page.getByText("Personal Google account usage notice")).toBeVisible();
+    const telemetrySwitch = page.getByRole("switch", { name: "Disable CLI telemetry" });
+    await expect.element(telemetrySwitch).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(telemetrySwitch);
+
+    expect(state.mutateProviderInstance).toHaveBeenCalledWith(
+      {
+        operation: "upsert",
+        instanceId: antigravityId,
+        instance: {
+          driver: antigravity,
+          enabled: true,
+          config: { authMethod: "oauth-personal", disableTelemetry: false },
+        },
+      },
+      {},
+    );
+  });
+
   it("deletes a custom instance only once the user confirms", async () => {
     await setup();
     state.settings = {

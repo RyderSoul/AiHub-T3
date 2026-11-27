@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  AntigravitySettings,
   ClientSettingsSchema,
   ClientSettingsPatch,
   ClientServerSettingsPatch,
@@ -563,5 +564,24 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+describe("AntigravitySettings", () => {
+  const decodeAntigravitySettings = Schema.decodeUnknownSync(AntigravitySettings);
+
+  it("defaults disableTelemetry to true and authMethod to oauth-personal", () => {
+    const decoded = decodeAntigravitySettings({});
+    expect(decoded.disableTelemetry).toBe(true);
+    expect(decoded.authMethod).toBe("oauth-personal");
+  });
+
+  it("preserves explicit disableTelemetry=false and alternate authMethod values", () => {
+    const decoded = decodeAntigravitySettings({
+      disableTelemetry: false,
+      authMethod: "gemini-api-key",
+    });
+    expect(decoded.disableTelemetry).toBe(false);
+    expect(decoded.authMethod).toBe("gemini-api-key");
   });
 });
