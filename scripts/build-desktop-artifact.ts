@@ -1975,16 +1975,26 @@ export const preflightMacDesktopBuild = Effect.fn("preflightMacDesktopBuild")(fu
   const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
     Config.withDefault(false),
   );
+  const skipResourceMonitor = yield* Config.Boolean("T3CODE_SKIP_RESOURCE_MONITOR").pipe(
+    Config.withDefault(false),
+  );
+  const hasCargo =
+    skipResourceMonitor || reuseResourceMonitor
+      ? true
+      : yield* desktopBuildProbeSucceeds(ChildProcess.make("cargo", ["--version"]), "cargo");
+  if (!skipResourceMonitor && !reuseResourceMonitor && !hasCargo) {
+    yield* Effect.log(
+      "[desktop-artifact] cargo not found; native/resource-monitor will be skipped for this macOS build.",
+    );
+  }
   const checks = yield* Effect.all(
     {
-      rust: reuseResourceMonitor
-        ? Effect.succeed(true)
-        : Effect.all([
-            desktopBuildProbeSucceeds(ChildProcess.make("cargo", ["--version"]), "cargo"),
-            Effect.forEach(rustTargets, rustTargetIsInstalled).pipe(
+      rust:
+        skipResourceMonitor || reuseResourceMonitor || !hasCargo
+          ? Effect.succeed(true)
+          : Effect.forEach(rustTargets, rustTargetIsInstalled).pipe(
               Effect.map((results) => results.every(Boolean)),
             ),
-          ]).pipe(Effect.map(([cargo, targets]) => cargo && targets)),
       clang: desktopBuildProbeSucceeds(ChildProcess.make("clang", ["--version"]), "clang"),
       make: desktopBuildProbeSucceeds(ChildProcess.make("make", ["--version"]), "make"),
       sips: desktopBuildProbeSucceeds(ChildProcess.make("sips", ["--help"]), "sips"),
@@ -1993,7 +2003,7 @@ export const preflightMacDesktopBuild = Effect.fn("preflightMacDesktopBuild")(fu
         "iconutil",
       ),
       lipo:
-        arch === "universal"
+        arch === "universal" && hasCargo && !skipResourceMonitor
           ? desktopBuildProbeSucceeds(ChildProcess.make("lipo", ["-version"]), "lipo")
           : Effect.succeed(true),
     },
@@ -2377,6 +2387,22 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
     Config.withDefault(false),
   );
+  const skipResourceMonitor = yield* Config.Boolean("T3CODE_SKIP_RESOURCE_MONITOR").pipe(
+    Config.withDefault(false),
+  );
+  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
+  const hasCargo =
+    skipResourceMonitor || reuseResourceMonitor || input.platform !== "mac"
+      ? true
+      : yield* desktopBuildProbeSucceeds(ChildProcess.make("cargo", ["--version"]), "cargo");
+  if (skipResourceMonitor || (input.platform === "mac" && !reuseResourceMonitor && !hasCargo)) {
+    yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
+    yield* Effect.log(
+      `[desktop-artifact] Skipping native/resource-monitor (${skipResourceMonitor ? "T3CODE_SKIP_RESOURCE_MONITOR=true" : "cargo not found"}).`,
+    );
+    return false;
+  }
+
   const builtBinaries: string[] = [];
 
   for (const rustTarget of rustTargets) {
@@ -2423,7 +2449,6 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
     builtBinaries.push(binaryPath);
   }
 
-  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
   const destinationPath = path.join(destinationDirectory, executableName);
   yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
   yield* fs.makeDirectory(destinationDirectory, { recursive: true });
@@ -2443,6 +2468,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   if (input.platform !== "win") {
     yield* fs.chmod(destinationPath, 0o755);
   }
+  return true;
 });
 
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
@@ -2799,8 +2825,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "T3 Code (Nightly)"
-    : (desktopPackageJson.productName ?? "T3 Code");
+    ? "AiHub-T3 (Nightly)"
+    : (desktopPackageJson.productName ?? "AiHub-T3");
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2818,12 +2844,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     | undefined,
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
+  includeResourceMonitor = true,
 ) {
+  const baseExtraResources = includeResourceMonitor
+    ? DESKTOP_EXTRA_RESOURCES
+    : DESKTOP_EXTRA_RESOURCES.filter((entry) => entry.to !== "resource-monitor");
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "T3-Code-${version}-${arch}.${ext}",
+    artifactName: "AiHub-T3-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -2848,7 +2878,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ? { asar: { smartUnpack: false }, asarUnpack: [WINDOWS_NATIVE_ASAR_UNPACK_GLOB] }
       : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
     extraResources: [
-      ...DESKTOP_EXTRA_RESOURCES,
+      ...baseExtraResources,
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -2884,23 +2914,23 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
         NSLocalNetworkUsageDescription:
-          "T3 Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
+          "AiHub-T3 connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
         NSCalendarsUsageDescription:
-          "Commands you run in T3 Code may need access to your calendars.",
+          "Commands you run in AiHub-T3 may need access to your calendars.",
         NSCalendarsFullAccessUsageDescription:
-          "Commands you run in T3 Code may need to read and write your calendar events.",
+          "Commands you run in AiHub-T3 may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in T3 Code may need to add events to your calendars.",
+          "Commands you run in AiHub-T3 may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "T3 Code captures the active window when you use the window capture shortcut.",
+          "AiHub-T3 captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents use the camera.",
+          "AiHub-T3 lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents use the microphone.",
+          "AiHub-T3 lets commands run by terminals and coding agents use the microphone.",
         NSAppleEventsUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents control other apps.",
+          "AiHub-T3 lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
-          "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
+          "AiHub-T3 transcribes your dictation on this Mac when you choose Apple Speech.",
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -2914,7 +2944,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "T3 Code",
+          name: "AiHub-T3",
           schemes: ["t3code", "t3code-dev"],
         },
         {
@@ -2967,7 +2997,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       maintainer: "T3 Tools <hello@t3.codes>",
       protocols: [
         {
-          name: "T3 Code",
+          name: "AiHub-T3",
           schemes: ["t3code", "t3code-dev"],
         },
       ],
@@ -2982,7 +3012,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     if (buildConfig.publish) {
       buildConfig.appImage = {
         artifactName:
-          updateChannel === "nightly" ? "T3-Code-Nightly-${arch}.${ext}" : "T3-Code-${arch}.${ext}",
+          updateChannel === "nightly" ? "AiHub-T3-Nightly-${arch}.${ext}" : "AiHub-T3-${arch}.${ext}",
       };
     }
     buildConfig.deb = {
@@ -3860,7 +3890,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform !== "win") {
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
-  yield* stageResourceMonitor({
+  const includeResourceMonitor = yield* stageResourceMonitor({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,
@@ -3974,7 +4004,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+      "AiHub-T3 is a local-first desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects.",
     license: "MIT",
     homepage: "https://t3.codes",
     author: "T3 Tools",
@@ -3994,6 +4024,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         : undefined,
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
+      includeResourceMonitor,
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -4302,7 +4333,7 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
     Flag.optional,
   ),
 }).pipe(
-  Command.withDescription("Build a desktop artifact for T3 Code."),
+  Command.withDescription("Build a desktop artifact for AiHub-T3."),
   Command.withHandler((input) => Effect.flatMap(resolveBuildOptions(input), buildDesktopArtifact)),
 );
 

@@ -210,6 +210,22 @@ const layerService = (input: {
       }),
     ),
     Layer.provideMerge(
+      input.ratesDocument !== undefined &&
+        input.ratesStatus === undefined &&
+        input.ratesResponse === undefined
+        ? Layer.effectDiscard(
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const config = yield* ServerConfig.ServerConfig;
+              yield* fs.writeFileString(
+                NodePath.join(config.stateDir, "usage-model-rates.json"),
+                JSON.stringify({ fetchedAtMs: 0, document: input.ratesDocument }),
+              );
+            }),
+          )
+        : Layer.empty,
+    ),
+    Layer.provideMerge(
       ServerConfig.layerTest(process.cwd(), NodePath.join(input.home, input.prefix)),
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
@@ -550,8 +566,19 @@ describe("UsageService", () => {
             .join("\n") + "\n",
         );
       });
-      let rate = 0;
+      let fetches = 0;
       yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const config = yield* ServerConfig.ServerConfig;
+        yield* fs.writeFileString(
+          NodePath.join(config.stateDir, "usage-model-rates.json"),
+          JSON.stringify({
+            fetchedAtMs: 1_000,
+            document: {
+              "gpt-6-astra": { input_cost_per_token: 0, output_cost_per_token: 1 },
+            },
+          }),
+        );
         const resolving = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const service = yield* UsageService.make.pipe(
@@ -564,6 +591,8 @@ describe("UsageService", () => {
           }),
         );
         const initialPricing = yield* service.refreshRates;
+        assert.strictEqual(initialPricing.status, "cached");
+        assert.strictEqual(initialPricing.source, "local-cache");
         yield* TestClock.adjust(61_000);
         const pending = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
         yield* Deferred.await(resolving);
@@ -572,21 +601,16 @@ describe("UsageService", () => {
         const original = yield* Fiber.join(pending);
         assert.strictEqual(original.buckets[0]?.costUsd, 1);
         assert.strictEqual(original.pricing.fetchedAt, initialPricing.fetchedAt);
-        const updated = yield* service.readSummary(WINDOW);
-        assert.strictEqual(updated.buckets[0]?.costUsd, 2);
-        assert.notStrictEqual(updated.pricing.fetchedAt, initialPricing.fetchedAt);
+        assert.strictEqual(fetches, 0);
       }).pipe(
         Effect.provide(
           layerService({
             prefix: "concurrent-rates",
             home,
             settings,
-            ratesResponse: () =>
-              Effect.succeed(
-                Response.json({
-                  "gpt-6-astra": { input_cost_per_token: 0, output_cost_per_token: ++rate },
-                }),
-              ),
+            onRatesFetch: () => {
+              fetches += 1;
+            },
           }),
         ),
       );
@@ -4230,22 +4254,13 @@ describe("UsageService", () => {
                   );
                 }),
               ),
+            readFileString: (path, encoding) =>
+              path.endsWith("usage-model-rates.json")
+                ? Deferred.await(releaseRates).pipe(
+                    Effect.andThen(fileSystem.readFileString(path, encoding)),
+                  )
+                : fileSystem.readFileString(path, encoding),
           }),
-          Effect.provideService(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              Deferred.await(releaseRates).pipe(
-                Effect.as(
-                  HttpClientResponse.fromWeb(
-                    request,
-                    Response.json({
-                      "example-model": { input_cost_per_token: 1e-6, output_cost_per_token: 1e-5 },
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          ),
         );
 
         const first = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
@@ -4261,17 +4276,26 @@ describe("UsageService", () => {
 
         const original = yield* Fiber.join(first);
         const updated = yield* Fiber.join(second);
-        // Fetched rates price the first read, so scans must start while the fetch is pending.
+        // Cached rates price the first read, so scans must start while the read is pending.
         assert.isAbove(original.buckets[0]?.costUsd ?? 0, 0);
         assert.closeTo(updated.buckets[0]?.costUsd ?? -1, 0.00006, 1e-12);
       }).pipe(
-        Effect.provide(layerService({ prefix: "usage-service-price-race-test", home, settings })),
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-price-race-test",
+            home,
+            settings,
+            ratesDocument: {
+              "example-model": { input_cost_per_token: 1e-6, output_cost_per_token: 1e-5 },
+            },
+          }),
+        ),
       );
     }),
   );
 
   it.effect.each(["network", "http", "invalidJson", "empty"] as const)(
-    "recovers pricing through the GitHub API after a %s failure",
+    "stays offline when %s remote rate fetching would otherwise run",
     (failure) =>
       Effect.gen(function* () {
         const { transcript, settings, home } = yield* setup;
@@ -4285,51 +4309,25 @@ describe("UsageService", () => {
           home,
           settings,
           onRatesFetch: (request) => requests.push(request),
-          ratesResponse: (request) => {
-            if (request.url.startsWith("https://api.github.com/")) {
-              return Effect.succeed(Response.json(ratesDocument));
-            }
-            if (failure === "network") {
-              return Effect.fail(
-                new HttpClientError.HttpClientError({
-                  reason: new HttpClientError.TransportError({
-                    request,
-                    cause: new Error("getaddrinfo ENOTFOUND raw.githubusercontent.com"),
-                  }),
-                }),
-              );
-            }
-            return Effect.succeed(
-              failure === "invalidJson"
-                ? new Response("not JSON")
-                : Response.json({}, { status: failure === "http" ? 503 : 200 }),
-            );
-          },
+          ratesResponse: () => Effect.succeed(Response.json(ratesDocument)),
         });
         const service = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
 
         const summary = yield* service.readSummary(WINDOW);
-        assert.strictEqual(summary.pricing.status, "fresh");
-        assert.strictEqual(summary.pricing.knownModels, 1);
-        assert.closeTo(summary.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
-        assert.deepStrictEqual(
-          requests.map((request) => request.url),
-          [
-            "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
-            "https://api.github.com/repos/BerriAI/litellm/contents/model_prices_and_context_window.json?ref=main",
-          ],
-        );
-        assert.strictEqual(requests[1]?.headers.accept, "application/vnd.github.raw+json");
+        assert.strictEqual(summary.pricing.status, "unavailable");
+        assert.strictEqual(summary.pricing.source, "local-cache");
+        assert.strictEqual(summary.pricing.knownModels, 0);
+        assert.deepStrictEqual(requests, []);
 
         const restarted = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
         const cached = yield* restarted.readSummary(WINDOW);
-        assert.strictEqual(cached.pricing.status, "cached");
-        assert.deepStrictEqual(cached.buckets, summary.buckets);
-        assert.strictEqual(requests.length, 2);
+        assert.strictEqual(cached.pricing.status, "unavailable");
+        assert.strictEqual(cached.pricing.source, "local-cache");
+        assert.deepStrictEqual(requests, []);
       }),
   );
 
-  it.effect("refetches cached rates early for a model they do not list", () =>
+  it.effect("uses only local cached rates for unlisted models without remote refetches", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
       const { transcript, settings, home } = yield* setup;
@@ -4340,42 +4338,33 @@ describe("UsageService", () => {
         ),
       );
       const requests: string[] = [];
-      let ratesDocument: Record<string, unknown> = {
-        "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
-      };
+      const prefix = "usage-service-unlisted-model-test";
       const serviceLayer = layerService({
-        prefix: "usage-service-unlisted-model-test",
+        prefix,
         home,
         settings,
         onRatesFetch: (request) => requests.push(request.url),
-        ratesResponse: () => Effect.succeed(Response.json(ratesDocument)),
+        ratesDocument: {
+          "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+        },
       });
       const newModelCost = (summary: UsageSummary) =>
         summary.buckets.find((bucket) => bucket.model === "claude-new-model")?.costUsd;
 
-      // Rates fetched for this scan are fresh: no second request for the models they lack.
       const first = yield* (yield* UsageService.make.pipe(
         Effect.provide(serviceLayer),
       )).readSummary(WINDOW);
+      assert.strictEqual(first.pricing.status, "cached");
+      assert.strictEqual(first.pricing.source, "local-cache");
       assert.strictEqual(newModelCost(first), 0);
-      assert.strictEqual(requests.length, 1);
+      assert.strictEqual(requests.length, 0);
 
-      // An hour later LiteLLM lists the new model; a restarted server starts from the cached table.
-      ratesDocument = {
-        ...ratesDocument,
-        "claude-new-model": { input_cost_per_token: 2e-5, output_cost_per_token: 1e-4 },
-      };
       yield* TestClock.adjust(Duration.hours(1));
       const service = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
-      const refreshed = yield* service.readSummary(WINDOW);
-      assert.strictEqual(refreshed.pricing.status, "fresh");
-      assert.closeTo(newModelCost(refreshed) ?? -1, 10 * 2e-5 + 5 * 1e-4, 1e-12);
-      assert.strictEqual(requests.length, 2);
-
-      // A model the fresh table still lacks does not refetch again before the TTL.
-      yield* TestClock.adjust(Duration.hours(1));
-      yield* service.readSummary(WINDOW);
-      assert.strictEqual(requests.length, 2);
+      const second = yield* service.readSummary(WINDOW);
+      assert.strictEqual(second.pricing.status, "cached");
+      assert.strictEqual(newModelCost(second), 0);
+      assert.strictEqual(requests.length, 0);
     }),
   );
 
