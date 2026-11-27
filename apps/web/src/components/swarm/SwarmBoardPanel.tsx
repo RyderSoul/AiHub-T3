@@ -101,13 +101,15 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
         if (options?.signal?.aborted) return;
         setSnapshot(next);
         setErrorMessage(null);
+        if (!options?.silent) {
+          setLoading(false);
+        }
       } catch (error) {
         if (options?.signal?.aborted) return;
         setErrorMessage(
           error instanceof Error ? error.message : gt("Failed to load swarm session."),
         );
-      } finally {
-        if (!options?.signal?.aborted && !options?.silent) {
+        if (!options?.silent) {
           setLoading(false);
         }
       }
@@ -176,9 +178,8 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
       setErrorMessage(
         error instanceof Error ? error.message : gt("Failed to initialize swarm session."),
       );
-    } finally {
-      setInitBusy(false);
     }
+    setInitBusy(false);
   });
 
   const handleStatusChange = useStableCallback(
@@ -193,9 +194,8 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
         setErrorMessage(
           error instanceof Error ? error.message : gt("Failed to update swarm status."),
         );
-      } finally {
-        setStatusBusy(false);
       }
+      setStatusBusy(false);
     },
   );
 
@@ -218,9 +218,8 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
       await refreshSnapshot({ silent: true });
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : gt("Failed to post message."));
-    } finally {
-      setPostingMessage(false);
     }
+    setPostingMessage(false);
   });
 
   const session = snapshot?.session ?? null;

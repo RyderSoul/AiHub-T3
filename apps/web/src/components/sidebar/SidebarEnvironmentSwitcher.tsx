@@ -110,11 +110,9 @@ export const SidebarEnvironmentSwitcher = memo(function SidebarEnvironmentSwitch
   const handleCheckAll = async () => {
     if (isProbingAll) return;
     setIsProbingAll(true);
-    try {
-      await probeAllEnvironmentHealthStates(environments);
-    } finally {
+    await probeAllEnvironmentHealthStates(environments).finally(() => {
       setIsProbingAll(false);
-    }
+    });
   };
 
   return (

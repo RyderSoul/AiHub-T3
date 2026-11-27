@@ -189,9 +189,8 @@ export function RemotePushNotificationSettings() {
         title: gt("Failed to save push notification settings"),
         description: message,
       });
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
   };
 
   const handleSendTest = async () => {
@@ -220,9 +219,8 @@ export function RemotePushNotificationSettings() {
         title: gt("Test notification failed"),
         description: message,
       });
-    } finally {
-      setTesting(false);
     }
+    setTesting(false);
   };
 
   const targetEnvironmentLabel =

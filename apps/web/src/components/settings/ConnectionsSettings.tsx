@@ -1809,11 +1809,9 @@ function ConnectionsSettingsContent({
   const handleCheckAllHosts = async () => {
     if (listedEnvironments.length === 0 || isCheckingAllHosts) return;
     setIsCheckingAllHosts(true);
-    try {
-      await probeAllEnvironmentHealthStates(listedEnvironments);
-    } finally {
+    await probeAllEnvironmentHealthStates(listedEnvironments).finally(() => {
       setIsCheckingAllHosts(false);
-    }
+    });
   };
 
   if (showsAccess) return <SettingsPageContainer>{primarySettings}</SettingsPageContainer>;
