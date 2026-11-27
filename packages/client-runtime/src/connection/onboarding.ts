@@ -1,6 +1,10 @@
-import { msg } from "gt-i18n";
+import { mFallback, msg } from "gt-i18n";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
-import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
+import type {
+  DesktopSshEnvironmentTarget,
+  EnvironmentId,
+  ExecutionEnvironmentDescriptor,
+} from "@t3tools/contracts";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -23,6 +27,11 @@ import {
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import {
+  type EnvironmentHealthProbeResult,
+  probeEnvironmentEndpoint,
+  resolveCatalogEntryProbeUrl,
+} from "./healthProbe.ts";
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -63,6 +72,14 @@ export interface BearerConnectionUpdateInput {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly httpBaseUrl: string;
+  readonly pairingCode?: string;
+  readonly pairingUrl?: string;
+}
+
+export interface ProbeEnvironmentInput {
+  readonly environmentId?: EnvironmentId;
+  readonly httpBaseUrl?: string;
+  readonly timeoutMs?: number;
 }
 
 export class ConnectionOnboarding extends Context.Service<
@@ -83,6 +100,8 @@ export class ConnectionOnboarding extends Context.Service<
     readonly updateBearer: (
       input: BearerConnectionUpdateInput,
     ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
+    /** Probes an environment's local descriptor endpoint and returns reachability + RTT latency. */
+    readonly probe: (input: ProbeEnvironmentInput) => Effect.Effect<EnvironmentHealthProbeResult>;
     /** Whether `host` answers this device as `environmentId`. Nothing is sent but the question. */
     readonly reaches: (input: {
       readonly host: string;
@@ -122,11 +141,53 @@ function differentMachineError(label: string) {
   });
 }
 
+const exchangePairingCredential = Effect.fn(
+  "clientRuntime.connection.onboarding.exchangePairingCredential",
+)(function* (input: {
+  readonly httpBaseUrl: string;
+  readonly pairingCredential: string;
+  readonly descriptor: ExecutionEnvironmentDescriptor;
+}) {
+  const presentation = yield* ClientCapabilities.ClientPresentation;
+  // A key-bound session renews itself, but only on a host that can renew it. The proof is made
+  // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
+  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  const dpopProof =
+    input.descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
+      ? yield* signer.value
+          .createProof({
+            method: "POST",
+            url: environmentEndpointUrl(input.httpBaseUrl, "/oauth/token"),
+          })
+          .pipe(Effect.option)
+      : Option.none<string>();
+  if (Option.isSome(dpopProof)) {
+    const access = yield* exchangeRemoteDpopAccessToken({
+      httpBaseUrl: input.httpBaseUrl,
+      credential: input.pairingCredential,
+      clientMetadata: presentation.metadata,
+      dpopProof: dpopProof.value,
+    }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+    return new DpopConnectionCredential({
+      accessToken: access.access_token,
+      expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
+    });
+  }
+  const access = yield* bootstrapRemoteBearerSession({
+    httpBaseUrl: input.httpBaseUrl,
+    credential: input.pairingCredential,
+    clientMetadata: presentation.metadata,
+  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+
+  return new BearerConnectionCredential({
+    token: access.access_token,
+  });
+});
+
 export const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
-  const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
@@ -162,44 +223,15 @@ export const preparePairingRegistration = Effect.fn(
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
     return yield* compatibilityError;
   }
-  // A key-bound session renews itself, but only on a host that can renew it. The proof is made
-  // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
-  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-  const dpopProof =
-    descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
-      ? yield* signer.value
-          .createProof({
-            method: "POST",
-            url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
-          })
-          .pipe(Effect.option)
-      : Option.none<string>();
-  if (Option.isSome(dpopProof)) {
-    const access = yield* exchangeRemoteDpopAccessToken({
-      httpBaseUrl: target.httpBaseUrl,
-      credential: target.credential,
-      clientMetadata: presentation.metadata,
-      dpopProof: dpopProof.value,
-    }).pipe(Effect.mapError(mapRemoteEnvironmentError));
-    return new BearerConnectionRegistration({
-      ...route,
-      credential: new DpopConnectionCredential({
-        accessToken: access.access_token,
-        expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
-      }),
-    });
-  }
-  const access = yield* bootstrapRemoteBearerSession({
+  const credential = yield* exchangePairingCredential({
     httpBaseUrl: target.httpBaseUrl,
-    credential: target.credential,
-    clientMetadata: presentation.metadata,
-  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+    pairingCredential: target.credential,
+    descriptor,
+  });
 
   return new BearerConnectionRegistration({
     ...route,
-    credential: new BearerConnectionCredential({
-      token: access.access_token,
-    }),
+    credential,
   });
 });
 
@@ -255,17 +287,90 @@ const updateBearerConnection = Effect.fn(
           (candidate) => candidate.target._tag === "BearerConnectionTarget",
         );
   const entry = saved === undefined || route === undefined ? saved : routeEntry(saved, route);
-  const credential =
-    entry?.target._tag === "BearerConnectionTarget"
-      ? yield* credentials.get(entry.target.connectionId)
-      : Option.none();
+  const pairingCode = input.pairingCode?.trim();
+  const pairingUrl = input.pairingUrl?.trim();
+  const hasPairingInput =
+    (pairingCode !== undefined && pairingCode !== "") ||
+    (pairingUrl !== undefined && pairingUrl !== "");
+
+  let nextHttpBaseUrl = input.httpBaseUrl;
+  let credential: Option.Option<ConnectionCredential>;
+  if (hasPairingInput) {
+    const pairingTarget = yield* resolvePairingTarget(
+      pairingUrl !== undefined && pairingUrl !== ""
+        ? { pairingUrl }
+        : pairingCode !== undefined
+          ? { host: input.httpBaseUrl, pairingCode }
+          : { host: input.httpBaseUrl },
+    );
+    const descriptor = yield* fetchRemoteEnvironmentDescriptor({
+      httpBaseUrl: pairingTarget.httpBaseUrl,
+    }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+    if (descriptor.environmentId !== input.environmentId) {
+      return yield* differentMachineError(descriptor.label);
+    }
+    const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+    if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
+      return yield* compatibilityError;
+    }
+    nextHttpBaseUrl = pairingTarget.httpBaseUrl;
+    credential = Option.some(
+      yield* exchangePairingCredential({
+        httpBaseUrl: pairingTarget.httpBaseUrl,
+        pairingCredential: pairingTarget.credential,
+        descriptor,
+      }),
+    );
+  } else {
+    credential =
+      entry?.target._tag === "BearerConnectionTarget"
+        ? yield* credentials.get(entry.target.connectionId)
+        : Option.none();
+  }
+
   const registration = yield* prepareBearerConnectionUpdate({
-    input,
+    input: {
+      environmentId: input.environmentId,
+      label: input.label,
+      httpBaseUrl: nextHttpBaseUrl,
+    },
     entry: Option.fromUndefinedOr(entry),
     credential,
   });
   yield* registry.register(registration);
+  if (hasPairingInput) {
+    yield* registry.setCompatibility(input.environmentId, null);
+  }
+  if (saved?.enabled !== false) {
+    yield* registry.retryNow(input.environmentId);
+  }
 });
+
+const probeEnvironment = Effect.fn("clientRuntime.connection.onboarding.probeEnvironment")(
+  function* (input: ProbeEnvironmentInput) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    let httpBaseUrl = input.httpBaseUrl?.trim() || null;
+    if (httpBaseUrl === null && input.environmentId !== undefined) {
+      const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
+      if (saved !== undefined) {
+        httpBaseUrl = resolveCatalogEntryProbeUrl(saved);
+      }
+    }
+    if (httpBaseUrl === null) {
+      return {
+        ok: false as const,
+        httpBaseUrl: "",
+        rttMs: 0,
+        error: mFallback(msg("No direct HTTP endpoint available to probe.")),
+      };
+    }
+    return yield* probeEnvironmentEndpoint({
+      httpBaseUrl,
+      ...(input.environmentId !== undefined ? { expectedEnvironmentId: input.environmentId } : {}),
+      ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+    });
+  },
+);
 
 export const prepareBearerConnectionUpdate = Effect.fn(
   "clientRuntime.connection.onboarding.prepareBearerConnectionUpdate",
@@ -403,6 +508,15 @@ export const make = Effect.gen(function* () {
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
+      Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    ),
+    probe: Effect.fnUntraced(
+      function* (input) {
+        return yield* probeEnvironment(input);
+      },
+      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
     ),
     reaches: Effect.fnUntraced(
       function* (input) {

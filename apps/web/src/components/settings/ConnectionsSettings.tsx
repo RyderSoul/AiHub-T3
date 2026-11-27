@@ -3,7 +3,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
-import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
+import { ActivityIcon, ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -11,8 +11,6 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
-  AuthRelayReadScope,
-  AuthRelayWriteScope,
   allowsPreviewTunnel,
   isManagedSettingPath,
   type AuthClientSession,
@@ -85,6 +83,7 @@ import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { type ServerClientSessionRecord } from "~/environments/primary";
@@ -95,8 +94,6 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
 import {
@@ -113,6 +110,9 @@ import { desktopWslAccessStateAtom, refreshDesktopWslState } from "~/state/deskt
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import {
   type EnvironmentPresentation,
+  probeAllEnvironmentHealthStates,
+  setActiveEnvironmentId,
+  useActiveEnvironmentId,
   useEnvironment,
   useEnvironments,
   usePrimaryEnvironment,
@@ -147,8 +147,8 @@ import {
 } from "./AuthorizedClientsSettings";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import {
-  CloudLinkRow,
-  CloudRemoteEnvironmentRows,
+  EditDirectEnvironmentDialog,
+  EmptyRemoteEnvironments,
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
@@ -274,6 +274,11 @@ function ConnectionsSettingsContent({
   const m = useMessages();
   const desktopBridge = window.desktopBridge;
   const { environments } = useEnvironments();
+  const activeEnvironmentId = useActiveEnvironmentId();
+  const [editingEnvironment, setEditingEnvironment] = useState<EnvironmentPresentation | null>(
+    null,
+  );
+  const [isCheckingAllHosts, setIsCheckingAllHosts] = useState(false);
   const primaryEnvironment = usePrimaryEnvironment();
   const peerLinkHosts = usePeerLinkHosts();
   const removeEnvironment = useAtomCommand(environmentCatalog.remove, { reportFailure: false });
@@ -433,9 +438,7 @@ function ConnectionsSettingsContent({
   );
   const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
-  const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
   const canMaintain = useEnvironmentScope(accessEnvironmentId, AuthEnvironmentMaintainScope);
-  const canManageRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayWriteScope);
   const canManageLocalBackend = isPrimaryAccess && !isLocalEnvironmentDisabled() && canMaintain;
   const showsAccess = view === "access";
   const authAccessChanges = useEnvironmentQuery(
@@ -769,15 +772,7 @@ function ConnectionsSettingsContent({
     }
   };
 
-  // Removing a T3 Connect route preserves account registration; use a separate dialog pointing to
-  // deregistration.
-  const [pendingT3ConnectRemoval, setPendingT3ConnectRemoval] =
-    useState<EnvironmentPresentation | null>(null);
   const handleRemoveSavedBackend = async (environment: EnvironmentPresentation) => {
-    if (environment.relayManaged && hasCloudPublicConfig()) {
-      setPendingT3ConnectRemoval(environment);
-      return;
-    }
     const confirmed = await requestConfirmDialog(
       gt(
         "Remove {environment} from this device?\nThis forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.",
@@ -1397,21 +1392,6 @@ function ConnectionsSettingsContent({
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
             ) : null}
-            {canReadRelay || canManageRelay ? (
-              <CloudLinkRow
-                environmentId={accessEnvironmentId}
-                canReadRelay={canReadRelay}
-                canManageRelay={canManageRelay}
-                connectDeviceApproval={
-                  accessServerConfig?.settings.requireConnectDeviceApproval === undefined
-                    ? null
-                    : {
-                        required: accessServerConfig.settings.requireConnectDeviceApproval,
-                        canManage: canWriteAccess,
-                      }
-                }
-              />
-            ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow
                 title={searchableSetting("preview-tunnel").title}
@@ -1823,6 +1803,19 @@ function ConnectionsSettingsContent({
     </>
   );
 
+  const connectedListedCount = listedEnvironments.filter(
+    (environment) => environment.connection.phase === "connected",
+  ).length;
+  const handleCheckAllHosts = async () => {
+    if (listedEnvironments.length === 0 || isCheckingAllHosts) return;
+    setIsCheckingAllHosts(true);
+    try {
+      await probeAllEnvironmentHealthStates(listedEnvironments);
+    } finally {
+      setIsCheckingAllHosts(false);
+    }
+  };
+
   if (showsAccess) return <SettingsPageContainer>{primarySettings}</SettingsPageContainer>;
 
   return (
@@ -1836,26 +1829,52 @@ function ConnectionsSettingsContent({
         {...searchableSetting("remote-environments")}
         title={gt("Environments")}
         titleAction={
-          roomForMap ? (
-            <ToggleGroup
-              aria-label={gt("Show environments as")}
-              value={[environmentsView]}
-              onValueChange={(next) => {
-                const value = next[0];
-                if (value === "map" || value === "list") setPickedEnvironmentsView(value);
-              }}
-            >
-              <Toggle value="map">
-                {gt("Map", { $context: "view switch: show machines as a diagram" })}
-              </Toggle>
-              <Toggle value="list">
-                {gt("List", { $context: "view switch: show items as a list" })}
-              </Toggle>
-            </ToggleGroup>
-          ) : null
+          <div className="flex items-center gap-2">
+            {listedEnvironments.length > 0 ? (
+              <Badge size="sm" variant="secondary">
+                <span className="tabular-nums">
+                  {gt("{connected} of {total} online", {
+                    connected: connectedListedCount,
+                    total: listedEnvironments.length,
+                  })}
+                </span>
+              </Badge>
+            ) : null}
+            {roomForMap ? (
+              <ToggleGroup
+                aria-label={gt("Show environments as")}
+                value={[environmentsView]}
+                onValueChange={(next) => {
+                  const value = next[0];
+                  if (value === "map" || value === "list") setPickedEnvironmentsView(value);
+                }}
+              >
+                <Toggle value="map">
+                  {gt("Map", { $context: "view switch: show machines as a diagram" })}
+                </Toggle>
+                <Toggle value="list">
+                  {gt("List", { $context: "view switch: show items as a list" })}
+                </Toggle>
+              </ToggleGroup>
+            ) : null}
+          </div>
         }
         headerAction={
           <div className="flex items-center gap-1">
+            {listedEnvironments.length > 0 ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-muted"
+                disabled={isCheckingAllHosts}
+                onClick={() => void handleCheckAllHosts()}
+              >
+                <ActivityIcon
+                  className={isCheckingAllHosts ? "size-3.5 animate-pulse" : "size-3.5"}
+                />
+                {isCheckingAllHosts ? gt("Checking…") : gt("Check all")}
+              </Button>
+            ) : null}
             {savedServerUpdateTargets.length > 0 ? (
               <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
             ) : null}
@@ -1886,52 +1905,45 @@ function ConnectionsSettingsContent({
                   key={environment.environmentId}
                   environment={environment}
                   initialRoutesOpen
+                  isActiveHost={activeEnvironmentId === environment.environmentId}
+                  onSetActive={setActiveEnvironmentId}
                   removingEnvironmentId={removingSavedEnvironmentId}
                   onSetEnabled={handleSetSavedBackendEnabled}
                   onRemove={handleRemoveSavedBackend}
                   onAddRoute={openAddRoute}
+                  onEdit={setEditingEnvironment}
                 />
               ) : null
             }
-            renderConnectMachine={(environmentId) => (
-              <CloudRemoteEnvironmentRows
-                only={environmentId}
-                primaryEnvironmentId={primaryEnvironmentId}
-                savedEnvironments={savedEnvironments}
-              />
-            )}
+            renderConnectMachine={() => null}
           />
-        ) : (
+        ) : listedEnvironments.length > 0 ? (
           <>
             {listedEnvironments.map((environment) => (
               <SavedBackendListRow
                 key={environment.environmentId}
                 environment={environment}
+                isActiveHost={activeEnvironmentId === environment.environmentId}
+                onSetActive={setActiveEnvironmentId}
                 removingEnvironmentId={removingSavedEnvironmentId}
                 onSetEnabled={handleSetSavedBackendEnabled}
                 onRemove={handleRemoveSavedBackend}
                 onAddRoute={openAddRoute}
+                onEdit={setEditingEnvironment}
               />
             ))}
-            <CloudRemoteEnvironmentRows
-              primaryEnvironmentId={primaryEnvironmentId}
-              savedEnvironments={savedEnvironments}
-            />
           </>
+        ) : (
+          <EmptyRemoteEnvironments />
         )}
       </SettingsSection>
-      {hasCloudPublicConfig() ? (
-        <RemoveT3ConnectEnvironmentDialog
-          environmentLabel={pendingT3ConnectRemoval?.label ?? null}
-          environmentId={pendingT3ConnectRemoval?.environmentId ?? null}
-          onCancel={() => setPendingT3ConnectRemoval(null)}
-          onConfirm={() => {
-            if (!pendingT3ConnectRemoval) return;
-            setPendingT3ConnectRemoval(null);
-            void removeSavedBackend(pendingT3ConnectRemoval);
-          }}
-        />
-      ) : null}
+      <EditDirectEnvironmentDialog
+        environment={editingEnvironment}
+        open={editingEnvironment !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditingEnvironment(null);
+        }}
+      />
       {environmentsView === "list"
         ? peerLinkHosts.map((environment, index) => (
             <LinkedEnvironmentsSettings

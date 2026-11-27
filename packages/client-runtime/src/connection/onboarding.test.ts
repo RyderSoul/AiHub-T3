@@ -21,11 +21,13 @@ import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   BearerConnectionRegistration,
+  type ConnectionCredential,
   PrimaryConnectionRegistration,
 } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionDriver from "./driver.ts";
+import { probeEnvironmentEndpoint } from "./healthProbe.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
@@ -747,4 +749,237 @@ describe("connection onboarding", () => {
       });
     }),
   );
+});
+
+function layerMultiHostOnboarding(options?: { readonly failDescriptorForHost?: string }) {
+  const calls: Array<{ readonly url: string; readonly body: string | null }> = [];
+  const storedCredentials = new Map<string, ConnectionCredential>();
+  const persistedTargets = new Map<EnvironmentId, BearerConnectionRegistration["target"]>();
+  let tokenCounter = 0;
+
+  const fetchFn = ((input, init = {}) => {
+    const url = String(input);
+    const parsed = new URL(url);
+    const body =
+      init.body instanceof Uint8Array
+        ? new TextDecoder().decode(init.body)
+        : typeof init.body === "string"
+          ? init.body
+          : null;
+    calls.push({ url, body });
+
+    const hostPrefix = parsed.hostname.split(".")[0] ?? "host";
+    if (parsed.pathname === "/.well-known/t3/environment") {
+      if (options?.failDescriptorForHost === parsed.hostname) {
+        return Promise.resolve(Response.json({ message: "unavailable" }, { status: 503 }));
+      }
+      return Promise.resolve(
+        Response.json({
+          environmentId: hostPrefix,
+          label: `Label ${hostPrefix}`,
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.1",
+          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          capabilities: { repositoryIdentity: true },
+        }),
+      );
+    }
+
+    if (parsed.pathname === "/oauth/token") {
+      tokenCounter += 1;
+      return Promise.resolve(
+        Response.json({
+          access_token: `token-${hostPrefix}-${tokenCounter}`,
+          issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+          token_type: "Bearer",
+          expires_in: 3600,
+          scope: AuthStandardClientScopes.join(" "),
+        }),
+      );
+    }
+
+    return Promise.reject(new Error(`Unexpected request: ${url}`));
+  }) satisfies typeof fetch;
+
+  const dependencies = Layer.mergeAll(
+    layerClientPresentation,
+    RpcHttp.layerRemoteHttpClient(fetchFn),
+    Layer.mock(Persistence.ConnectionTargetStore)({
+      list: Effect.sync(() => [...persistedTargets.values()]),
+      listDisabled: Effect.succeed([]),
+    }),
+    Layer.mock(Persistence.ConnectionRegistrationStore)({
+      register: (registration) =>
+        Effect.sync(() => {
+          if (registration._tag === "BearerConnectionRegistration") {
+            persistedTargets.set(registration.target.environmentId, registration.target);
+            storedCredentials.set(registration.target.connectionId, registration.credential);
+          }
+        }),
+      setEnabled: () => Effect.void,
+    }),
+    Layer.mock(Persistence.EnvironmentCacheStore)({}),
+    Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
+    Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore)({
+      get: (connectionId) =>
+        Effect.sync(() => Option.fromUndefinedOr(storedCredentials.get(connectionId))),
+      put: (connectionId, credential) =>
+        Effect.sync(() => {
+          storedCredentials.set(connectionId, credential);
+        }),
+    }),
+    Layer.mock(ClientCapabilities.SshEnvironmentGateway)({}),
+    Layer.succeed(
+      Connectivity.Connectivity,
+      Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
+    ),
+    Layer.mock(ConnectionDriver.ConnectionDriver)({ connect: () => Effect.never }),
+    Layer.succeed(
+      ConnectionWakeups.ConnectionWakeups,
+      ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.never }),
+    ),
+  );
+
+  return {
+    calls,
+    storedCredentials,
+    layer: Onboarding.layer.pipe(
+      Layer.provideMerge(EnvironmentRegistry.layer.pipe(Layer.provideMerge(dependencies))),
+    ),
+  };
+}
+
+describe("multi-host direct management and health probes", () => {
+  it.effect("registers 6 direct BearerConnectionTarget hosts without any limit", () => {
+    const harness = layerMultiHostOnboarding();
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+
+      for (let i = 1; i <= 6; i += 1) {
+        const id = yield* onboarding.registerPairing({
+          host: `https://host-${i}.tailnet.ts.net`,
+          pairingCode: `code-${i}`,
+        });
+        expect(id).toBe(`host-${i}`);
+      }
+
+      const entries = yield* SubscriptionRef.get(registry.entries);
+      expect(entries.size).toBe(6);
+      for (let i = 1; i <= 6; i += 1) {
+        const entry = entries.get(EnvironmentId.make(`host-${i}`));
+        expect(entry?.target._tag).toBe("BearerConnectionTarget");
+        expect(routeHttpBaseUrl({ target: entry!.target, profile: entry!.profile })).toBe(
+          `https://host-${i}.tailnet.ts.net/`,
+        );
+      }
+      expect(harness.storedCredentials.size).toBe(6);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect(
+    "edits a direct host endpoint and optionally re-pairs without deleting the entry",
+    () => {
+      const harness = layerMultiHostOnboarding();
+      return Effect.gen(function* () {
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const environmentId = yield* onboarding.registerPairing({
+          host: "http://host-1.lan:3773",
+          pairingCode: "initial-code",
+        });
+        const initialEntry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId)!;
+        const initialConnectionId =
+          initialEntry.target._tag === "BearerConnectionTarget"
+            ? initialEntry.target.connectionId
+            : "";
+        expect(initialConnectionId).not.toBe("");
+
+        // Update label + URL while keeping existing credential
+        yield* onboarding.updateBearer({
+          environmentId,
+          label: "Studio Tailscale",
+          httpBaseUrl: "https://host-1.tailnet.ts.net",
+        });
+        const afterEdit = (yield* SubscriptionRef.get(registry.entries)).get(environmentId)!;
+        expect(afterEdit.target.label).toBe("Studio Tailscale");
+        expect(
+          afterEdit.target._tag === "BearerConnectionTarget" ? afterEdit.target.connectionId : "",
+        ).toBe(initialConnectionId);
+        expect(routeHttpBaseUrl({ target: afterEdit.target, profile: afterEdit.profile })).toBe(
+          "https://host-1.tailnet.ts.net/",
+        );
+        expect(harness.storedCredentials.get(initialConnectionId)).toMatchObject({
+          token: "token-host-1-1",
+        });
+
+        // Re-pair with a fresh token on the updated host
+        yield* onboarding.updateBearer({
+          environmentId,
+          label: "Studio Re-paired",
+          httpBaseUrl: "https://host-1.tailnet.ts.net",
+          pairingCode: "rotated-code",
+        });
+        expect(harness.storedCredentials.get(initialConnectionId)).toMatchObject({
+          token: "token-host-1-2",
+        });
+
+        // Refuse re-pair if the URL answers as a different server environmentId
+        const mismatch = yield* onboarding
+          .updateBearer({
+            environmentId,
+            label: "Wrong Box",
+            httpBaseUrl: "https://host-2.tailnet.ts.net",
+            pairingCode: "wrong-code",
+          })
+          .pipe(Effect.flip);
+        expect(mismatch).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "configuration",
+        });
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect("probes live host reachability, RTT latency, mismatch, and failures cleanly", () => {
+    const harness = layerMultiHostOnboarding({ failDescriptorForHost: "down.tailnet.ts.net" });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const environmentId = yield* onboarding.registerPairing({
+        host: "https://node-a.tailnet.ts.net",
+        pairingCode: "pair-a",
+      });
+
+      harness.calls.length = 0;
+      const okProbe = yield* onboarding.probe({ environmentId });
+      expect(okProbe).toMatchObject({
+        ok: true,
+        httpBaseUrl: "https://node-a.tailnet.ts.net/",
+        environmentMismatch: false,
+        descriptor: { environmentId: "node-a" },
+      });
+      expect(okProbe.rttMs).toBeGreaterThanOrEqual(0);
+      // Must probe only the target's local descriptor endpoint (no external phone-home).
+      expect(harness.calls.map((call) => call.url)).toEqual([
+        "https://node-a.tailnet.ts.net/.well-known/t3/environment",
+      ]);
+
+      const mismatchProbe = yield* probeEnvironmentEndpoint({
+        httpBaseUrl: "https://node-b.tailnet.ts.net",
+        expectedEnvironmentId: EnvironmentId.make("node-a"),
+      });
+      expect(mismatchProbe).toMatchObject({
+        ok: true,
+        environmentMismatch: true,
+      });
+
+      const failedProbe = yield* probeEnvironmentEndpoint({
+        httpBaseUrl: "https://down.tailnet.ts.net",
+      });
+      expect(failedProbe).toMatchObject({
+        ok: false,
+        httpBaseUrl: "https://down.tailnet.ts.net/",
+      });
+    }).pipe(Effect.provide(harness.layer));
+  });
 });
