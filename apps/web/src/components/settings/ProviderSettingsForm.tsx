@@ -111,6 +111,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ["Auto-compact after", msg("Auto-compact after")],
   ["Compact idle threads", msg("Compact idle threads")],
   ["Sign-in method", msg("Sign-in method")],
+  ["Allow personal OAuth multi-agent fan-out", msg("Allow personal OAuth multi-agent fan-out")],
   ["API key", msg("API key")],
   ["GCP project", msg("GCP project")],
   ["GCP location", msg("GCP location")],
@@ -163,9 +164,15 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
     ),
   ],
   [
-    "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted on it. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for multi-agent workflows.",
+    "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted by default unless unlocked below. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for dedicated multi-agent workflows.",
     msg(
-      "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted on it. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for multi-agent workflows.",
+      "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted by default unless unlocked below. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for dedicated multi-agent workflows.",
+    ),
+  ],
+  [
+    "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
+    msg(
+      "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
     ),
   ],
   [

@@ -8,7 +8,10 @@ import type {
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
-import { readAntigravityAuthMethod } from "../settings/ProviderSetupSection";
+import {
+  readAntigravityAllowPersonalFanout,
+  readAntigravityAuthMethod,
+} from "../settings/ProviderSetupSection";
 
 export interface SwarmStatusBadgeMeta {
   readonly variant: "default" | "info" | "success" | "warning" | "error" | "secondary" | "outline";
@@ -39,7 +42,8 @@ export function hasEnabledPersonalAntigravity(input: {
   for (const [, instance] of configuredEntries) {
     if (
       instance.enabled !== false &&
-      readAntigravityAuthMethod(instance.config) === "oauth-personal"
+      readAntigravityAuthMethod(instance.config) === "oauth-personal" &&
+      !readAntigravityAllowPersonalFanout(instance.config)
     ) {
       return true;
     }
@@ -48,7 +52,11 @@ export function hasEnabledPersonalAntigravity(input: {
   for (const status of input.providerStatuses ?? []) {
     if (status.driver !== "antigravity" || !status.enabled) continue;
     const configured = input.providerInstances?.[status.instanceId];
-    if (!configured || readAntigravityAuthMethod(configured.config) === "oauth-personal") {
+    if (
+      !configured ||
+      (readAntigravityAuthMethod(configured.config) === "oauth-personal" &&
+        !readAntigravityAllowPersonalFanout(configured.config))
+    ) {
       return true;
     }
   }

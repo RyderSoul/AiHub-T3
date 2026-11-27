@@ -570,18 +570,21 @@ describe("server model preferences", () => {
 describe("AntigravitySettings", () => {
   const decodeAntigravitySettings = Schema.decodeUnknownSync(AntigravitySettings);
 
-  it("defaults disableTelemetry to true and authMethod to oauth-personal", () => {
+  it("defaults disableTelemetry to true, allowPersonalOAuthFanout to false, and authMethod to oauth-personal", () => {
     const decoded = decodeAntigravitySettings({});
     expect(decoded.disableTelemetry).toBe(true);
+    expect(decoded.allowPersonalOAuthFanout).toBe(false);
     expect(decoded.authMethod).toBe("oauth-personal");
   });
 
-  it("preserves explicit disableTelemetry=false and alternate authMethod values", () => {
+  it("preserves explicit disableTelemetry=false, allowPersonalOAuthFanout=true, and alternate authMethod values", () => {
     const decoded = decodeAntigravitySettings({
       disableTelemetry: false,
+      allowPersonalOAuthFanout: true,
       authMethod: "gemini-api-key",
     });
     expect(decoded.disableTelemetry).toBe(false);
+    expect(decoded.allowPersonalOAuthFanout).toBe(true);
     expect(decoded.authMethod).toBe("gemini-api-key");
   });
 });

@@ -8,19 +8,27 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export const ANTIGRAVITY_PERSONAL_CAPABILITY_RISK_NOTICE =
-  "Personal OAuth Antigravity instance: do not schedule multi-agent fan-out or concurrent delegated tasks here to protect account safety (concurrency > 1 is blocked). Prefer codex, claudeAgent, or an Antigravity instance configured with Gemini API key, Vertex AI / Agent Platform, or Gemini Enterprise.";
+  "Personal OAuth Antigravity instance: do not schedule multi-agent fan-out or concurrent delegated tasks here to protect account safety (concurrency > 1 is blocked unless unlocked in Settings > Providers > Antigravity). Prefer codex, claudeAgent, or an Antigravity instance configured with Gemini API key, Vertex AI / Agent Platform, or Gemini Enterprise.";
 
 export const ANTIGRAVITY_PERSONAL_FANOUT_ERROR =
-  "Multi-agent fan-out is disabled on personal OAuth Antigravity instances to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance.";
+  "Multi-agent fan-out is disabled on personal OAuth Antigravity instances to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance, or enable 'Allow personal OAuth multi-agent fan-out' in Settings > Providers > Antigravity.";
 
 export const ANTIGRAVITY_PERSONAL_DELEGATION_WARNING =
-  "Running a single delegated task on a personal OAuth Antigravity instance. Concurrent fan-out is blocked to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance for multi-agent workflows.";
+  "Running a single delegated task on a personal OAuth Antigravity instance. Concurrent fan-out is blocked to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance, or enable 'Allow personal OAuth multi-agent fan-out' in Settings > Providers > Antigravity.";
 
 export const ANTIGRAVITY_PERSONAL_SWARM_ERROR =
-  "Personal Google OAuth Antigravity instances (oauth-personal) are isolated from automated /swarm worker fan-out to protect account safety. Target Codex, Claude, or a dedicated Antigravity instance configured with gemini-api-key (GEMINI_API_KEY), agent-platform (Vertex AI), or oauth-business (Gemini Enterprise).";
+  "Personal Google OAuth Antigravity instances (oauth-personal) are isolated from automated /swarm worker fan-out to protect account safety. Target Codex, Claude, a dedicated Antigravity instance configured with gemini-api-key (GEMINI_API_KEY), agent-platform (Vertex AI), or oauth-business (Gemini Enterprise), or enable 'Allow personal OAuth multi-agent fan-out' in Settings > Providers > Antigravity.";
 
 const decodeAntigravitySettings = Schema.decodeUnknownOption(AntigravitySettings);
 const isAntigravityAuthMethod = Schema.is(AntigravityAuthMethod);
+
+function isAntigravityPersonalFanoutAllowed(rawConfig: unknown): boolean {
+  if (rawConfig === null || rawConfig === undefined || typeof rawConfig !== "object") {
+    return false;
+  }
+  const decoded = decodeAntigravitySettings(rawConfig);
+  return Option.isSome(decoded) && decoded.value.allowPersonalOAuthFanout === true;
+}
 
 function resolveAntigravityAuthMethodFromConfig(
   rawConfig: unknown,
@@ -56,18 +64,33 @@ export function resolveAntigravityAuthMethod(
   );
 }
 
+export function isRestrictedPersonalAntigravityProvider(
+  provider: Pick<ServerProvider, "instanceId" | "driver" | "auth">,
+  settings: Pick<ServerSettingsContract, "providerInstances">,
+): boolean {
+  if (resolveAntigravityAuthMethod(provider, settings) !== "oauth-personal") {
+    return false;
+  }
+  return !isAntigravityPersonalFanoutAllowed(
+    settings.providerInstances?.[provider.instanceId]?.config,
+  );
+}
+
 export function isPersonalAntigravityInstance(
   instanceId: ServerProvider["instanceId"],
   driver: ServerProvider["driver"] | undefined,
   providers: ReadonlyArray<ServerProvider>,
   settings: Pick<ServerSettingsContract, "providerInstances">,
 ): boolean {
+  const configured = settings.providerInstances?.[instanceId];
   const provider = providers.find((candidate) => candidate.instanceId === instanceId);
   if (provider !== undefined) {
-    return resolveAntigravityAuthMethod(provider, settings) === "oauth-personal";
+    return isRestrictedPersonalAntigravityProvider(provider, settings);
   }
-  const configured = settings.providerInstances?.[instanceId];
   const resolvedDriver = driver ?? configured?.driver;
   if (resolvedDriver !== "antigravity") return false;
-  return resolveAntigravityAuthMethodFromConfig(configured?.config) === "oauth-personal";
+  return (
+    resolveAntigravityAuthMethodFromConfig(configured?.config) === "oauth-personal" &&
+    !isAntigravityPersonalFanoutAllowed(configured?.config)
+  );
 }

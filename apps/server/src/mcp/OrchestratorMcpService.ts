@@ -147,7 +147,7 @@ import {
   ANTIGRAVITY_PERSONAL_DELEGATION_WARNING,
   ANTIGRAVITY_PERSONAL_FANOUT_ERROR,
   isPersonalAntigravityInstance,
-  resolveAntigravityAuthMethod,
+  isRestrictedPersonalAntigravityProvider,
 } from "./antigravityGuard.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -2957,8 +2957,7 @@ const make = Effect.gen(function* () {
                   favorite.provider === provider.instanceId && favorite.model === model.slug,
               ),
           });
-          const isPersonalAntigravity =
-            resolveAntigravityAuthMethod(provider, settings) === "oauth-personal";
+          const isPersonalAntigravity = isRestrictedPersonalAntigravityProvider(provider, settings);
           return {
             providerInstanceId: provider.instanceId,
             driverKind: provider.driver,
@@ -3057,8 +3056,11 @@ const make = Effect.gen(function* () {
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
-      const antigravityAuthMethod = resolveAntigravityAuthMethod(target.provider, settings);
-      if (antigravityAuthMethod === "oauth-personal" && !isRetryOfAcceptedDelegation) {
+      const isRestrictedPersonalAntigravity = isRestrictedPersonalAntigravityProvider(
+        target.provider,
+        settings,
+      );
+      if (isRestrictedPersonalAntigravity && !isRetryOfAcceptedDelegation) {
         const currentProviders = [
           ...providers.filter((provider) => provider.instanceId !== target.provider.instanceId),
           target.provider,
@@ -3203,7 +3205,7 @@ const make = Effect.gen(function* () {
           const taskResult = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, false, true));
-          return antigravityAuthMethod === "oauth-personal"
+          return isRestrictedPersonalAntigravity
             ? { ...taskResult, warning: ANTIGRAVITY_PERSONAL_DELEGATION_WARNING }
             : taskResult;
         }),

@@ -48,6 +48,15 @@ export function readAntigravityAuthMethod(config: unknown): AntigravityAuthMetho
   );
 }
 
+export function readAntigravityAllowPersonalFanout(config: unknown): boolean {
+  return (
+    config !== null &&
+    typeof config === "object" &&
+    "allowPersonalOAuthFanout" in config &&
+    config.allowPersonalOAuthFanout === true
+  );
+}
+
 export function ProviderSetupSection(props: ProviderSetupSectionProps) {
   const gt = useGT();
   return (

@@ -6,36 +6,48 @@ import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 
 export function AntigravityAccountSafetyNotice({
   authMethod,
+  allowPersonalOAuthFanout = false,
   className,
 }: {
   readonly authMethod: AntigravityAuthMethod;
+  readonly allowPersonalOAuthFanout?: boolean | undefined;
   readonly className?: string | undefined;
 }) {
   const isPersonalOAuth = authMethod === "oauth-personal";
+  const isRestricted = isPersonalOAuth && !allowPersonalOAuthFanout;
   return (
     <Alert
-      variant={isPersonalOAuth ? "warning" : "info"}
+      variant={isRestricted ? "warning" : "info"}
       controlAlignment="first-line"
       className={className}
     >
-      {isPersonalOAuth ? <AlertTriangleIcon aria-hidden="true" /> : <InfoIcon aria-hidden="true" />}
+      {isRestricted ? <AlertTriangleIcon aria-hidden="true" /> : <InfoIcon aria-hidden="true" />}
       <AlertTitle>
-        {isPersonalOAuth ? (
+        {isRestricted ? (
           <T>Personal Google account usage notice</T>
+        ) : isPersonalOAuth ? (
+          <T>Personal OAuth multi-agent fan-out enabled</T>
         ) : (
           <T>Multi-agent delegation ready</T>
         )}
       </AlertTitle>
       <AlertDescription className="block">
-        {isPersonalOAuth ? (
+        {isRestricted ? (
           <T>
             Personal Google accounts (<code>oauth-personal</code>) are best reserved for
             single-session interactive chat or the native <code>agy</code> CLI in the built-in
             terminal. Automated multi-agent fan-out is blocked on personal OAuth to protect account
-            safety; configure a dedicated instance with <code>GEMINI_API_KEY</code> (
+            safety; enable &quot;Allow personal OAuth multi-agent fan-out&quot; below to lift this
+            restriction, or configure an instance with <code>GEMINI_API_KEY</code> (
             <code>gemini-api-key</code>), Vertex AI / Agent Platform (<code>agent-platform</code>),
-            or Gemini Enterprise (<code>oauth-business</code>) for multi-agent{" "}
-            <code>delegate_task</code> or cross-model <code>/swarm</code> workflows.
+            or Gemini Enterprise (<code>oauth-business</code>).
+          </T>
+        ) : isPersonalOAuth ? (
+          <T>
+            Concurrent multi-agent fan-out (<code>delegate_task</code> and cross-model{" "}
+            <code>/swarm</code>) is enabled for this personal Google OAuth instance by your
+            configuration. Turn off &quot;Allow personal OAuth multi-agent fan-out&quot; below
+            anytime to restore the safety guard.
           </T>
         ) : (
           <T>
@@ -46,7 +58,7 @@ export function AntigravityAccountSafetyNotice({
             , which supports automated multi-agent fan-out (<code>delegate_task</code> and
             cross-model <code>/swarm</code>). Keep personal Google accounts (
             <code>oauth-personal</code>) reserved for single-session interactive chat or the native{" "}
-            <code>agy</code> CLI in the built-in terminal.
+            <code>agy</code> CLI in the built-in terminal unless unlocked.
           </T>
         )}
       </AlertDescription>

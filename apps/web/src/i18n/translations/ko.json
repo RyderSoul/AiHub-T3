@@ -7558,8 +7558,9 @@
   "52814dd6f7d0a15c": "허브 추가",
   "27b770d3402abfa2": "고급",
   "56c002b9f277f794": "Personal Google account usage notice",
+  "98d8b1eead544153": "Personal OAuth multi-agent fan-out enabled",
   "81350b136a03b5b9": "Multi-agent delegation ready",
-  "89f97a9da67e2aca": [
+  "0ca25cf21510b229": [
     "Personal Google accounts (",
     {
       "t": "code",
@@ -7572,7 +7573,7 @@
       "i": 2,
       "c": "agy"
     },
-    " CLI in the built-in terminal. Automated multi-agent fan-out is blocked on personal OAuth to protect account safety; configure a dedicated instance with ",
+    " CLI in the built-in terminal. Automated multi-agent fan-out is blocked on personal OAuth to protect account safety; enable \"Allow personal OAuth multi-agent fan-out\" below to lift this restriction, or configure an instance with ",
     {
       "t": "code",
       "i": 3,
@@ -7596,22 +7597,25 @@
       "i": 6,
       "c": "oauth-business"
     },
-    ") for multi-agent",
+    ")."
+  ],
+  "aeb91aaa40508968": [
+    "Concurrent multi-agent fan-out (",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "delegate_task"
+    },
+    " and cross-model",
     " ",
     {
       "t": "code",
-      "i": 7,
-      "c": "delegate_task"
-    },
-    " or cross-model ",
-    {
-      "t": "code",
-      "i": 8,
+      "i": 2,
       "c": "/swarm"
     },
-    " workflows."
+    ") is enabled for this personal Google OAuth instance by your configuration. Turn off \"Allow personal OAuth multi-agent fan-out\" below anytime to restore the safety guard."
   ],
-  "59feecca4ca18f6a": [
+  "71677ae19c3fe200": [
     "This instance uses",
     " ",
     {
@@ -7648,7 +7652,7 @@
       "i": 6,
       "c": "agy"
     },
-    " CLI in the built-in terminal."
+    " CLI in the built-in terminal unless unlocked."
   ],
   "584595dfcadab699": "아트워크",
   "7df1a31c9019f5ff": "Nightly 아트워크",
@@ -9560,6 +9564,7 @@
   "9ebced15e0d0b234": "CLAUDE_CONFIG_DIR 경로",
   "178f36194b25e76d": "자동 압축 기준",
   "df5cc2ff88833f21": "유휴 스레드 압축",
+  "6daaefd184eb9728": "Allow personal OAuth multi-agent fan-out",
   "bf26888594faef31": "GCP 프로젝트",
   "14153cce2115641e": "GCP 위치",
   "e5740f82888f69f4": "Disable CLI telemetry",
@@ -9582,7 +9587,8 @@
   "33fbce50a4ea67e6": "세션 시작 시 전달할 추가 CLI 인수입니다.",
   "abdee70d90cb26a3": "100,000~1,000,000 토큰 후 압축합니다. 비워 두면 Claude 기본값을 사용합니다.",
   "f907b2466603538e": "200,000 토큰을 넘는 유휴 스레드를 압축할 시점입니다. 돌아왔을 때, 프롬프트 캐시가 만료되기 직전, 또는 안 함 중에서 고릅니다. 제공자 > 고급의 기본값을 재정의합니다.",
-  "6cda96a6eb51289c": "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted on it. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for multi-agent workflows.",
+  "a02035ea70fb5b08": "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted by default unless unlocked below. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for dedicated multi-agent workflows.",
+  "11e1332eccfb76a7": "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
   "f3718aae22657245": "Pass --disable-telemetry when launching agy acp.",
   "931df01584748bf9": "Gemini 또는 Vertex AI 익스프레스 키입니다. 호스트에 따로 저장됩니다.",
   "8bf0f6ed8dd4b77e": "Gemini Enterprise에 필요합니다. API 키가 설정되지 않으면 Agent Platform에서 사용합니다.",

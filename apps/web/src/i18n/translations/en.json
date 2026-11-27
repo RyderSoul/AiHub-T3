@@ -7596,8 +7596,9 @@
   "52814dd6f7d0a15c": "Add hub",
   "27b770d3402abfa2": "Advanced",
   "56c002b9f277f794": "Personal Google account usage notice",
+  "98d8b1eead544153": "Personal OAuth multi-agent fan-out enabled",
   "81350b136a03b5b9": "Multi-agent delegation ready",
-  "89f97a9da67e2aca": [
+  "0ca25cf21510b229": [
     "Personal Google accounts (",
     {
       "t": "code",
@@ -7610,7 +7611,7 @@
       "i": 2,
       "c": "agy"
     },
-    " CLI in the built-in terminal. Automated multi-agent fan-out is blocked on personal OAuth to protect account safety; configure a dedicated instance with ",
+    " CLI in the built-in terminal. Automated multi-agent fan-out is blocked on personal OAuth to protect account safety; enable \"Allow personal OAuth multi-agent fan-out\" below to lift this restriction, or configure an instance with ",
     {
       "t": "code",
       "i": 3,
@@ -7634,22 +7635,25 @@
       "i": 6,
       "c": "oauth-business"
     },
-    ") for multi-agent",
+    ")."
+  ],
+  "aeb91aaa40508968": [
+    "Concurrent multi-agent fan-out (",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "delegate_task"
+    },
+    " and cross-model",
     " ",
     {
       "t": "code",
-      "i": 7,
-      "c": "delegate_task"
-    },
-    " or cross-model ",
-    {
-      "t": "code",
-      "i": 8,
+      "i": 2,
       "c": "/swarm"
     },
-    " workflows."
+    ") is enabled for this personal Google OAuth instance by your configuration. Turn off \"Allow personal OAuth multi-agent fan-out\" below anytime to restore the safety guard."
   ],
-  "59feecca4ca18f6a": [
+  "71677ae19c3fe200": [
     "This instance uses",
     " ",
     {
@@ -7686,7 +7690,7 @@
       "i": 6,
       "c": "agy"
     },
-    " CLI in the built-in terminal."
+    " CLI in the built-in terminal unless unlocked."
   ],
   "584595dfcadab699": "Artwork",
   "7df1a31c9019f5ff": "Nightly artwork",
@@ -9608,6 +9612,7 @@
   "9ebced15e0d0b234": "CLAUDE_CONFIG_DIR path",
   "178f36194b25e76d": "Auto-compact after",
   "df5cc2ff88833f21": "Compact idle threads",
+  "6daaefd184eb9728": "Allow personal OAuth multi-agent fan-out",
   "bf26888594faef31": "GCP project",
   "14153cce2115641e": "GCP location",
   "e5740f82888f69f4": "Disable CLI telemetry",
@@ -9630,7 +9635,8 @@
   "33fbce50a4ea67e6": "Additional CLI arguments passed on session start.",
   "abdee70d90cb26a3": "Compact after 100,000 to 1,000,000 tokens. Leave empty to use Claude's default.",
   "f907b2466603538e": "When to compact an idle thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Overrides the default in Providers > Advanced.",
-  "6cda96a6eb51289c": "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted on it. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for multi-agent workflows.",
+  "a02035ea70fb5b08": "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted by default unless unlocked below. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for dedicated multi-agent workflows.",
+  "11e1332eccfb76a7": "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
   "f3718aae22657245": "Pass --disable-telemetry when launching agy acp.",
   "931df01584748bf9": "Gemini or Vertex AI express key. Stored separately on the host.",
   "8bf0f6ed8dd4b77e": "Required for Gemini Enterprise. Agent Platform uses it when no API key is set.",

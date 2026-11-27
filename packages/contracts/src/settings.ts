@@ -901,11 +901,24 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Sign-in method",
         description:
-          "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted on it. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for multi-agent workflows.",
+          "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted by default unless unlocked below. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for dedicated multi-agent workflows.",
         providerSettingsForm: {
           control: "select",
           options: ANTIGRAVITY_AUTH_METHODS,
           clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    allowPersonalOAuthFanout: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({
+        title: "Allow personal OAuth multi-agent fan-out",
+        description:
+          "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
+        providerSettingsForm: {
+          control: "switch",
+          clearWhenEmpty: "omit",
+          visibleWhen: { field: "authMethod", values: ["oauth-personal"] },
         },
       }),
     ),
@@ -973,7 +986,15 @@ export const AntigravitySettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["authMethod", "apiKey", "gcpProject", "gcpLocation", "disableTelemetry", "binaryPath"],
+    order: [
+      "authMethod",
+      "allowPersonalOAuthFanout",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "disableTelemetry",
+      "binaryPath",
+    ],
   },
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;

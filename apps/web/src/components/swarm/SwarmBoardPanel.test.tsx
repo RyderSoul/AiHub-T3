@@ -92,6 +92,20 @@ describe("SwarmBoardPanel.logic", () => {
         providerStatuses: [makeAntigravityProvider(true)],
       }),
     ).toBe(true);
+
+    const unlockedPersonal = {
+      antigravity: {
+        driver: "antigravity",
+        enabled: true,
+        config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: true },
+      },
+    } as unknown as UnifiedSettings["providerInstances"];
+    expect(
+      hasEnabledPersonalAntigravity({
+        providerInstances: unlockedPersonal,
+        providerStatuses: [makeAntigravityProvider(true)],
+      }),
+    ).toBe(false);
   });
 
   it("formats member targets, worktree basenames, and badge metadata", () => {

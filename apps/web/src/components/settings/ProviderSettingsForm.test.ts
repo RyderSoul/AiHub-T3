@@ -58,14 +58,26 @@ describe("ProviderSettingsForm helpers", () => {
     const keysFor = (value?: unknown) =>
       deriveProviderSettingsFields(antigravity!, value).map((field) => field.key);
 
-    expect(keysFor({})).toEqual(["authMethod", "disableTelemetry", "binaryPath"]);
+    expect(keysFor({})).toEqual([
+      "authMethod",
+      "allowPersonalOAuthFanout",
+      "disableTelemetry",
+      "binaryPath",
+    ]);
     expect(
       keysFor({
         authMethod: "oauth-personal",
         apiKey: { provider: "vault", reference: "antigravity" },
         gcpLocation: "us-central1",
       }),
-    ).toEqual(["authMethod", "apiKey", "gcpLocation", "disableTelemetry", "binaryPath"]);
+    ).toEqual([
+      "authMethod",
+      "allowPersonalOAuthFanout",
+      "apiKey",
+      "gcpLocation",
+      "disableTelemetry",
+      "binaryPath",
+    ]);
     expect(keysFor({ authMethod: "oauth-business" })).toEqual([
       "authMethod",
       "gcpProject",
@@ -89,12 +101,29 @@ describe("ProviderSettingsForm helpers", () => {
     ]);
     expect(keysFor()).toEqual([
       "authMethod",
+      "allowPersonalOAuthFanout",
       "apiKey",
       "gcpProject",
       "gcpLocation",
       "disableTelemetry",
       "binaryPath",
     ]);
+
+    const allowFanout = deriveProviderSettingsFields(antigravity!, {}).find(
+      (field) => field.key === "allowPersonalOAuthFanout",
+    );
+    expect(allowFanout).toMatchObject({
+      key: "allowPersonalOAuthFanout",
+      control: "switch",
+      defaultBooleanValue: false,
+      clearWhenEmpty: "omit",
+    });
+    expect(nextProviderConfigWithFieldValue({}, allowFanout!, true)).toEqual({
+      allowPersonalOAuthFanout: true,
+    });
+    expect(
+      nextProviderConfigWithFieldValue({ allowPersonalOAuthFanout: true }, allowFanout!, false),
+    ).toBeUndefined();
 
     const disableTelemetry = deriveProviderSettingsFields(antigravity!, {}).find(
       (field) => field.key === "disableTelemetry",

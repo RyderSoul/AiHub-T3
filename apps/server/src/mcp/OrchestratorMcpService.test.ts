@@ -5613,10 +5613,8 @@ describe("OrchestratorMcpService provider resolution", () => {
             })
             .pipe(Effect.flip);
           assert.equal(concurrentError.code, "invalid_request");
-          assert.equal(
-            concurrentError.message,
-            "Multi-agent fan-out is disabled on personal OAuth Antigravity instances to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance.",
-          );
+          assert.include(concurrentError.message, "Multi-agent fan-out is disabled");
+          assert.include(concurrentError.message, "Allow personal OAuth multi-agent fan-out");
           assert.equal(dispatched.length, 1);
 
           // Once the first task settles, a new sequential task is allowed again.
@@ -5664,6 +5662,110 @@ describe("OrchestratorMcpService provider resolution", () => {
             clientRequestId: "apikey-parallel",
           });
           assert.isUndefined(apiKeyTask.warning);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }),
+  );
+
+  it.effect(
+    "allows concurrent delegate_task and omits riskNotice when allowPersonalOAuthFanout is enabled",
+    () =>
+      Effect.gen(function* () {
+        const activePersonalTask = {
+          id: taskId,
+          threadId: parentThreadId,
+          origin: "app_owned",
+          childThreadId,
+          driver: ProviderDriverKind.make("antigravity"),
+          providerInstanceId: antigravityInstanceId,
+          model: "gemini-4-neon",
+          status: "running" as const,
+          result: null,
+        };
+        const secondChildId = ThreadId.make("thread:mcp-unlocked-child-2");
+        const secondTaskId = NodeId.make("node:mcp-unlocked-task-2");
+        const childProjection2 = {
+          ...childProjection,
+          thread: { ...childProjection.thread, id: secondChildId, title: "Child 2" },
+        } as unknown as OrchestrationV2ThreadProjection;
+        const subagents: Array<typeof activePersonalTask> = [activePersonalTask];
+        const dispatched: Array<unknown> = [];
+
+        const dependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            assertProviderInstanceEnabled: () => Effect.void,
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId ? parentProjection(subagents) : childProjection2,
+              ),
+            listActiveShellIndex: () => Effect.succeed([]),
+            getShellSnapshot: () => Effect.succeed({ threads: [] } as never),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+                const nextTask = {
+                  ...activePersonalTask,
+                  id: secondTaskId,
+                  childThreadId: secondChildId,
+                };
+                subagents.push(nextTask);
+                return {
+                  sequence: 1,
+                  storedEvents: [
+                    {
+                      event: {
+                        type: "subagent.updated",
+                        payload: nextTask,
+                      },
+                    },
+                  ],
+                } as never;
+              }),
+          }),
+          ServerSettings.layerTest({
+            providerInstances: {
+              [antigravityInstanceId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: true },
+              },
+            },
+          }),
+          providerRegistryLayer([
+            {
+              ...providerSnapshot({
+                instanceId: antigravityInstanceId,
+                driver: ProviderDriverKind.make("antigravity"),
+                model: "gemini-4-neon",
+              }),
+              auth: { status: "authenticated", type: "oauth-personal" },
+            },
+          ]),
+          adapterRegistryLayer([antigravityInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        );
+
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const caps = yield* service.capabilities(scope);
+          const antigravityCap = caps.providers.find(
+            (entry) => entry.providerInstanceId === antigravityInstanceId,
+          );
+          assert.isUndefined(antigravityCap?.riskNotice);
+
+          const task = yield* service.delegateTask(scope, {
+            task: "Run unlocked parallel subtask.",
+            target: { providerInstanceId: antigravityInstanceId, model: "gemini-4-neon" },
+            mode: "async",
+            clientRequestId: "unlocked-1",
+          });
+          assert.isUndefined(task.warning);
+          assert.equal(dispatched.length, 1);
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
       }),
   );

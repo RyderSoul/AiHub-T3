@@ -104,7 +104,11 @@ import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { AntigravityAccountSafetyNotice } from "./AntigravityAccountSafetyNotice";
-import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
+import {
+  ProviderSetupSection,
+  readAntigravityAllowPersonalFanout,
+  readAntigravityAuthMethod,
+} from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
 import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
@@ -1403,6 +1407,7 @@ function ProviderInstanceRow({
             <div className="px-3 py-3 sm:px-4">
               <AntigravityAccountSafetyNotice
                 authMethod={readAntigravityAuthMethod(instance.config)}
+                allowPersonalOAuthFanout={readAntigravityAllowPersonalFanout(instance.config)}
               />
             </div>
             <ProviderSetupSection

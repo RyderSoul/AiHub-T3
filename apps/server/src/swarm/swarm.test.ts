@@ -437,6 +437,11 @@ describe("Cross-Model Swarm backend", () => {
                   enabled: true,
                   config: { authMethod: "gemini-api-key" },
                 },
+                "antigravity-unlocked": {
+                  driver: "antigravity",
+                  enabled: true,
+                  config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: true },
+                },
               },
             } as never),
             Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -446,6 +451,11 @@ describe("Cross-Model Swarm backend", () => {
                 makeProvider({ id: "antigravity", driver: "antigravity", model: "gemini-3-pro" }),
                 makeProvider({
                   id: "antigravity-api",
+                  driver: "antigravity",
+                  model: "gemini-3-pro",
+                }),
+                makeProvider({
+                  id: "antigravity-unlocked",
                   driver: "antigravity",
                   model: "gemini-3-pro",
                 }),
@@ -588,6 +598,15 @@ describe("Cross-Model Swarm backend", () => {
             expect(snap.members[2]?.authMethod).toBe("gemini-api-key");
             expect(snap.messages).toHaveLength(1);
             expect(snap.messages[0]?.authorRole).toBe("claude-review");
+
+            // 5. Personal OAuth instance explicitly unlocked via allowPersonalOAuthFanout is allowed.
+            const unlockedSpawn = yield* call(coordInvocation, "swarm_spawn_worker", {
+              roleName: "gemini-personal-unlocked",
+              task: "User explicitly enabled personal OAuth fan-out.",
+              target: { providerInstanceId: "antigravity-unlocked", model: "gemini-3-pro" },
+            });
+            expect(unlockedSpawn.isError).toBe(false);
+            expect(delegatedCalls).toHaveLength(4);
           }).pipe(Effect.provide(mcpLayer));
         }),
       ),

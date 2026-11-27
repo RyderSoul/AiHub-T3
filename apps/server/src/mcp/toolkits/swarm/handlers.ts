@@ -13,6 +13,7 @@ import * as SwarmService from "../../../swarm/SwarmService.ts";
 import {
   ANTIGRAVITY_PERSONAL_SWARM_ERROR,
   isPersonalAntigravityInstance,
+  isRestrictedPersonalAntigravityProvider,
   resolveAntigravityAuthMethod,
 } from "../../antigravityGuard.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -97,7 +98,7 @@ function resolveGuardProviderCandidate(input: {
       (candidate) => candidate.instanceId === input.inheritedInstanceId,
     );
     const nonPersonal = candidates.find(
-      (candidate) => resolveAntigravityAuthMethod(candidate, input.settings) !== "oauth-personal",
+      (candidate) => !isRestrictedPersonalAntigravityProvider(candidate, input.settings),
     );
     const picked = inherited ?? nonPersonal ?? candidates[0];
     if (picked !== undefined) {
