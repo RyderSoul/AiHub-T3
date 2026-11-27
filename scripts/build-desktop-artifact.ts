@@ -1837,6 +1837,31 @@ const withDesktopBuildLock = Effect.fn("withDesktopBuildLock")(function* <A, E, 
   );
 });
 
+const buildCommandEnvWithRepoBin = Effect.fn("buildCommandEnvWithRepoBin")(function* (
+  repoRoot: string,
+  baseEnv: NodeJS.ProcessEnv = process.env,
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const hostPlatform = yield* HostProcess.Platform;
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  const delimiter = hostPlatform === "win32" ? ";" : ":";
+  const repoBinDir = path.join(repoRoot, "node_modules/.bin");
+  const currentPath = env.PATH ?? env.Path ?? "";
+  const pathParts = currentPath.split(delimiter).filter(Boolean);
+  if (!pathParts.includes(repoBinDir) && (yield* fs.exists(repoBinDir))) {
+    env.PATH = [...pathParts, repoBinDir].join(delimiter);
+  }
+  if (hostPlatform === "darwin" && !env.CPLUS_INCLUDE_PATH) {
+    const devDir = env.DEVELOPER_DIR || "/Library/Developer/CommandLineTools";
+    const sdkLibcxxInclude = path.join(devDir, "SDKs/MacOSX.sdk/usr/include/c++/v1");
+    if (yield* fs.exists(sdkLibcxxInclude)) {
+      env.CPLUS_INCLUDE_PATH = sdkLibcxxInclude;
+    }
+  }
+  return env;
+});
+
 // The artifact entry point holds the checkout lock through staging/packaging,
 // so it calls this implementation without reacquiring its own lock.
 const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(function* (
@@ -1846,7 +1871,10 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
+  const commandEnv = yield* buildCommandEnvWithRepoBin(repoRoot);
+  const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"], {
+    env: commandEnv,
+  });
   yield* Effect.acquireUseRelease(
     Effect.forEach(releasePackageFiles, (relativePath) =>
       Effect.gen(function* () {
@@ -1868,8 +1896,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             cwd: repoRoot,
             shell: spawnCommand.shell,
-            env: { APP_VERSION: appVersion },
-            extendEnv: true,
+            env: { ...commandEnv, APP_VERSION: appVersion },
           }),
           { label: "vp run build:desktop", verbose },
         ).pipe(Effect.scoped);
@@ -4054,10 +4081,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   yield* Effect.log("[desktop-artifact] Installing staged production dependencies...");
-  const installCommand = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS]);
+  const stageToolEnv = yield* buildCommandEnvWithRepoBin(repoRoot);
+  const installCommand = yield* resolveSpawnCommand("vp", [...STAGE_INSTALL_ARGS], {
+    env: stageToolEnv,
+  });
   yield* runCommand(
     ChildProcess.make(installCommand.command, installCommand.args, {
       cwd: stageAppDir,
+      env: stageToolEnv,
       shell: installCommand.shell,
     }),
     { label: "vp install --prod", verbose: options.verbose },
@@ -4100,9 +4131,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   // electron-builder treats empty signing variables as enabled; scrub them before spawning.
-  const buildEnv: NodeJS.ProcessEnv = {
-    ...process.env,
-  };
+  const buildEnv: NodeJS.ProcessEnv = yield* buildCommandEnvWithRepoBin(repoRoot);
   buildEnv.npm_config_user_agent = resolvePackageManagerUserAgent(rootPackageJson.packageManager);
   for (const [key, value] of Object.entries(buildEnv)) {
     if (value === "") {
