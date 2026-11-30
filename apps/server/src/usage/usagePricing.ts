@@ -299,6 +299,267 @@ const UNPRICEABLE_MODELS = new Set([
   "fable",
 ]);
 
+const TRAILING_MODEL_SUFFIX =
+  /-(?:search|latest|20\d{2}-\d{2}-\d{2}|20\d{6}|(?:preview|exp)-\d{2}-\d{2})$/;
+const CLAUDE_EFFORT_SUFFIX = /-thinking$/;
+const GEMINI_EFFORT_SUFFIX = /-(?:extra-low|low|medium|high|minimal|max|thinking)$/;
+
+function pushInnerGatewayCandidates(candidates: string[], rest: string): void {
+  candidates.push(rest);
+  if (rest.startsWith("ai-studio/")) {
+    candidates.push(rest.slice("ai-studio/".length));
+    return;
+  }
+  if (rest.startsWith("group/mix-")) {
+    candidates.push(rest.slice("group/mix-".length), rest.slice("group/".length));
+    return;
+  }
+  if (rest.startsWith("group/")) {
+    candidates.push(rest.slice("group/".length));
+    return;
+  }
+  const slash = rest.indexOf("/");
+  if (slash === -1) return;
+  const afterProvider = rest.slice(slash + 1);
+  if (
+    afterProvider.startsWith("ai-studio/") ||
+    afterProvider.startsWith("group/mix-") ||
+    afterProvider.startsWith("group/")
+  ) {
+    pushInnerGatewayCandidates(candidates, afterProvider);
+    return;
+  }
+  candidates.push(afterProvider);
+  if (afterProvider.includes("/")) candidates.push(bareModelName(afterProvider));
+}
+
+function gatewayCandidates(key: string): readonly string[] {
+  const candidates = [key];
+  if (key.startsWith("remote-magpie/")) {
+    pushInnerGatewayCandidates(candidates, key.slice("remote-magpie/".length));
+  } else if (key.startsWith("magpie/")) {
+    pushInnerGatewayCandidates(candidates, key.slice("magpie/".length));
+  } else if (key.startsWith("ai-studio/")) {
+    candidates.push(key.slice("ai-studio/".length));
+  } else if (key.startsWith("group/mix-")) {
+    candidates.push(key.slice("group/mix-".length));
+  }
+  return [...new Set(candidates)];
+}
+
+function normalizeClaudeAlias(name: string): readonly string[] {
+  const bare = bareModelName(name);
+  if (!bare.startsWith("claude-")) return [];
+  const prefix = name.slice(0, name.length - bare.length);
+  const dottedToDashed = bare.replace(/(\d+)\.(\d+)/g, "$1-$2");
+  const familyFirst = dottedToDashed.replace(
+    /^claude-(4(?:-\d+)?)-(sonnet|opus|haiku)$/,
+    "claude-$2-$1",
+  );
+  const dashedToDotted = dottedToDashed.replace(
+    /^claude-(sonnet|opus|haiku)-(\d+)-(\d+)$/,
+    "claude-$1-$2.$3",
+  );
+  return [...new Set([dottedToDashed, familyFirst, dashedToDotted])]
+    .filter((variant) => variant !== bare)
+    .map((variant) => prefix + variant);
+}
+
+function modelVariants(candidate: string): readonly string[] {
+  const variants = new Set<string>([candidate]);
+  const bare = bareModelName(candidate);
+  const isClaude = bare.startsWith("claude-");
+  const isGemini = bare.startsWith("gemini-");
+
+  let current = candidate;
+  for (let step = 0; step < 4; step += 1) {
+    let next = current.replace(TRAILING_MODEL_SUFFIX, "");
+    if (next === current && isClaude) next = current.replace(CLAUDE_EFFORT_SUFFIX, "");
+    if (next === current && isGemini) next = current.replace(GEMINI_EFFORT_SUFFIX, "");
+    if (next === current || bareModelName(next).length === 0) break;
+    variants.add(next);
+    current = next;
+  }
+
+  const claudeAliases: string[] = [];
+  for (const entry of variants) {
+    claudeAliases.push(...normalizeClaudeAlias(entry));
+  }
+  for (const alias of claudeAliases) variants.add(alias);
+  return [...variants];
+}
+
+function geminiTierFallback(table: RateTable, candidate: string): ModelRate | null {
+  if (candidate.includes("/")) return null;
+  if (candidate.startsWith("gemini-4")) {
+    if (candidate.includes("flash-lite") || candidate.includes("-lite")) {
+      return table.get("gemini-4-flash-lite") ?? null;
+    }
+    if (candidate.includes("-flash")) {
+      return table.get("gemini-4-flash") ?? null;
+    }
+    return table.get("gemini-4-pro") ?? table.get("gemini-4-carbon") ?? null;
+  }
+  if (candidate.startsWith("gemini-3.1-pro") || candidate.startsWith("gemini-3-pro")) {
+    return table.get("gemini-3.1-pro") ?? table.get("gemini-3-pro") ?? null;
+  }
+  if (candidate.startsWith("gemini-3-flash")) {
+    return table.get("gemini-3-flash") ?? table.get("gemini-3-flash-preview") ?? null;
+  }
+  return null;
+}
+
+const perMillion = (
+  input: number,
+  output: number,
+  cacheRead?: number,
+  extras?: Readonly<Record<string, unknown>>,
+) => ({
+  input_cost_per_token: input / 1_000_000,
+  output_cost_per_token: output / 1_000_000,
+  ...(cacheRead === undefined ? {} : { cache_read_input_token_cost: cacheRead / 1_000_000 }),
+  ...extras,
+});
+
+const anthropicPerMillion = (
+  input: number,
+  output: number,
+  cacheRead: number,
+  cacheWrite: number,
+  cacheWrite1h: number,
+  extras?: Readonly<Record<string, unknown>>,
+) =>
+  perMillion(input, output, cacheRead, {
+    cache_creation_input_token_cost: cacheWrite / 1_000_000,
+    cache_creation_input_token_cost_above_1hr: cacheWrite1h / 1_000_000,
+    ...extras,
+  });
+
+const CLAUDE_SONNET_200K_TIER = {
+  input_cost_per_token_above_200k_tokens: 6e-6,
+  output_cost_per_token_above_200k_tokens: 22.5e-6,
+  cache_read_input_token_cost_above_200k_tokens: 0.6e-6,
+  cache_creation_input_token_cost_above_200k_tokens: 7.5e-6,
+  cache_creation_input_token_cost_above_1hr_above_200k_tokens: 12e-6,
+} as const;
+
+const GEMINI_PRO_3_200K_TIER = {
+  input_cost_per_token_above_200k_tokens: 4e-6,
+  output_cost_per_token_above_200k_tokens: 18e-6,
+  cache_read_input_token_cost_above_200k_tokens: 0.4e-6,
+} as const;
+
+/**
+ * Offline fallback rates for mainstream OpenAI, Anthropic, and Google Gemini models.
+ * Layered strictly underneath user overrides and fetched/cached LiteLLM rates.
+ */
+export const BUILTIN_DEFAULT_RATES: RateTable = parseRateTable({
+  // OpenAI
+  "gpt-4o": perMillion(2.5, 10, 1.25),
+  "gpt-4o-mini": perMillion(0.15, 0.6, 0.075),
+  "gpt-4.1": perMillion(2, 8, 0.5),
+  "gpt-4.1-mini": perMillion(0.4, 1.6, 0.1),
+  "gpt-4.1-nano": perMillion(0.1, 0.4, 0.025),
+  o3: perMillion(2, 8, 0.5),
+  "o3-mini": perMillion(1.1, 4.4, 0.55),
+  "o4-mini": perMillion(1.1, 4.4, 0.275),
+  "gpt-5": perMillion(1.25, 10, 0.125),
+  "gpt-5-mini": perMillion(0.25, 2, 0.025),
+  "gpt-5-nano": perMillion(0.05, 0.4, 0.005),
+  "gpt-5-codex": perMillion(1.25, 10, 0.125),
+  "gpt-5.1": perMillion(1.25, 10, 0.125),
+  "gpt-5.1-codex": perMillion(1.25, 10, 0.125),
+  "gpt-5.1-codex-max": perMillion(1.25, 10, 0.125),
+  "gpt-5.1-codex-mini": perMillion(0.25, 2, 0.025),
+  "gpt-5.2": perMillion(1.75, 14, 0.175),
+  "gpt-5.2-codex": perMillion(1.75, 14, 0.175),
+  "gpt-5.3": perMillion(1.75, 14, 0.175),
+  "gpt-5.3-codex": perMillion(1.75, 14, 0.175),
+  "gpt-5.3-codex-spark": perMillion(0.25, 2, 0.025),
+  "gpt-5.4": perMillion(2.5, 15, 0.25, {
+    input_cost_per_token_priority: 5e-6,
+    output_cost_per_token_priority: 30e-6,
+    cache_read_input_token_cost_priority: 0.5e-6,
+    input_cost_per_token_above_272k_tokens: 5e-6,
+    output_cost_per_token_above_272k_tokens: 22.5e-6,
+    cache_read_input_token_cost_above_272k_tokens: 0.5e-6,
+  }),
+  "gpt-5.4-mini": perMillion(0.75, 4.5, 0.075),
+  "gpt-5.4-nano": perMillion(0.2, 1.25, 0.02),
+  "gpt-5.5": perMillion(2.5, 15, 0.25),
+  "gpt-5.6-sol": perMillion(4, 20, 0.4),
+  "gpt-5.6-terra": perMillion(2, 10, 0.2),
+  "gpt-5.6-luna": perMillion(0.25, 2, 0.025),
+  "gpt-6": perMillion(2, 10, 0.2),
+  "gpt-6-astra": perMillion(10, 50, 1),
+  "gpt-6-sol": perMillion(2, 10, 0.2),
+  "gpt-6.1-sol": perMillion(2, 10, 0.1),
+  "gpt-6-luna": perMillion(0.1, 0.5, 0.01),
+
+  // Anthropic
+  "claude-3-5-sonnet": anthropicPerMillion(3, 15, 0.3, 3.75, 6),
+  "claude-3-5-haiku": anthropicPerMillion(0.8, 4, 0.08, 1, 1.6),
+  "claude-3-7-sonnet": anthropicPerMillion(3, 15, 0.3, 3.75, 6),
+  "claude-sonnet-4": anthropicPerMillion(3, 15, 0.3, 3.75, 6, CLAUDE_SONNET_200K_TIER),
+  "claude-opus-4": anthropicPerMillion(15, 75, 1.5, 18.75, 30),
+  "claude-opus-4-1": anthropicPerMillion(15, 75, 1.5, 18.75, 30),
+  "claude-haiku-4": anthropicPerMillion(1, 5, 0.1, 1.25, 2),
+  "claude-sonnet-4-5": anthropicPerMillion(3, 15, 0.3, 3.75, 6, CLAUDE_SONNET_200K_TIER),
+  "claude-opus-4-5": anthropicPerMillion(5, 25, 0.5, 6.25, 10),
+  "claude-haiku-4-5": anthropicPerMillion(1, 5, 0.1, 1.25, 2),
+  "claude-sonnet-4-6": anthropicPerMillion(3, 15, 0.3, 3.75, 6),
+  "claude-opus-4-6": anthropicPerMillion(5, 25, 0.5, 6.25, 10),
+  "claude-opus-4-7": anthropicPerMillion(5, 25, 0.5, 6.25, 10),
+  "claude-opus-4-8": anthropicPerMillion(5, 25, 0.5, 6.25, 10),
+  "claude-sonnet-5": anthropicPerMillion(2, 10, 0.2, 2.5, 4),
+  "claude-sonnet-5-5": anthropicPerMillion(2, 10, 0.2, 2.5, 4),
+  "claude-opus-5": anthropicPerMillion(4, 20, 0.4, 5, 8, {
+    provider_specific_entry: { fast: 2 },
+  }),
+  "claude-opus-5-5": anthropicPerMillion(4, 20, 0.4, 5, 8, {
+    provider_specific_entry: { fast: 2 },
+  }),
+  "claude-haiku-5-5": anthropicPerMillion(0.1, 0.5, 0.025, 0.125, 0.2),
+
+  // Google Gemini
+  "gemini-2.5-pro": perMillion(1.25, 10, 0.125, {
+    input_cost_per_token_above_200k_tokens: 2.5e-6,
+    output_cost_per_token_above_200k_tokens: 15e-6,
+    cache_read_input_token_cost_above_200k_tokens: 0.25e-6,
+  }),
+  "gemini-2.5-flash": perMillion(0.3, 2.5, 0.03),
+  "gemini-2.5-flash-lite": perMillion(0.1, 0.4, 0.01),
+  "gemini-3-pro": perMillion(2, 12, 0.2, GEMINI_PRO_3_200K_TIER),
+  "gemini-3-pro-preview": perMillion(2, 12, 0.2, GEMINI_PRO_3_200K_TIER),
+  "gemini-3.1-pro": perMillion(2, 12, 0.2, GEMINI_PRO_3_200K_TIER),
+  "gemini-3.1-pro-preview": perMillion(2, 12, 0.2, GEMINI_PRO_3_200K_TIER),
+  "gemini-3-flash": perMillion(0.5, 3, 0.05),
+  "gemini-3-flash-preview": perMillion(0.5, 3, 0.05),
+  "gemini-3.1-flash-lite": perMillion(0.25, 1.5, 0.025),
+  "gemini-3.5-flash": perMillion(0.5, 3, 0.05),
+  "gemini-3.6-flash": perMillion(0.75, 3.75, 0.075),
+  "gemini-3.7-flash": perMillion(0.75, 3.75, 0.075),
+  "gemini-3.8-flash": perMillion(0.75, 3.75, 0.075),
+  "gemini-4": perMillion(2, 10, 0.2),
+  "gemini-4-pro": perMillion(2, 12, 0.2),
+  "gemini-4-pro-preview": perMillion(2, 12, 0.2),
+  "gemini-4-flash": perMillion(0.75, 3.75, 0.075),
+  "gemini-4-flash-preview": perMillion(0.75, 3.75, 0.075),
+  "gemini-4-flash-lite": perMillion(0.25, 1.5, 0.025),
+  "gemini-4-argon": perMillion(2, 10, 0.2),
+  "gemini-4-carbon": perMillion(2, 10, 0.2),
+  "gemini-4-hydrogen": perMillion(1.5, 7.5, 0.15),
+  "gemini-4-neon": perMillion(3, 15, 0.15),
+});
+
+/** Layers fetched/cached rates over BUILTIN_DEFAULT_RATES without overwriting fetched entries. */
+export function withBuiltinDefaultRates(rates: RateTable): RateTable {
+  if (rates.size === 0) return BUILTIN_DEFAULT_RATES;
+  const merged = new Map(BUILTIN_DEFAULT_RATES);
+  for (const [key, rate] of rates) merged.set(key, rate);
+  return merged;
+}
+
 // Immutable tables permit caching rates across twice-per-record pricing lookups.
 const resolvedRates = new WeakMap<RateTable, Map<string, ModelRate | null>>();
 
@@ -310,7 +571,7 @@ export function lookupRate(table: RateTable, model: string): ModelRate | null {
   }
   let rate = resolved.get(model);
   if (rate === undefined) {
-    rate = resolveRate(table, model);
+    rate = resolveRate(table, model, true);
     resolved.set(model, rate);
   }
   return rate;
@@ -318,17 +579,42 @@ export function lookupRate(table: RateTable, model: string): ModelRate | null {
 
 /** A priceable model the table has no rate for; a newer table may list it. */
 export function isUnlistedModel(table: RateTable, model: string): boolean {
-  const bareName = bareModelName(stripVariantSuffix(normalizeRateKey(model)));
-  return (
-    bareName.length > 0 && !UNPRICEABLE_MODELS.has(bareName) && lookupRate(table, model) === null
-  );
+  const key = stripVariantSuffix(normalizeRateKey(model));
+  const candidates = gatewayCandidates(key);
+  if (
+    candidates.some((candidate) => {
+      const bare = bareModelName(candidate);
+      return bare.length === 0 || UNPRICEABLE_MODELS.has(bare);
+    })
+  ) {
+    return false;
+  }
+  return resolveRate(table, model, false) === null;
 }
 
-function resolveRate(table: RateTable, model: string): ModelRate | null {
+function resolveRate(
+  table: RateTable,
+  model: string,
+  allowTierFallback: boolean,
+): ModelRate | null {
   const key = stripVariantSuffix(normalizeRateKey(model));
-  const bareName = bareModelName(key);
-  if (bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName)) return null;
-  return table.get(key) ?? null;
+  const candidates = gatewayCandidates(key);
+  for (const candidate of candidates) {
+    const bareName = bareModelName(candidate);
+    if (bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName)) return null;
+    for (const variant of modelVariants(candidate)) {
+      const hit = table.get(variant);
+      if (hit !== undefined) return hit;
+    }
+  }
+  if (!allowTierFallback) return null;
+  for (const candidate of candidates) {
+    for (const variant of modelVariants(candidate)) {
+      const tier = geminiTierFallback(table, variant);
+      if (tier !== null) return tier;
+    }
+  }
+  return null;
 }
 
 export type PricedRecord = Pick<
