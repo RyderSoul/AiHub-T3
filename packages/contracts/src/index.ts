@@ -80,3 +80,4 @@ export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./notification.ts";
 export * from "./swarm.ts";
+export * from "./artifactWall.ts";

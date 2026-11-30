@@ -11,6 +11,11 @@ import { page } from "vite-plus/test/browser";
 
 const SCRATCH_ROOT = "/home/user/.t3/scratch";
 
+const artifactWall = vi.hoisted(() =>
+  vi.fn((_props: { onAttach: (files: File[]) => void; active?: boolean }) => null),
+);
+vi.mock("./ArtifactWall", () => ({ ArtifactWall: artifactWall }));
+
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
@@ -152,6 +157,7 @@ function setup(input: {
   pullRequests?: ThreadPullRequestLink[];
   configLoaded?: boolean;
 }) {
+  artifactWall.mockClear();
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
@@ -176,11 +182,17 @@ const machines = (["This Mac", "Server"] as const).map((label, index) => ({
 
 function Panel({
   fixture,
+  threadId = threadRef.threadId,
+  onAttach,
+  requestedTab,
   draftEnvMode,
   onMachines = false,
   withScripts = false,
 }: {
   fixture: ReturnType<typeof setup>;
+  threadId?: ThreadId;
+  onAttach?: (files: File[]) => void;
+  requestedTab?: { readonly tab: "project" | "artifacts"; readonly seq: number };
   /** Renders an unsent draft in this mode instead of a started thread. */
   draftEnvMode?: "local" | "worktree";
   onMachines?: boolean;
@@ -206,7 +218,9 @@ function Panel({
         anchor={fixture.anchor}
         handle={fixture.handle}
         environmentId={threadRef.environmentId}
-        threadId={threadRef.threadId}
+        threadId={threadId}
+        {...(onAttach ? { onAttachArtifactFiles: onAttach } : {})}
+        {...(requestedTab ? { requestedTab } : {})}
         projectId={ProjectId.make("project")}
         composerDraftTarget={threadRef}
         worktreePath={draftEnvMode === undefined ? state.folder : null}
@@ -314,4 +328,39 @@ it("lists the t3.json actions on disk when the actions menu opens again after th
 
   await chooser.click();
   await expect.element(page.getByRole("menuitem", { name: /Dev 4200/ })).toBeVisible();
+});
+
+it("switches to the Artifacts tab on click or requestedTab", async () => {
+  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: `${SCRATCH_ROOT}/thread` });
+  await using screen = await render(<Panel fixture={fixture} onAttach={vi.fn()} />);
+  expect(artifactWall.mock.calls.at(-1)?.[0]).toMatchObject({ active: false });
+  await page.getByRole("button", { name: "Artifacts" }).click();
+  expect(artifactWall.mock.calls.at(-1)?.[0]).toMatchObject({ active: true });
+  await page.getByRole("button", { name: "Details" }).click();
+  expect(artifactWall.mock.calls.at(-1)?.[0]).toMatchObject({ active: false });
+  await screen.rerender(
+    <Panel fixture={fixture} onAttach={vi.fn()} requestedTab={{ tab: "artifacts", seq: 1 }} />,
+  );
+  expect(artifactWall.mock.calls.at(-1)?.[0]).toMatchObject({ active: true });
+});
+
+it("keeps attachment handlers current in one thread and rejects a delayed attachment after switching threads", async () => {
+  using fixture = setup({ workspaceRoot: SCRATCH_ROOT, folder: `${SCRATCH_ROOT}/thread` });
+  const first = vi.fn();
+  const latest = vi.fn();
+  await using screen = await render(<Panel fixture={fixture} onAttach={first} />);
+  const pendingAttach = artifactWall.mock.calls.at(-1)![0].onAttach;
+  const files = [new File(["image"], "result.png")];
+  await screen.rerender(<Panel fixture={fixture} onAttach={latest} />);
+  pendingAttach(files);
+  expect(first).not.toHaveBeenCalled();
+  expect(latest).toHaveBeenCalledExactlyOnceWith(files);
+  latest.mockClear();
+  await screen.rerender(
+    <Panel fixture={fixture} threadId={ThreadId.make("other")} onAttach={latest} />,
+  );
+  expect(() => pendingAttach(files)).toThrow(
+    "Return to the original conversation to reattach the file.",
+  );
+  expect(latest).not.toHaveBeenCalled();
 });

@@ -371,6 +371,7 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import { artifactShelfBannerItem } from "./chat/ComposerArtifactShelf";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -420,6 +421,10 @@ import { ThreadNow } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
+import { artifactsSince } from "../artifactShelf";
+import { artifactVersionKey } from "../artifactWall";
+import { artifactFileUrl } from "../lib/artifactWallClient";
+import { useWallArtifacts } from "../useWallArtifacts";
 import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
@@ -784,6 +789,8 @@ export default function ChatView(props: ChatViewProps) {
   const threadPanelPopoverAnchorRef = useRef<HTMLElement | null>(null);
   const [terminalUiLaunchContext, setTerminalUiLaunchContext] =
     useState<TerminalLaunchContext | null>(null);
+  const [artifactsTabRequestSeq, setArtifactsTabRequestSeq] = useState(0);
+  const [dismissedArtifactShelfKey, setDismissedArtifactShelfKey] = useState<string | null>(null);
   // Overrides chosen before a server thread's first turn; they belong to that thread only.
   const [pendingServerThreadEnvModeEntry, setPendingServerThreadEnvModeEntry] = useState<{
     readonly threadId: ThreadId;
@@ -2795,6 +2802,31 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
+  const turnArtifactSinceIso =
+    isServerThread && !embedded && activeThread !== undefined
+      ? (activeActivityRun?.startedAt ?? activeActivityRun?.requestedAt ?? null)
+      : null;
+  const wallArtifacts = useWallArtifacts(
+    activeThread?.environmentId ?? environmentId,
+    activeThread?.id ?? threadId,
+    "thread",
+    turnArtifactSinceIso !== null,
+  );
+  const turnArtifacts =
+    turnArtifactSinceIso !== null
+      ? artifactsSince(wallArtifacts.artifacts, turnArtifactSinceIso)
+      : [];
+  const turnArtifactShelfKey =
+    turnArtifacts.length > 0
+      ? `${routeThreadKey}:${activeActivityRun?.runId ?? ""}:${turnArtifacts.map(artifactVersionKey).join("|")}`
+      : null;
+  const openThreadArtifactsPanelStable = useStableCallback(() => {
+    if (!activeThreadRef) return;
+    setArtifactsTabRequestSeq((seq) => seq + 1);
+    useRightPanelStore
+      .getState()
+      .setThreadPanelOpen(activeThreadRef, threadPanelPresentation, true);
+  });
   const composerBannerItems = (() => {
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
@@ -2864,6 +2896,22 @@ export default function ChatView(props: ChatViewProps) {
           ),
         ]
       : [];
+    const artifactShelfItems =
+      turnArtifactShelfKey !== null &&
+      turnArtifactShelfKey !== dismissedArtifactShelfKey &&
+      activeThread !== undefined
+        ? [
+            artifactShelfBannerItem(
+              {
+                artifacts: turnArtifacts,
+                imageUrl: (artifact) => artifactFileUrl(activeThread.environmentId, artifact.id),
+                onView: openThreadArtifactsPanelStable,
+                onDismiss: () => setDismissedArtifactShelfKey(turnArtifactShelfKey),
+              },
+              messages,
+            ),
+          ]
+        : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
         ...feedbackBannerItems,
@@ -2874,6 +2922,7 @@ export default function ChatView(props: ChatViewProps) {
         ...projectCloneItems,
         ...freshSessionItems,
         ...heldSendItems,
+        ...artifactShelfItems,
         ...systemComposerBannerItems,
       ];
     }
@@ -2886,6 +2935,7 @@ export default function ChatView(props: ChatViewProps) {
       ...projectCloneItems,
       ...freshSessionItems,
       ...heldSendItems,
+      ...artifactShelfItems,
       ...systemComposerBannerItems,
       branchMismatchBannerItem(
         {
@@ -4224,6 +4274,32 @@ export default function ChatView(props: ChatViewProps) {
                   worktreePath={activeThread.worktreePath}
                   isServerThread={isServerThread}
                   {...(draftId ? { draftId } : {})}
+                  onAttachArtifactFiles={(files) => {
+                    if (currentRouteThreadKeyRef.current !== routeThreadKey) {
+                      throw new Error(
+                        gt("Return to the original conversation to reattach the file."),
+                      );
+                    }
+                    composerRef.current?.addDroppedFiles(files);
+                    scheduleComposerFocusStable();
+                  }}
+                  onReviseArtifact={(prompt) => {
+                    if (currentRouteThreadKeyRef.current !== routeThreadKey) return false;
+                    const inserted =
+                      composerRef.current?.insertTextAtEnd(prompt, {
+                        ensureLeadingBoundary: true,
+                      }) ?? false;
+                    if (inserted) scheduleComposerFocusStable();
+                    return inserted;
+                  }}
+                  {...(artifactsTabRequestSeq > 0
+                    ? {
+                        requestedTab: {
+                          tab: "artifacts" as const,
+                          seq: artifactsTabRequestSeq,
+                        },
+                      }
+                    : {})}
                   composerDraftTarget={composerDraftTarget}
                   activeProjectName={activeProject?.title}
                   activeProjectScripts={activeProject ? activeProjectScripts : undefined}

@@ -2734,3 +2734,52 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Artifact wall: hidden filmstrip scrollbars, cross-fading preview images, and arrival glint. */
+.artifact-filmstrip {
+  scrollbar-width: none;
+  scroll-behavior: smooth;
+}
+
+.artifact-filmstrip::-webkit-scrollbar {
+  display: none;
+}
+
+.artifact-viewer-image {
+  animation: artifact-image-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes artifact-image-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+.artifact-wall-row::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .artifact-filmstrip {
+    scroll-behavior: auto;
+  }
+  .artifact-viewer-image {
+    animation: none !important;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-artifact-id] .opacity-0 {
+    opacity: 1;
+  }
+  [data-artifact-wall] [data-artifact-scroll] {
+    max-height: 45dvh;
+  }
+}
