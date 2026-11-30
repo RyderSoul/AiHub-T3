@@ -4629,6 +4629,10 @@ describe("UsageService", () => {
         // Within 24h TTL, a restarted server loads usage-model-rates.json without fetching.
         yield* TestClock.adjust(Duration.hours(12));
         const restarted = yield* UsageService.make.pipe(Effect.provide(serviceLayer));
+        const rateTableWithoutFetch = yield* restarted.readRateTable;
+        assert.strictEqual(requests.length, 3);
+        assert.isDefined(rateTableWithoutFetch.get("brand-new-model"));
+        assert.isDefined(rateTableWithoutFetch.get("gemini-4-hydrogen"));
         const fromDisk = yield* restarted.readSummary(WINDOW);
         assert.strictEqual(fromDisk.pricing.status, "cached");
         assert.strictEqual(requests.length, 3);

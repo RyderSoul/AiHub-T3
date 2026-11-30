@@ -7,7 +7,7 @@ import {
   type MagpieUsageSnapshot,
   type MagpieUsageTotals,
 } from "@t3tools/contracts";
-import { formatCount, formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
+import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -148,20 +148,50 @@ function QuotaCard({
   );
 }
 
+function formatEstimatedCost(
+  estimatedCostUsd: number | undefined,
+  calls: number,
+  unpricedModels: readonly string[] | undefined,
+  locale: string,
+  gt: ReturnType<typeof useGT>,
+): { readonly text: string; readonly muted: boolean } {
+  if (estimatedCostUsd !== undefined) {
+    return { text: formatUsd(estimatedCostUsd, locale), muted: false };
+  }
+  if (calls > 0 && (unpricedModels?.length ?? 0) > 0) {
+    return { text: gt("Unpriced"), muted: true };
+  }
+  return { text: "-", muted: true };
+}
+
+function formatUnpricedModelList(models: readonly string[], gt: ReturnType<typeof useGT>): string {
+  if (models.length <= 4) return models.join(", ");
+  return gt("{models} (+{count} more)", {
+    models: models.slice(0, 4).join(", "),
+    count: models.length - 4,
+  });
+}
+
 function SummaryMetric({
   label,
   value,
   loading,
+  muted = false,
 }: {
   readonly label: string;
   readonly value: string;
   readonly loading: boolean;
+  readonly muted?: boolean;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <dt className="text-xs text-muted-foreground">{label}</dt>
       <dd
-        className={cn("text-base font-medium text-foreground tabular-nums", figureClass(loading))}
+        className={cn(
+          "text-base font-medium tabular-nums",
+          muted ? "text-muted-foreground" : "text-foreground",
+          figureClass(loading),
+        )}
       >
         {value}
       </dd>
@@ -232,6 +262,14 @@ export function MagpieLedgerSection({
     data.quotas,
     (quota) => `${quota.provider}:${quota.name}:${quota.readAt ?? ""}`,
   );
+  const totalUnpricedModels = data.totals.unpricedModels ?? [];
+  const totalCost = formatEstimatedCost(
+    data.totals.estimatedCostUsd,
+    data.totals.calls,
+    totalUnpricedModels,
+    locale,
+    gt,
+  );
 
   return (
     <section
@@ -282,7 +320,7 @@ export function MagpieLedgerSection({
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 sm:grid-cols-3 md:grid-cols-6">
         <SummaryMetric
           loading={loading}
           label={gt("Calls")}
@@ -290,7 +328,7 @@ export function MagpieLedgerSection({
         />
         <SummaryMetric
           loading={loading}
-          label={gt("Input")}
+          label={gt("Input", { $context: "input tokens" })}
           value={formatTokens(data.totals.inputTokens)}
         />
         <SummaryMetric
@@ -308,7 +346,25 @@ export function MagpieLedgerSection({
           label={gt("Cache write")}
           value={formatTokens(data.totals.cacheWriteTokens)}
         />
+        <SummaryMetric
+          loading={loading}
+          label={gt("Estimated cost")}
+          value={totalCost.text}
+          muted={totalCost.muted}
+        />
       </dl>
+
+      {totalUnpricedModels.length > 0 ? (
+        <p className={cn("-mt-3 text-xs text-muted-foreground", rowFigures)}>
+          {data.totals.estimatedCostUsd !== undefined
+            ? gt("API estimate excludes unpriced models: {models}", {
+                models: formatUnpricedModelList(totalUnpricedModels, gt),
+              })
+            : gt("No pricing rates available for: {models}", {
+                models: formatUnpricedModelList(totalUnpricedModels, gt),
+              })}
+        </p>
+      ) : null}
 
       <div className="flex flex-col gap-3">
         <h3 className="text-sm font-medium text-foreground">
@@ -350,6 +406,9 @@ export function MagpieLedgerSection({
               <th className="hidden py-2 pl-6 font-normal md:table-cell">
                 <T>Cache</T>
               </th>
+              <th className="py-2 pl-6 font-normal">
+                <T>Est. cost</T>
+              </th>
               <th className="py-2 pr-2 pl-6 font-normal">
                 <T>Tokens</T>
               </th>
@@ -358,7 +417,7 @@ export function MagpieLedgerSection({
           <tbody>
             {data.computers.length === 0 ? (
               <tr>
-                <td colSpan={7} className="py-4 text-center text-muted-foreground">
+                <td colSpan={8} className="py-4 text-center text-muted-foreground">
                   <T>No activity in this window.</T>
                 </td>
               </tr>
@@ -366,6 +425,14 @@ export function MagpieLedgerSection({
               data.computers.map((computer, index) => {
                 const entryTokens = totalTokensOf(computer);
                 const hasBar = entryTokens > 0 && computerPeak > 0;
+                const computerUnpriced = computer.unpricedModels ?? [];
+                const computerCost = formatEstimatedCost(
+                  computer.estimatedCostUsd,
+                  computer.calls,
+                  computerUnpriced,
+                  locale,
+                  gt,
+                );
                 return (
                   <tr
                     key={computer.computerId}
@@ -401,6 +468,15 @@ export function MagpieLedgerSection({
                     </td>
                     <td className={cn("hidden py-2.5 pl-6 md:table-cell", rowFigures)}>
                       {formatTokens(cacheTokensOf(computer))}
+                    </td>
+                    <td
+                      className={cn(
+                        "py-2.5 pl-6",
+                        computerCost.muted ? "text-muted-foreground" : "text-foreground",
+                        rowFigures,
+                      )}
+                    >
+                      {computerCost.text}
                     </td>
                     <td className={cn("py-2.5 pr-2 pl-6 text-foreground", rowFigures)}>
                       {formatTokens(entryTokens)}
@@ -495,6 +571,9 @@ export function MagpieLedgerSection({
               <th className="py-2 pl-6 font-normal">
                 <T>Calls</T>
               </th>
+              <th className="py-2 pl-6 font-normal">
+                <T>Est. cost</T>
+              </th>
               <th className="hidden py-2 pl-6 font-normal sm:table-cell">
                 <T context="column heading, percentage share">Share</T>
               </th>
@@ -506,7 +585,7 @@ export function MagpieLedgerSection({
           <tbody>
             {data.models.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-4 text-center text-muted-foreground">
+                <td colSpan={6} className="py-4 text-center text-muted-foreground">
                   <T>No activity in this window.</T>
                 </td>
               </tr>
@@ -515,6 +594,13 @@ export function MagpieLedgerSection({
                 const entryTokens = totalTokensOf(entry);
                 const share = totalTokens > 0 ? entryTokens / totalTokens : null;
                 const hasBar = entryTokens > 0 && modelPeak > 0;
+                const modelCost = formatEstimatedCost(
+                  entry.estimatedCostUsd,
+                  entry.calls,
+                  entry.unpricedModels,
+                  locale,
+                  gt,
+                );
                 return (
                   <tr
                     key={entry.model}
@@ -541,6 +627,15 @@ export function MagpieLedgerSection({
                     </td>
                     <td className={cn("py-2.5 pl-6", rowFigures)}>
                       {formatCount(entry.calls, locale)}
+                    </td>
+                    <td
+                      className={cn(
+                        "py-2.5 pl-6",
+                        modelCost.muted ? "text-muted-foreground" : "text-foreground",
+                        rowFigures,
+                      )}
+                    >
+                      {modelCost.text}
                     </td>
                     <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
                       {share === null ? "" : formatPercent(share)}

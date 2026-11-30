@@ -7,6 +7,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import { readMagpieLocalUsage } from "./MagpieLocalUsage.ts";
+import { parseRateTable, withBuiltinDefaultRates } from "./usagePricing.ts";
 
 const FIXED_NOW_ISO = "2026-11-30T12:00:00.000Z";
 const FIXED_NOW_MS = Date.parse(FIXED_NOW_ISO);
@@ -91,6 +92,7 @@ describe("MagpieLocalUsage", () => {
             outputTokens: 30,
             cacheReadTokens: 40,
             cacheWriteTokens: 10,
+            unpricedModels: ["gpt-6.2-sol"],
           },
         ]);
         expect(snapshot.totals).toEqual({
@@ -99,6 +101,7 @@ describe("MagpieLocalUsage", () => {
           outputTokens: 30,
           cacheReadTokens: 40,
           cacheWriteTokens: 10,
+          unpricedModels: ["gpt-6.2-sol"],
         });
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
@@ -286,6 +289,8 @@ describe("MagpieLocalUsage", () => {
           outputTokens: 550,
           cacheReadTokens: 150,
           cacheWriteTokens: 50,
+          estimatedCostUsd: 0.003,
+          unpricedModels: ["gpt-6.2-sol"],
         });
         expect(s7.computers).toEqual([
           {
@@ -297,6 +302,8 @@ describe("MagpieLocalUsage", () => {
             outputTokens: 350,
             cacheReadTokens: 100,
             cacheWriteTokens: 50,
+            estimatedCostUsd: 0.003,
+            unpricedModels: ["gpt-6.2-sol"],
           },
           {
             computerId: "peer-mini-id",
@@ -307,6 +314,7 @@ describe("MagpieLocalUsage", () => {
             outputTokens: 200,
             cacheReadTokens: 50,
             cacheWriteTokens: 0,
+            unpricedModels: ["gpt-6.2-sol"],
           },
         ]);
         expect(s7.agents).toEqual([
@@ -344,6 +352,7 @@ describe("MagpieLocalUsage", () => {
             outputTokens: 450,
             cacheReadTokens: 150,
             cacheWriteTokens: 50,
+            unpricedModels: ["gpt-6.2-sol"],
           },
           {
             model: "claude-sonnet-4-5",
@@ -353,6 +362,7 @@ describe("MagpieLocalUsage", () => {
             outputTokens: 100,
             cacheReadTokens: 0,
             cacheWriteTokens: 0,
+            estimatedCostUsd: 0.003,
           },
         ]);
 
@@ -530,6 +540,154 @@ describe("MagpieLocalUsage", () => {
         ]) {
           expect(serialized).not.toContain(forbidden);
         }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "estimates Magpie USD cost across gateway aliases, server rate tables, model overrides, and aliases",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(FIXED_NOW_MS);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const magpieDir = yield* fs.makeTempDirectoryScoped();
+
+        yield* fs.writeFileString(
+          path.join(magpieDir, "usage-computer.json"),
+          JSON.stringify({ id: "comp-priced" }),
+        );
+        yield* fs.writeFileString(
+          path.join(magpieDir, "usage.jsonl"),
+          [
+            // Normalized via BUILTIN_DEFAULT_RATES -> gemini-3-flash ($0.5/M in, $3/M out, $0.05/M cache_read)
+            JSON.stringify({
+              t: "2026-11-30T10:00:00Z",
+              agent: "antigravity",
+              provider: "ai-studio",
+              served: "remote-magpie/ai-studio/gemini-3-flash-search",
+              in: 1_000_000,
+              out: 500_000,
+              cache_read: 200_000,
+              cache_write: 0,
+            }),
+            // Priced via custom server rateTable (e.g. cached LiteLLM entry)
+            JSON.stringify({
+              t: "2026-11-30T10:15:00Z",
+              agent: "t3code",
+              provider: "litellm",
+              served: "brand-new-magpie-model",
+              in: 1_000_000,
+              out: 100_000,
+              cache_read: 0,
+              cache_write: 0,
+            }),
+            // Priced via user priceOverrides (overrides even built-in rate)
+            JSON.stringify({
+              t: "2026-11-30T10:30:00Z",
+              agent: "codex",
+              provider: "heihei",
+              served: "gpt-6.2-sol",
+              in: 500_000,
+              out: 100_000,
+              cache_read: 100_000,
+              cache_write: 50_000,
+            }),
+            // Priced via modelAliases -> claude-opus-4-6 ($5/M in, $25/M out)
+            JSON.stringify({
+              t: "2026-11-30T10:45:00Z",
+              agent: "t3code",
+              provider: "alias",
+              served: "custom-alias-model",
+              in: 200_000,
+              out: 40_000,
+            }),
+            // Remains unpriced
+            JSON.stringify({
+              t: "2026-11-30T11:00:00Z",
+              agent: "codex",
+              provider: "unknown",
+              served: "mystery-unpriced-model",
+              in: 1_000,
+              out: 200,
+            }),
+          ].join("\n"),
+        );
+
+        const peerDir = path.join(magpieDir, "usage-others", "peer-priced");
+        yield* fs.makeDirectory(peerDir, { recursive: true });
+        yield* fs.writeFileString(path.join(peerDir, "name"), "MacMiniM4.lan");
+        yield* fs.writeFileString(
+          path.join(peerDir, "2026-11-30.json"),
+          JSON.stringify({
+            computer: "peer-priced",
+            name: "MacMiniM4.lan",
+            day: "2026-11-30",
+            calls: [
+              {
+                t: "2026-11-30T09:00:00Z",
+                agent: "t3code",
+                provider: "claude",
+                served: "claude-sonnet-4-5",
+                in: 1_000_000,
+                out: 500_000,
+              },
+            ],
+          }),
+        );
+
+        const rateTable = withBuiltinDefaultRates(
+          parseRateTable({
+            "brand-new-magpie-model": {
+              input_cost_per_token: 4e-6,
+              output_cost_per_token: 20e-6,
+            },
+          }),
+        );
+
+        const snapshot = yield* readMagpieLocalUsage(
+          { days: 7 },
+          {
+            rateTable,
+            priceOverrides: {
+              "gpt-6.2-sol": {
+                inputCostPerMillionTokens: 2,
+                outputCostPerMillionTokens: 10,
+                cacheReadCostPerMillionTokens: 0.2,
+                cacheWriteCostPerMillionTokens: 2.5,
+              },
+            },
+            modelAliases: {
+              "custom-alias-model": "claude-opus-4-6",
+            },
+          },
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, { MAGPIE_CONFIG_DIR: magpieDir }),
+          Effect.provideService(HostProcess.Hostname, "StudioBook.local"),
+        );
+
+        // Expected per-call USD costs across builtin, cached, override, alias, and >200k tier rates.
+        const byModel = new Map(snapshot.models.map((entry) => [entry.model, entry]));
+        expect(
+          byModel.get("remote-magpie/ai-studio/gemini-3-flash-search")?.estimatedCostUsd,
+        ).toBeCloseTo(2.01, 9);
+        expect(byModel.get("brand-new-magpie-model")?.estimatedCostUsd).toBeCloseTo(6.0, 9);
+        expect(byModel.get("gpt-6.2-sol")?.estimatedCostUsd).toBeCloseTo(2.145, 9);
+        expect(byModel.get("custom-alias-model")?.estimatedCostUsd).toBeCloseTo(2.0, 9);
+        expect(byModel.get("claude-sonnet-4-5")?.estimatedCostUsd).toBeCloseTo(17.25, 9);
+        expect(byModel.get("mystery-unpriced-model")?.estimatedCostUsd).toBeUndefined();
+        expect(byModel.get("mystery-unpriced-model")?.unpricedModels).toEqual([
+          "mystery-unpriced-model",
+        ]);
+
+        const localComputer = snapshot.computers.find((c) => c.computerId === "comp-priced");
+        const peerComputer = snapshot.computers.find((c) => c.computerId === "peer-priced");
+        expect(localComputer?.estimatedCostUsd).toBeCloseTo(12.155, 9);
+        expect(localComputer?.unpricedModels).toEqual(["mystery-unpriced-model"]);
+        expect(peerComputer?.estimatedCostUsd).toBeCloseTo(17.25, 9);
+        expect(peerComputer?.unpricedModels).toBeUndefined();
+
+        expect(snapshot.totals.estimatedCostUsd).toBeCloseTo(29.405, 9);
+        expect(snapshot.totals.unpricedModels).toEqual(["mystery-unpriced-model"]);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

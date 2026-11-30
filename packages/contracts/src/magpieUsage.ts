@@ -13,6 +13,8 @@ export const MagpieUsageTotals = Schema.Struct({
   outputTokens: NonNegativeInt,
   cacheReadTokens: NonNegativeInt,
   cacheWriteTokens: NonNegativeInt,
+  estimatedCostUsd: Schema.optional(Schema.Number),
+  unpricedModels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type MagpieUsageTotals = typeof MagpieUsageTotals.Type;
 
@@ -25,6 +27,8 @@ export const MagpieComputerTotals = Schema.Struct({
   outputTokens: NonNegativeInt,
   cacheReadTokens: NonNegativeInt,
   cacheWriteTokens: NonNegativeInt,
+  estimatedCostUsd: Schema.optional(Schema.Number),
+  unpricedModels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type MagpieComputerTotals = typeof MagpieComputerTotals.Type;
 
@@ -46,6 +50,8 @@ export const MagpieModelTotals = Schema.Struct({
   outputTokens: NonNegativeInt,
   cacheReadTokens: NonNegativeInt,
   cacheWriteTokens: NonNegativeInt,
+  estimatedCostUsd: Schema.optional(Schema.Number),
+  unpricedModels: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type MagpieModelTotals = typeof MagpieModelTotals.Type;
 

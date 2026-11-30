@@ -58,6 +58,8 @@ describe("MagpieLedgerSection", () => {
           outputTokens: 1_000,
           cacheReadTokens: 500,
           cacheWriteTokens: 100,
+          estimatedCostUsd: 1.5,
+          unpricedModels: ["gpt-6.2-sol"],
         },
         {
           computerId: "comp-peer",
@@ -97,6 +99,7 @@ describe("MagpieLedgerSection", () => {
           outputTokens: 1_100,
           cacheReadTokens: 500,
           cacheWriteTokens: 100,
+          unpricedModels: ["gpt-6.2-sol"],
         },
         {
           model: "claude-sonnet-4-5",
@@ -106,6 +109,7 @@ describe("MagpieLedgerSection", () => {
           outputTokens: 300,
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
+          estimatedCostUsd: 1.5,
         },
       ],
       quotas: [
@@ -130,11 +134,17 @@ describe("MagpieLedgerSection", () => {
         outputTokens: 1_400,
         cacheReadTokens: 500,
         cacheWriteTokens: 100,
+        estimatedCostUsd: 1.5,
+        unpricedModels: ["gpt-6.2-sol"],
       },
       updatedAt: "2026-11-30T12:00:00.000Z",
     });
 
     expect(html).toContain("Magpie Multi-Device Ledger &amp; Quotas");
+    expect(html).toContain("Estimated cost");
+    expect(html).toContain("$1.50");
+    expect(html).toContain("Unpriced");
+    expect(html).toContain("API estimate excludes unpriced models: gpt-6.2-sol");
     expect(html).toContain("Channel Balances");
     expect(html).toContain("By Computer");
     expect(html).toContain("By Agent");
@@ -153,6 +163,42 @@ describe("MagpieLedgerSection", () => {
     expect(html).toContain("gpt-6.2-sol");
     expect(html).toContain("claude-sonnet-4-5");
     expect(html).toContain("Last 30 days");
+  });
+
+  it("renders unpriced notice cleanly when no models have pricing rates", () => {
+    const html = renderLedger(7, {
+      available: true,
+      computers: [
+        {
+          computerId: "comp-1",
+          name: "LocalBox",
+          isLocal: true,
+          calls: 2,
+          inputTokens: 200,
+          outputTokens: 50,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          unpricedModels: ["custom-a", "custom-b", "custom-c", "custom-d", "custom-e"],
+        },
+      ],
+      agents: [],
+      models: [],
+      quotas: [],
+      totals: {
+        calls: 2,
+        inputTokens: 200,
+        outputTokens: 50,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        unpricedModels: ["custom-a", "custom-b", "custom-c", "custom-d", "custom-e"],
+      },
+      updatedAt: "2026-11-30T12:00:00.000Z",
+    });
+
+    expect(html).toContain("Unpriced");
+    expect(html).toContain(
+      "No pricing rates available for: custom-a, custom-b, custom-c, custom-d (+1 more)",
+    );
   });
 
   it("maps 24h UsagePage window cleanly to 7 days for Magpie ledger", () => {

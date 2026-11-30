@@ -7,6 +7,7 @@ import type {
   MagpieUsageInput,
   MagpieUsageSnapshot,
   MagpieUsageTotals,
+  UsageModelPriceOverride,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
@@ -14,6 +15,15 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+
+import { resolveModelAliases } from "./usageAggregation.ts";
+import {
+  BUILTIN_DEFAULT_RATES,
+  createOverrideRateTable,
+  priceUsage,
+  type PricedUsage,
+  type RateTable,
+} from "./usagePricing.ts";
 
 const DAY_MS = 86_400_000;
 const PEER_DAY_FILE_PATTERN = /^(\d{4}-\d{2}-\d{2})\.json$/;
@@ -27,13 +37,19 @@ interface MutableTotals {
   cacheWriteTokens: number;
 }
 
-interface MutableComputerTotals extends MutableTotals {
+interface MutablePricedTotals extends MutableTotals {
+  pricedCalls: number;
+  estimatedCostUsd: number;
+  readonly unpricedModels: Set<string>;
+}
+
+interface MutableComputerTotals extends MutablePricedTotals {
   readonly computerId: string;
   readonly name: string;
   readonly isLocal: boolean;
 }
 
-interface MutableModelTotals extends MutableTotals {
+interface MutableModelTotals extends MutablePricedTotals {
   readonly model: string;
   providerState: string | null | undefined;
 }
@@ -45,6 +61,15 @@ function createMutableTotals(): MutableTotals {
     outputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
+  };
+}
+
+function createMutablePricedTotals(): MutablePricedTotals {
+  return {
+    ...createMutableTotals(),
+    pricedCalls: 0,
+    estimatedCostUsd: 0,
+    unpricedModels: new Set<string>(),
   };
 }
 
@@ -87,6 +112,33 @@ function addCounts(target: MutableTotals, delta: MagpieUsageTotals): void {
   target.outputTokens += delta.outputTokens;
   target.cacheReadTokens += delta.cacheReadTokens;
   target.cacheWriteTokens += delta.cacheWriteTokens;
+}
+
+function addPricedCounts(
+  target: MutablePricedTotals,
+  delta: MagpieUsageTotals,
+  model: string,
+  priced: PricedUsage,
+): void {
+  addCounts(target, delta);
+  if (priced.costSource === "unpriced") {
+    target.unpricedModels.add(model);
+  } else {
+    target.pricedCalls += 1;
+    target.estimatedCostUsd += priced.costUsd;
+  }
+}
+
+function toCostFields(entry: MutablePricedTotals): {
+  readonly estimatedCostUsd?: number;
+  readonly unpricedModels?: readonly string[];
+} {
+  return {
+    ...(entry.pricedCalls > 0 ? { estimatedCostUsd: entry.estimatedCostUsd } : {}),
+    ...(entry.unpricedModels.size > 0
+      ? { unpricedModels: [...entry.unpricedModels].toSorted((a, b) => a.localeCompare(b)) }
+      : {}),
+  };
 }
 
 function parseJsonObject(raw: string): Readonly<Record<string, unknown>> | null {
@@ -234,8 +286,15 @@ interface MagpieAggregator {
   }) => MagpieUsageSnapshot;
 }
 
-function makeMagpieAggregator(cutoffMs: number | null): MagpieAggregator {
-  const totals = createMutableTotals();
+function makeMagpieAggregator(
+  cutoffMs: number | null,
+  pricing: {
+    readonly rateTable: RateTable;
+    readonly overrideTable: RateTable | undefined;
+    readonly modelAliases: ReadonlyMap<string, string> | undefined;
+  },
+): MagpieAggregator {
+  const totals = createMutablePricedTotals();
   const byComputer = new Map<string, MutableComputerTotals>();
   const byAgent = new Map<string, MutableTotals>();
   const byModel = new Map<string, MutableModelTotals>();
@@ -268,15 +327,42 @@ function makeMagpieAggregator(cutoffMs: number | null): MagpieAggregator {
       }
     }
 
+    const cacheReadTokens = toNonNegativeInt(rawCall.cache_read);
+    const cacheWriteTokens = toNonNegativeInt(rawCall.cache_write);
     const delta: MagpieUsageTotals = {
       calls: 1,
       inputTokens,
       outputTokens,
-      cacheReadTokens: toNonNegativeInt(rawCall.cache_read),
-      cacheWriteTokens: toNonNegativeInt(rawCall.cache_write),
+      cacheReadTokens,
+      cacheWriteTokens,
     };
 
-    addCounts(totals, delta);
+    const model =
+      nonEmptyString(rawCall.served) ??
+      nonEmptyString(rawCall.model) ??
+      nonEmptyString(rawCall.req) ??
+      "unknown";
+    const directOverride = pricing.overrideTable?.has(model.trim()) === true;
+    const pricingModel = directOverride ? model : (pricing.modelAliases?.get(model) ?? model);
+    const priced = priceUsage(
+      pricing.rateTable,
+      {
+        model: pricingModel,
+        totals: {
+          uncachedInputTokens: inputTokens,
+          cachedInputTokens: cacheReadTokens,
+          cacheCreationTokens: cacheWriteTokens,
+          outputTokens,
+          reasoningTokens: 0,
+        },
+        speed: "standard",
+        modelCalls: 1,
+        reportedCostUsd: null,
+      },
+      pricing.overrideTable,
+    );
+
+    addPricedCounts(totals, delta, model, priced);
 
     let computerTotals = byComputer.get(computerId);
     if (computerTotals === undefined) {
@@ -284,11 +370,11 @@ function makeMagpieAggregator(cutoffMs: number | null): MagpieAggregator {
         computerId,
         name: computerName,
         isLocal,
-        ...createMutableTotals(),
+        ...createMutablePricedTotals(),
       };
       byComputer.set(computerId, computerTotals);
     }
-    addCounts(computerTotals, delta);
+    addPricedCounts(computerTotals, delta, model, priced);
 
     const agent = nonEmptyString(rawCall.agent) ?? "unknown";
     let agentTotals = byAgent.get(agent);
@@ -298,18 +384,13 @@ function makeMagpieAggregator(cutoffMs: number | null): MagpieAggregator {
     }
     addCounts(agentTotals, delta);
 
-    const model =
-      nonEmptyString(rawCall.served) ??
-      nonEmptyString(rawCall.model) ??
-      nonEmptyString(rawCall.req) ??
-      "unknown";
     const provider = nonEmptyString(rawCall.provider);
     let modelTotals = byModel.get(model);
     if (modelTotals === undefined) {
       modelTotals = {
         model,
         providerState: provider,
-        ...createMutableTotals(),
+        ...createMutablePricedTotals(),
       };
       byModel.set(model, modelTotals);
     } else if (provider !== undefined) {
@@ -319,7 +400,7 @@ function makeMagpieAggregator(cutoffMs: number | null): MagpieAggregator {
         modelTotals.providerState = null;
       }
     }
-    addCounts(modelTotals, delta);
+    addPricedCounts(modelTotals, delta, model, priced);
   };
 
   const finish: MagpieAggregator["finish"] = ({
@@ -329,27 +410,17 @@ function makeMagpieAggregator(cutoffMs: number | null): MagpieAggregator {
     updatedAt,
   }) => {
     const computers: MagpieComputerTotals[] = [...byComputer.values()]
-      .map(
-        ({
-          computerId,
-          name,
-          isLocal,
-          calls,
-          inputTokens,
-          outputTokens,
-          cacheReadTokens,
-          cacheWriteTokens,
-        }) => ({
-          computerId,
-          name,
-          isLocal,
-          calls,
-          inputTokens,
-          outputTokens,
-          cacheReadTokens,
-          cacheWriteTokens,
-        }),
-      )
+      .map((entry) => ({
+        computerId: entry.computerId,
+        name: entry.name,
+        isLocal: entry.isLocal,
+        calls: entry.calls,
+        inputTokens: entry.inputTokens,
+        outputTokens: entry.outputTokens,
+        cacheReadTokens: entry.cacheReadTokens,
+        cacheWriteTokens: entry.cacheWriteTokens,
+        ...toCostFields(entry),
+      }))
       .toSorted((left, right) => {
         if (left.isLocal !== right.isLocal) return left.isLocal ? -1 : 1;
         return (
@@ -369,25 +440,16 @@ function makeMagpieAggregator(cutoffMs: number | null): MagpieAggregator {
       );
 
     const models: MagpieModelTotals[] = [...byModel.values()]
-      .map(
-        ({
-          model,
-          providerState,
-          calls,
-          inputTokens,
-          outputTokens,
-          cacheReadTokens,
-          cacheWriteTokens,
-        }) => ({
-          model,
-          ...(typeof providerState === "string" ? { provider: providerState } : {}),
-          calls,
-          inputTokens,
-          outputTokens,
-          cacheReadTokens,
-          cacheWriteTokens,
-        }),
-      )
+      .map((entry) => ({
+        model: entry.model,
+        ...(typeof entry.providerState === "string" ? { provider: entry.providerState } : {}),
+        calls: entry.calls,
+        inputTokens: entry.inputTokens,
+        outputTokens: entry.outputTokens,
+        cacheReadTokens: entry.cacheReadTokens,
+        cacheWriteTokens: entry.cacheWriteTokens,
+        ...toCostFields(entry),
+      }))
       .toSorted(
         (left, right) =>
           totalTokensOf(right) - totalTokensOf(left) ||
@@ -403,7 +465,14 @@ function makeMagpieAggregator(cutoffMs: number | null): MagpieAggregator {
       agents,
       models,
       quotas,
-      totals,
+      totals: {
+        calls: totals.calls,
+        inputTokens: totals.inputTokens,
+        outputTokens: totals.outputTokens,
+        cacheReadTokens: totals.cacheReadTokens,
+        cacheWriteTokens: totals.cacheWriteTokens,
+        ...toCostFields(totals),
+      },
       updatedAt,
     };
   };
@@ -492,6 +561,12 @@ const readPeerComputers = Effect.fn("MagpieLocalUsage.readPeerComputers")(functi
   }
 });
 
+export interface ReadMagpieLocalUsageOptions {
+  readonly rateTable?: RateTable;
+  readonly priceOverrides?: Readonly<Record<string, UsageModelPriceOverride>>;
+  readonly modelAliases?: Readonly<Record<string, string>>;
+}
+
 /**
  * Read-only aggregation of local and synced peer Magpie usage ledgers plus sanitized channel
  * quotas. Reads only `usage-computer.json`, `usage.jsonl`, `usage-others/<id>/name`,
@@ -499,6 +574,7 @@ const readPeerComputers = Effect.fn("MagpieLocalUsage.readPeerComputers")(functi
  */
 export const readMagpieLocalUsage = Effect.fn("MagpieLocalUsage.read")(function* (
   input: MagpieUsageInput,
+  options?: ReadMagpieLocalUsageOptions,
 ): Effect.fn.Return<MagpieUsageSnapshot, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -533,7 +609,17 @@ export const readMagpieLocalUsage = Effect.fn("MagpieLocalUsage.read")(function*
   const localComputerName = nonEmptyString(hostname) ?? "Local";
 
   const cutoffMs = input.days === null ? null : nowMs - input.days * DAY_MS;
-  const aggregator = makeMagpieAggregator(cutoffMs);
+  const overrideTable =
+    options?.priceOverrides === undefined
+      ? undefined
+      : createOverrideRateTable(options.priceOverrides);
+  const modelAliases =
+    options?.modelAliases === undefined ? undefined : resolveModelAliases(options.modelAliases);
+  const aggregator = makeMagpieAggregator(cutoffMs, {
+    rateTable: options?.rateTable ?? BUILTIN_DEFAULT_RATES,
+    overrideTable,
+    modelAliases,
+  });
 
   yield* readLocalUsageLines(fs, path.join(configDir, "usage.jsonl"), (line) => {
     const trimmed = line.trim();

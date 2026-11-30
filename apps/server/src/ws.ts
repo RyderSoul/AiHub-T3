@@ -2888,7 +2888,23 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
-        [WS_METHODS.serverGetMagpieUsage]: (input) => MagpieLocalUsage.readMagpieLocalUsage(input),
+        [WS_METHODS.serverGetMagpieUsage]: (input) =>
+          Effect.all([
+            usage.readRateTable,
+            serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null)),
+          ]).pipe(
+            Effect.flatMap(([rateTable, settings]) =>
+              MagpieLocalUsage.readMagpieLocalUsage(input, {
+                rateTable,
+                ...(settings === null
+                  ? {}
+                  : {
+                      priceOverrides: settings.usagePriceOverrides,
+                      modelAliases: settings.usageModelAliases,
+                    }),
+              }),
+            ),
+          ),
         [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
         [WS_METHODS.serverRetryResourceTelemetry]: (_input) => resourceTelemetry.retry,
         [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),

@@ -193,7 +193,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
           >
             {state.breakdown.inputTokens !== null ? (
               <>
-                <dt>{gt("Input")}</dt>
+                <dt>{gt("Input", { $context: "input tokens" })}</dt>
                 <dd className="text-right text-foreground">
                   {state.breakdown.inputTokens.toLocaleString(locale)}
                 </dd>

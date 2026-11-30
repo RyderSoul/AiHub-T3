@@ -225,6 +225,7 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    readonly readRateTable: Effect.Effect<RateTable>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -445,6 +446,8 @@ export const make = Effect.gen(function* () {
     Effect.map(() => pricing()),
     Effect.withSpan("UsageService.refreshRates"),
   );
+
+  const readRateTable = loadSavedRates.pipe(Effect.map(() => rates));
 
   const readSettings = settingsService.getSettings.pipe(
     Effect.catchCause(
@@ -1456,7 +1459,7 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  return { readSummary, refreshRates, readRateTable, awaitPersisted } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);

@@ -114,6 +114,51 @@ describe("WebSocket RPC contracts", () => {
       ),
     ).toBe(true);
 
+    expect(
+      Exit.isSuccess(
+        decodeOutput({
+          available: true,
+          computers: [
+            {
+              computerId: "comp-1",
+              name: "Local",
+              isLocal: true,
+              calls: 2,
+              inputTokens: 100,
+              outputTokens: 50,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              estimatedCostUsd: 0.001,
+              unpricedModels: ["custom-model"],
+            },
+          ],
+          agents: [],
+          models: [
+            {
+              model: "custom-model",
+              calls: 1,
+              inputTokens: 50,
+              outputTokens: 25,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              unpricedModels: ["custom-model"],
+            },
+          ],
+          quotas: [],
+          totals: {
+            calls: 2,
+            inputTokens: 100,
+            outputTokens: 50,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            estimatedCostUsd: 0.001,
+            unpricedModels: ["custom-model"],
+          },
+          updatedAt: "2026-11-30T00:00:00.000Z",
+        }),
+      ),
+    ).toBe(true);
+
     expect(clientRpcRequiredScopes(WS_METHODS.serverGetMagpieUsage, { days: 7 })).toEqual(
       clientRpcRequiredScopes(WS_METHODS.serverGetUsageSummary, {}),
     );
