@@ -19,6 +19,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  NodeId,
   RunId,
   ScheduledTaskId,
   ThreadId,
@@ -6929,3 +6930,460 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 });
+
+it.live.each([true, false])(
+  "quota fallback honors explicit enablement (%s) and keeps the original message",
+  (enabled) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("quota-fallback");
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const target = {
+        ...CODEX_MODEL_SELECTION,
+        instanceId: ProviderInstanceId.make("codex-fallback-test"),
+      };
+      const registry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CODEX_MODEL_SELECTION.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: CODEX_MODEL_SELECTION,
+          responseByRunOrdinal: {},
+          failedRunOrdinals: new Set([1]),
+          failure: makeProviderFailure({
+            class: "usage_limit",
+            message: "test quota exhausted",
+            retryable: false,
+          }),
+          capturedTurns,
+        }),
+        makeTestAdapter({
+          instanceId: target.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: target,
+          responseByRunOrdinal: { 2: "Finished via configured fallback" },
+          capturedTurns,
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("fallback:create"),
+          threadId,
+          projectId,
+          title: "Quota fallback",
+          modelSelection: CODEX_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const afterSequence = yield* eventSink.latestSequence();
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("fallback:send"),
+          threadId,
+          messageId: MessageId.make("fallback:message"),
+          text: "Keep these exact constraints",
+          attachments: [],
+          modelSelection: CODEX_MODEL_SELECTION,
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* eventSink.stream({ afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.ordinal === (enabled ? 2 : 1) &&
+              event.payload.status === (enabled ? "completed" : "failed"),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.timeout("10 seconds"),
+        );
+        yield* worker.drain();
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const turns = yield* Ref.get(capturedTurns);
+        assert.equal(projection.runs.length, enabled ? 2 : 1);
+        if (enabled) {
+          assert.equal(projection.runs[1]?.providerFallbackOfRunId, projection.runs[0]?.id);
+          assert.equal(projection.runs[1]?.providerInstanceId, target.instanceId);
+          assert.equal(
+            projection.messages.find((message) => message.id === projection.runs[1]?.userMessageId)
+              ?.text,
+            "Keep these exact constraints",
+          );
+          assert.isTrue(turns.at(-1)?.text.endsWith("Keep these exact constraints"));
+          assert.isTrue(
+            projection.turnItems.some(
+              (item) =>
+                item.runId === projection.runs[1]?.id &&
+                item.type === "system_notice" &&
+                item.message.includes(String(target.instanceId)),
+            ),
+          );
+        }
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name: "quota-fallback",
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: {
+                  type: "readOnly",
+                  access: { type: "fullAccess" },
+                  networkAccess: false,
+                },
+              },
+            },
+            registry,
+            {
+              settingsOverrides: {
+                providerFallbackEnabled: enabled,
+                providerFallbackChains: { [CODEX_MODEL_SELECTION.instanceId]: [target.instanceId] },
+                providerInstances: { [target.instanceId]: { driver: "codex", enabled: true } },
+              },
+            },
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.live("quota fallback respects Antigravity personal OAuth subagent and swarm restrictions", () =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("quota-fallback-antigravity-guard");
+    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const antigravityDriver = ProviderDriverKind.make("antigravity");
+    const antigravityPersonalId = ProviderInstanceId.make("antigravity-personal");
+    const antigravitySelection: ModelSelection = {
+      instanceId: antigravityPersonalId,
+      model: "gemini-4-neon",
+    };
+    const holdParentTurn = yield* Deferred.make<void>();
+    const releaseParentTurn = yield* Deferred.make<void>();
+    const holdAntigravityTurn = yield* Deferred.make<void>();
+    const releaseAntigravityTurn = yield* Deferred.make<void>();
+    const parentThreadId = ThreadId.make("thread:fallback-guard-parent");
+    const parentInstanceId = ProviderInstanceId.make("codex-parent-host");
+    const parentSelection: ModelSelection = {
+      ...CODEX_MODEL_SELECTION,
+      instanceId: parentInstanceId,
+    };
+
+    const adapters = [
+      makeTestAdapter({
+        instanceId: parentInstanceId,
+        driver: CODEX_DRIVER,
+        capabilities: CodexProviderCapabilitiesV2,
+        modelSelection: parentSelection,
+        responseByRunOrdinal: { 1: "Parent finished" },
+        holdRunOrdinal: 1,
+        holdFirstTurn: holdParentTurn,
+        releaseFirstTurn: releaseParentTurn,
+        capturedTurns,
+      }),
+      makeTestAdapter({
+        instanceId: CODEX_MODEL_SELECTION.instanceId,
+        driver: CODEX_DRIVER,
+        capabilities: CodexProviderCapabilitiesV2,
+        modelSelection: CODEX_MODEL_SELECTION,
+        responseByRunOrdinal: {},
+        failedRunOrdinals: new Set([1]),
+        failure: makeProviderFailure({
+          class: "usage_limit",
+          message: "codex quota exhausted",
+          retryable: false,
+        }),
+        capturedTurns,
+      }),
+      makeTestAdapter({
+        instanceId: antigravityPersonalId,
+        driver: antigravityDriver,
+        capabilities: AcpProviderCapabilitiesV2,
+        modelSelection: antigravitySelection,
+        responseByRunOrdinal: { 1: "Holding personal Antigravity" },
+        holdRunOrdinal: 1,
+        holdFirstTurn: holdAntigravityTurn,
+        releaseFirstTurn: releaseAntigravityTurn,
+        capturedTurns,
+      }),
+      makeTestAdapter({
+        instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+        driver: CLAUDE_DRIVER,
+        capabilities: ClaudeProviderCapabilitiesV2,
+        modelSelection: CLAUDE_MODEL_SELECTION,
+        responseByRunOrdinal: { 2: "Switched to Claude after skipping personal Antigravity" },
+        capturedTurns,
+      }),
+    ];
+
+    const registry = Layer.succeed(
+      ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+      ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
+        get: (instanceId) => {
+          const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
+          return adapter === undefined
+            ? Effect.fail(
+                new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
+              )
+            : Effect.succeed(adapter);
+        },
+        list: () => Effect.succeed(adapters.map((adapter) => adapter.instanceId)),
+        getMetadata: (instanceId) => {
+          const adapter = adapters.find((candidate) => candidate.instanceId === instanceId);
+          if (adapter === undefined) {
+            return Effect.fail(
+              new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
+            );
+          }
+          return Effect.succeed({
+            driver: adapter.driver,
+            continuationKey: `${adapter.driver}:${instanceId}`,
+            enabled: true,
+            models: [
+              {
+                slug:
+                  adapter.instanceId === antigravityPersonalId
+                    ? antigravitySelection.model
+                    : adapter.instanceId === CLAUDE_MODEL_SELECTION.instanceId
+                      ? CLAUDE_MODEL_SELECTION.model
+                      : CODEX_MODEL_SELECTION.model,
+                name: String(adapter.instanceId),
+                isCustom: false,
+                isDefault: true,
+                capabilities: null,
+              },
+            ],
+            ...(adapter.instanceId === antigravityPersonalId ? { authType: "oauth-personal" } : {}),
+            capabilities:
+              adapter.instanceId === CLAUDE_MODEL_SELECTION.instanceId
+                ? ClaudeProviderCapabilitiesV2
+                : adapter.instanceId === antigravityPersonalId
+                  ? AcpProviderCapabilitiesV2
+                  : CodexProviderCapabilitiesV2,
+          });
+        },
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("fallback-guard:parent-create"),
+        threadId: parentThreadId,
+        projectId,
+        title: "Parent",
+        modelSelection: parentSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("fallback-guard:parent-start"),
+        threadId: parentThreadId,
+        messageId: MessageId.make("fallback-guard:parent-msg"),
+        text: "Coordinate delegated tasks",
+        attachments: [],
+        modelSelection: parentSelection,
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Deferred.await(holdParentTurn);
+      const parentProjection = yield* orchestrator.getThreadProjection(parentThreadId);
+      const parentRun = parentProjection.runs[0]!;
+      const parentNodeId = parentRun.rootNodeId as NodeId;
+      const createdSubagentThreadId = (result: Orchestrator.OrchestratorV2DispatchResult) => {
+        for (const stored of result.storedEvents) {
+          if (
+            stored.event.type === "subagent.updated" &&
+            stored.event.payload.childThreadId !== null
+          ) {
+            return stored.event.payload.childThreadId;
+          }
+        }
+        throw new Error("Expected subagent.updated with childThreadId");
+      };
+
+      // 1. Keep an active personal Antigravity delegated subagent live.
+      const activeResult = yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("fallback-guard:active-subagent-req"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId,
+        task: "Hold personal Antigravity slot",
+        title: "Active Personal Antigravity Subagent",
+        modelSelection: antigravitySelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const activeAntigravityThreadId = createdSubagentThreadId(activeResult);
+      yield* Deferred.await(holdAntigravityTurn);
+
+      // 2. Another delegated subagent on Codex hits quota; chain is [antigravity-personal, claudeAgent].
+      // Because a personal Antigravity subagent is already live, fallback must skip it and use Claude.
+      const afterSeqSubagent = yield* eventSink.latestSequence();
+      const subagentResult = yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("fallback-guard:second-subagent-req"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId,
+        task: "Inspect module",
+        title: "Second Subagent",
+        modelSelection: CODEX_MODEL_SELECTION,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const subagentId = createdSubagentThreadId(subagentResult);
+      yield* eventSink.stream({ afterSequence: afterSeqSubagent }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.threadId === subagentId &&
+            event.payload.ordinal === 2 &&
+            event.payload.status === "completed",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.timeout("10 seconds"),
+      );
+      const secondSubagentProjection = yield* orchestrator.getThreadProjection(subagentId);
+      assert.equal(
+        secondSubagentProjection.runs[1]?.providerInstanceId,
+        CLAUDE_MODEL_SELECTION.instanceId,
+      );
+      assert.equal(
+        secondSubagentProjection.runs[1]?.delegatedTaskId,
+        secondSubagentProjection.runs[0]?.delegatedTaskId,
+      );
+
+      // Release the held personal Antigravity subagent so only swarm restriction applies next.
+      yield* Deferred.succeed(releaseAntigravityTurn, undefined);
+      yield* eventSink.stream({ afterSequence: afterSeqSubagent }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.threadId === activeAntigravityThreadId &&
+            event.payload.status === "completed",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.timeout("10 seconds"),
+      );
+
+      // 3. A /swarm worker on Codex hits quota with no other Antigravity subagents running;
+      // swarm workers must still skip restricted personal Antigravity and land on Claude.
+      const afterSeqSwarm = yield* eventSink.latestSequence();
+      const swarmResult = yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("fallback-guard:swarm-worker-req"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId,
+        task: "[Swarm Worker Instructions]\nswarmId: s1\nroleName: worker-1\n\nImplement slice",
+        title: "Swarm Worker",
+        modelSelection: CODEX_MODEL_SELECTION,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const swarmWorkerId = createdSubagentThreadId(swarmResult);
+      yield* eventSink.stream({ afterSequence: afterSeqSwarm }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.threadId === swarmWorkerId &&
+            event.payload.ordinal === 2 &&
+            event.payload.status === "completed",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.timeout("10 seconds"),
+      );
+      const swarmProjection = yield* orchestrator.getThreadProjection(swarmWorkerId);
+      assert.equal(swarmProjection.runs[1]?.providerInstanceId, CLAUDE_MODEL_SELECTION.instanceId);
+
+      yield* Deferred.succeed(releaseParentTurn, undefined);
+      yield* eventSink.stream({ afterSequence: afterSeqSwarm }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.threadId === parentThreadId &&
+            event.payload.status === "completed",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.timeout("10 seconds"),
+      );
+      yield* worker.drain();
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          {
+            name: "quota-fallback-antigravity-guard",
+            runtimePolicyOverride: {
+              cwd,
+              approvalPolicy: "never",
+              sandboxPolicy: {
+                type: "readOnly",
+                access: { type: "fullAccess" },
+                networkAccess: false,
+              },
+            },
+          },
+          registry,
+          {
+            settingsOverrides: {
+              providerFallbackEnabled: true,
+              providerFallbackChains: {
+                [CODEX_MODEL_SELECTION.instanceId]: [
+                  antigravityPersonalId,
+                  CLAUDE_MODEL_SELECTION.instanceId,
+                ],
+              },
+              providerInstances: {
+                [parentInstanceId]: {
+                  driver: CODEX_DRIVER,
+                  enabled: true,
+                },
+                [antigravityPersonalId]: {
+                  driver: antigravityDriver,
+                  enabled: true,
+                  config: { authMethod: "oauth-personal" },
+                },
+                [CLAUDE_MODEL_SELECTION.instanceId]: {
+                  driver: CLAUDE_DRIVER,
+                  enabled: true,
+                },
+              },
+            },
+          },
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped),
+);

@@ -64,15 +64,26 @@ export function resolveAntigravityAuthMethod(
   );
 }
 
+export function isRestrictedPersonalAntigravityConfig(
+  driver: ServerProvider["driver"] | undefined,
+  rawConfig: unknown,
+  authType?: string,
+): boolean {
+  if (driver !== "antigravity") return false;
+  return (
+    resolveAntigravityAuthMethodFromConfig(rawConfig, authType) === "oauth-personal" &&
+    !isAntigravityPersonalFanoutAllowed(rawConfig)
+  );
+}
+
 export function isRestrictedPersonalAntigravityProvider(
   provider: Pick<ServerProvider, "instanceId" | "driver" | "auth">,
   settings: Pick<ServerSettingsContract, "providerInstances">,
 ): boolean {
-  if (resolveAntigravityAuthMethod(provider, settings) !== "oauth-personal") {
-    return false;
-  }
-  return !isAntigravityPersonalFanoutAllowed(
+  return isRestrictedPersonalAntigravityConfig(
+    provider.driver,
     settings.providerInstances?.[provider.instanceId]?.config,
+    provider.auth.type,
   );
 }
 
@@ -88,9 +99,5 @@ export function isPersonalAntigravityInstance(
     return isRestrictedPersonalAntigravityProvider(provider, settings);
   }
   const resolvedDriver = driver ?? configured?.driver;
-  if (resolvedDriver !== "antigravity") return false;
-  return (
-    resolveAntigravityAuthMethodFromConfig(configured?.config) === "oauth-personal" &&
-    !isAntigravityPersonalFanoutAllowed(configured?.config)
-  );
+  return isRestrictedPersonalAntigravityConfig(resolvedDriver, configured?.config);
 }

@@ -588,3 +588,39 @@ describe("AntigravitySettings", () => {
     expect(decoded.authMethod).toBe("gemini-api-key");
   });
 });
+
+describe("provider fallback settings", () => {
+  it("defaults providerFallbackEnabled to false and providerFallbackChains to {}", () => {
+    const decoded = decodeServerSettings({});
+    expect(decoded.providerFallbackEnabled).toBe(false);
+    expect(decoded.providerFallbackChains).toEqual({});
+    expect(DEFAULT_SERVER_SETTINGS.providerFallbackEnabled).toBe(false);
+    expect(DEFAULT_SERVER_SETTINGS.providerFallbackChains).toEqual({});
+  });
+
+  it("round-trips providerFallbackEnabled, providerFallbackChains, and billingMode", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const settings = decodeServerSettings({
+      providerFallbackEnabled: true,
+      providerFallbackChains: { [codex]: [claude] },
+      providerInstances: {
+        [codex]: { driver: ProviderDriverKind.make("codex"), billingMode: "subscription" },
+        [claude]: { driver: ProviderDriverKind.make("claudeAgent"), billingMode: "metered" },
+      },
+    });
+    expect(settings.providerFallbackEnabled).toBe(true);
+    expect(settings.providerFallbackChains).toEqual({ [codex]: [claude] });
+    expect(settings.providerInstances[claude]?.billingMode).toBe("metered");
+    expect(encodeServerSettings(settings).providerFallbackChains).toEqual({ [codex]: [claude] });
+    expect(
+      decodeServerSettingsPatch({
+        providerFallbackEnabled: true,
+        providerFallbackChains: { [codex]: [claude] },
+      }),
+    ).toEqual({
+      providerFallbackEnabled: true,
+      providerFallbackChains: { [codex]: [claude] },
+    });
+  });
+});
