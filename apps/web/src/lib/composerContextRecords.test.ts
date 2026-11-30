@@ -138,6 +138,41 @@ describe("composerContextRecords", () => {
     expect(context.records.map((record) => record.kind)).toEqual(["preview-annotation", "file"]);
     expect(context.records[0]).not.toHaveProperty("screenshotContextId");
   });
+
+  it("preserves pin summaries in preview-annotation context records", () => {
+    const record = previewAnnotationContextRecord({
+      ...annotation,
+      pins: [
+        {
+          id: "pin-1",
+          number: 1,
+          text: "Widen button",
+          selectorChain: ["#pay"],
+          tag: "button",
+          elementText: "Pay",
+          ancestor: null,
+          relative: { x: 0.5, y: 0.5 },
+          documentPosition: { x: 0.5, y: 0.5 },
+          rect: { x: 0, y: 0, width: 20, height: 20 },
+          pageKey: "http://localhost/checkout",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          status: "unsent",
+          screenshot: null,
+          element: annotation.elements[0]!.element,
+        },
+      ],
+    });
+    expect(record.pins).toEqual([
+      {
+        number: 1,
+        text: "Widen button",
+        tag: "button",
+        selectorChain: ["#pay"],
+        relative: { x: 0.5, y: 0.5 },
+        pageKey: "http://localhost/checkout",
+      },
+    ]);
+  });
   it.each(["x", "terminal_x"])(
     "preserves canonical terminal IDs across repeated imports: %s",
     (id) => {

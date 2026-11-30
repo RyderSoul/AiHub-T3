@@ -232,7 +232,13 @@ const layerFileSystem = FileSystem.layerNoop({
     }),
 });
 
-const managerLayer = (platform: NodeJS.Platform = "darwin") =>
+const managerLayer = (
+  platform: NodeJS.Platform = "darwin",
+  overrides?: {
+    readonly browserArtifactsDir?: string;
+    readonly fileSystem?: Layer.Layer<FileSystem.FileSystem>;
+  },
+) =>
   PreviewManager.layer.pipe(
     Layer.provideMerge(
       Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
@@ -250,8 +256,21 @@ const managerLayer = (platform: NodeJS.Platform = "darwin") =>
         attachGuest: () => () => {},
       }),
     ),
-    Layer.provideMerge(layerEnvironment),
-    Layer.provideMerge(layerFileSystem),
+    Layer.provideMerge(
+      overrides?.browserArtifactsDir
+        ? Layer.succeed(
+            DesktopEnvironment.DesktopEnvironment,
+            DesktopEnvironment.DesktopEnvironment.of({
+              browserArtifactsDir: overrides.browserArtifactsDir,
+              dirname: "/tmp/t3/desktop",
+              path: {
+                join: (...parts: ReadonlyArray<string>) => parts.join("/"),
+              },
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          )
+        : layerEnvironment,
+    ),
+    Layer.provideMerge(overrides?.fileSystem ?? layerFileSystem),
     Layer.provideMerge(Path.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
@@ -3838,5 +3857,128 @@ describe("PreviewManager", () => {
         expect("cause" in error).toBe(false);
       }),
     ),
+  );
+
+  effectIt.effect("persists preview pins across load, save, and accepted batch actions", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "manager-pins-" });
+      return yield* Effect.gen(function* () {
+        const manager = yield* PreviewManager.PreviewManager;
+        const listeners = new Map<string, (event: unknown, ...args: unknown[]) => void>();
+        const handlers = new Map<string, (event: unknown, request: unknown) => Promise<unknown>>();
+        const guest = {
+          ...makeTestPreviewWebContents(async () => ({
+            toPNG: () => Buffer.from("unused"),
+            toJPEG: () => Buffer.from("unused"),
+            getSize: () => ({ width: 100, height: 100 }),
+          })),
+          getURL: () => "http://localhost:5173/page",
+          isFocused: () => true,
+          once: vi.fn(),
+          ipc: {
+            on: vi.fn((channel: string, listener: (event: unknown, ...args: unknown[]) => void) => {
+              listeners.set(channel, listener);
+            }),
+            off: vi.fn(),
+            removeListener: vi.fn(),
+            handle: vi.fn(
+              (
+                channel: string,
+                handler: (event: unknown, request: unknown) => Promise<unknown>,
+              ) => {
+                handlers.set(channel, handler);
+              },
+            ),
+            removeHandler: vi.fn((channel: string) => {
+              handlers.delete(channel);
+            }),
+          },
+        };
+        fromId.mockReturnValue(guest as never);
+
+        yield* manager.createTab("tab_1");
+        yield* manager.registerWebview("tab_1", 42);
+        yield* manager.setAnnotationSendEnabled("tab_1", true);
+
+        const pick = yield* manager.pickElement("tab_1", undefined, true).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+
+        const pinHandler = handlers.get("preview:pin-request");
+        expect(pinHandler).toBeDefined();
+        const pin = {
+          id: "pin-1",
+          number: 1,
+          text: "Widen button",
+          selectorChain: ["#pay"],
+          tag: "button",
+          elementText: "Pay",
+          ancestor: null,
+          relative: { x: 0.5, y: 0.5 },
+          documentPosition: { x: 0.5, y: 0.5 },
+          rect: { x: 0, y: 0, width: 20, height: 20 },
+          pageKey: "http://localhost/page",
+          createdAt: "2026-11-16T12:00:00Z",
+          status: "unsent" as const,
+          screenshot: null,
+          element: {
+            pageUrl: "http://localhost:5173/page",
+            pageTitle: "Sample",
+            tagName: "BUTTON",
+            selector: "#pay",
+            htmlPreview: '<button id="pay">Pay</button>',
+            componentName: null,
+            source: null,
+            stack: [],
+            styles: "",
+            pickedAt: "2026-11-16T12:00:00Z",
+          },
+        };
+        yield* Effect.promise(() => pinHandler!({}, { action: "save", pins: [pin] }));
+        expect(yield* Effect.promise(() => pinHandler!({}, { action: "load" }))).toEqual([pin]);
+
+        listeners.get("preview:element-picked")?.(
+          {},
+          {
+            id: "batch-1",
+            pageUrl: "http://localhost:5173/page",
+            pageTitle: "Sample",
+            comment: "1. Widen button",
+            elements: [],
+            regions: [],
+            strokes: [],
+            styleChanges: [],
+            screenshot: null,
+            createdAt: "2026-11-16T12:00:00Z",
+            pins: [pin],
+          },
+        );
+        const result = yield* Fiber.join(pick);
+        expect(result?.submission).toBe("send");
+        expect(result?.annotation.pins).toHaveLength(1);
+
+        yield* manager.pinAction("tab_1", "accepted", ["pin-1"]);
+
+        const nextPick = yield* manager
+          .pickElement("tab_1", undefined, true)
+          .pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        const reloaded = (yield* Effect.promise(() =>
+          handlers.get("preview:pin-request")!({}, { action: "load" }),
+        )) as Array<{ status: string; wasSent?: boolean }>;
+        expect(reloaded[0]?.status).toBe("sent");
+        expect(reloaded[0]?.wasSent).toBe(true);
+        yield* manager.cancelPickElement("tab_1");
+        expect(yield* Fiber.join(nextPick)).toBeNull();
+      }).pipe(
+        Effect.provide(
+          managerLayer("darwin", {
+            browserArtifactsDir: `${tempDir}/browser-artifacts`,
+            fileSystem: Layer.succeed(FileSystem.FileSystem, fs),
+          }),
+        ),
+        Effect.scoped,
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -1,6 +1,7 @@
 // @effect-diagnostics globalDate:off globalTimers:off - This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindingMatching";
+import { filterPreviewPins, previewPinKey, previewPinsPayload } from "@t3tools/shared/previewPins";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -15,6 +16,7 @@ import type {
   PreviewAnnotationStrokeTarget,
   PreviewAnnotationStyleChange,
   PreviewAnnotationSubmission,
+  PreviewPin,
 } from "@t3tools/contracts";
 
 import { createAnnotationIdSource } from "./AnnotationIds.ts";
@@ -29,6 +31,7 @@ import {
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
 import { pageWorld } from "./PageWorldBridge.ts";
 import { pickElementAtPoint } from "./PickTarget.ts";
+import { afterPinLayoutSettles, findPinElement, pinSelectorChain, pinText } from "./PinAnchor.ts";
 import { installRecordingCursor } from "./RecordingCursor.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
 import {
@@ -42,6 +45,9 @@ import {
   HUMAN_INPUT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
+  PIN_COMMAND_CHANNEL,
+  PIN_REQUEST_CHANNEL,
+  PIN_STATE_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_POINTER_CHANNEL,
   RECORDING_KEY_CHANNEL,
@@ -1885,6 +1891,509 @@ function startAnnotation(
   };
 }
 
+function annotationCopy(source: string, values: Readonly<Record<string, number>> = {}): string {
+  return source.replace(/\{([A-Za-z0-9_]+)\}/g, (placeholder, key: string) =>
+    Object.hasOwn(values, key) ? String(values[key]) : placeholder,
+  );
+}
+
+function startPinAnnotation(sendEnabled: boolean): void {
+  activeSession?.teardown(false);
+  let disposed = false;
+  let allowed = sendEnabled;
+  const cancelSettle = afterPinLayoutSettles(document, () => {
+    if (!disposed) mountPinAnnotation(allowed);
+  });
+  activeSession = {
+    teardown: (notify) => {
+      disposed = true;
+      cancelSettle();
+      activeSession = null;
+      if (notify) ipcRenderer.send(ELEMENT_PICKED_CHANNEL, null);
+    },
+    applyTheme: () => {},
+    setSendEnabled: (enabled) => {
+      allowed = enabled;
+    },
+    handleOverlayKey: (event) => {
+      if (event.type === "keydown" && event.key === "Escape" && !event.isComposing) {
+        event.preventDefault();
+        activeSession?.teardown(true);
+      }
+    },
+  };
+}
+
+function mountPinAnnotation(initialSendEnabled: boolean): void {
+  const host = document.createElement("div");
+  host.setAttribute(OVERLAY_ATTRIBUTE, "pins");
+  host.style.cssText = `position:fixed;inset:0;z-index:${Z_INDEX_OVERLAY};pointer-events:none`;
+  const shadow = host.attachShadow({ mode: "closed" });
+  applyAnnotationTheme(host, annotationTheme);
+  const style = document.createElement("style");
+  style.textContent = `
+    *{box-sizing:border-box}button,textarea{font:inherit}button{cursor:pointer;border:0;color:inherit}button:disabled{opacity:.5;cursor:default}
+    :host{font:13px -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;color:var(--t3-foreground,#1d1d1f)}
+    .side{pointer-events:auto;position:fixed;right:0;top:0;bottom:0;width:min(320px,42vw);background:var(--t3-background,#fff);border-left:1px solid var(--t3-border,#ddd);padding:16px;display:flex;flex-direction:column;gap:16px;box-shadow:-8px 0 24px #00000008}
+    .head{display:flex;align-items:center;justify-content:space-between;height:20px;font-weight:600}.head button{background:none;font-size:20px}
+    .filters{position:relative;display:flex;border-radius:9px;background:var(--t3-muted,#eee);padding:3px;flex:none}
+    .thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);border-radius:7px;background:var(--t3-background,#fff);box-shadow:0 3px 8px #00000014,0 .5px 1.5px #0000001f;transition:transform 380ms cubic-bezier(.32,.72,0,1)}
+    .filters button{z-index:1;flex:1;background:none;padding:5px 0;font-size:12px}.list{overflow:auto;overscroll-behavior:contain;flex:1}.item{display:grid;grid-template-columns:24px 1fr;gap:10px;padding:14px 0;border-bottom:1px solid var(--t3-border,#eee)}
+    .badge,.pin{background:#0a7cff;color:white;border-radius:12px 12px 12px 3px;width:24px;height:24px;display:grid;place-items:center;font-size:11px;font-weight:600}.pin{position:fixed;pointer-events:auto;box-shadow:0 2px 5px #0003,0 0 0 2px white;z-index:2}.fixed{background:#34a853}
+    .copy{background:none;text-align:left;padding:0;line-height:1.6;overflow-wrap:anywhere}.meta{font-size:11px;color:var(--t3-muted-foreground,#999);margin-top:6px}.element{background:var(--t3-muted,#eee);border-radius:5px;padding:2px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:235px;display:block;font-size:11px;color:var(--t3-muted-foreground,#888)}
+    .resolve{background:none;font-size:11px;padding:5px 0;color:var(--t3-muted-foreground,#888)}.send{height:32px;border-radius:16px;background:var(--t3-foreground,#1c1c1e);color:var(--t3-background,#fff);transition:width 400ms cubic-bezier(.32,.72,0,1)}
+    .hover{position:fixed;border:1.5px solid #0a7cff;background:#0a7cff0d;border-radius:3px;display:none}.label{position:fixed;background:#0a7cff;color:white;padding:3px 7px;border-radius:5px;max-width:280px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:11px;display:none}
+    .editor{position:fixed;pointer-events:auto;width:280px;padding:12px;background:var(--t3-background,#fff);border-radius:16px;box-shadow:0 8px 24px #00000029;display:none;z-index:3}.editor textarea{display:block;width:100%;min-height:66px;resize:vertical;background:none;border:0;outline:none;color:inherit;margin:8px 0}.actions{display:flex;gap:12px;justify-content:flex-end;align-items:center}.actions button{border-radius:15px;padding:6px 12px}.add{background:#0a7cff;color:white}.hint{font-size:11px;color:var(--t3-muted-foreground,#888)}.error{font-size:12px;color:#d33}.missing{font-size:12px;color:var(--t3-muted-foreground,#888);margin:14px 0 0}
+    @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+  `;
+  shadow.append(style);
+  const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text = "") => {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    return el;
+  };
+  const side = make("aside", "side");
+  side.setAttribute("aria-label", annotationCopy("All annotations"));
+  const head = make("div", "head");
+  const title = make("strong", "", annotationCopy("All annotations"));
+  const close = make("button", "");
+  close.innerHTML =
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  close.setAttribute("aria-label", annotationCopy("Close annotations"));
+  head.append(title, close);
+  const filters = make("div", "filters");
+  filters.setAttribute("role", "group");
+  filters.setAttribute("aria-label", annotationCopy("Filter annotations"));
+  const thumb = make("span", "thumb");
+  filters.append(thumb);
+  const list = make("div", "list");
+  const error = make("p", "error");
+  error.setAttribute("role", "status");
+  const send = make("button", "send", annotationCopy("Send to assistant ({count})", { count: 0 }));
+  side.append(head, filters, list, error, send);
+  const hover = make("div", "hover"),
+    label = make("div", "label");
+  const editor = make("div", "editor"),
+    summary = make("span", "element"),
+    input = make("textarea", "");
+  input.placeholder = annotationCopy("Describe what to change…");
+  input.setAttribute("aria-label", annotationCopy("Annotation text"));
+  input.maxLength = 2000;
+  const actions = make("div", "actions"),
+    hint = make("span", "hint", annotationCopy("Enter to add")),
+    cancel = make("button", "", annotationCopy("Cancel")),
+    add = make("button", "add", annotationCopy("Add"));
+  actions.append(hint, cancel, add);
+  editor.append(summary, input, actions);
+  shadow.append(hover, label, editor, side);
+  let pins: PreviewPin[] = [],
+    filter: "all" | "pending" | "fixed" = "all",
+    closed = false,
+    busy = false,
+    allowed = initialSendEnabled;
+  let selected: { element: Element; x: number; y: number } | null = null;
+  const pinNodes = new Map<string, HTMLButtonElement>();
+  const anchors = new Map<string, Element | null>();
+  const report = (cause: unknown) => {
+    error.textContent = cause instanceof Error ? cause.message : String(cause);
+  };
+  const persist = async (next: PreviewPin[]) => {
+    await ipcRenderer.invoke(PIN_REQUEST_CHANNEL, { action: "save", pins: next });
+    if (!closed) {
+      pins = next;
+      render();
+    }
+  };
+  const position = () => {
+    for (const pin of pins) {
+      let element = anchors.get(pin.id);
+      if (!element?.isConnected) {
+        element = findPinElement(pin);
+        anchors.set(pin.id, element);
+      }
+      const node = pinNodes.get(pin.id);
+      if (!node) continue;
+      if (!element) {
+        node.hidden = true;
+        continue;
+      }
+      const rect = element.getBoundingClientRect();
+      node.hidden = !rect.width || !rect.height;
+      node.style.left = `${rect.x + rect.width * pin.relative.x - 12}px`;
+      node.style.top = `${rect.y + rect.height * pin.relative.y - 12}px`;
+    }
+  };
+  const focusPin = (pin: PreviewPin) => {
+    const target = anchors.get(pin.id) ?? findPinElement(pin);
+    target?.scrollIntoView({
+      block: "center",
+      inline: "nearest",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+    const node = pinNodes.get(pin.id);
+    if (node && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      node.animate(
+        [{ transform: "scale(1)" }, { transform: "scale(1.25)" }, { transform: "scale(1)" }],
+        { duration: 480 },
+      );
+    }
+  };
+  function render() {
+    side.setAttribute("aria-label", annotationCopy("All annotations"));
+    close.setAttribute("aria-label", annotationCopy("Close annotations"));
+    filters.setAttribute("aria-label", annotationCopy("Filter annotations"));
+    input.placeholder = annotationCopy("Describe what to change…");
+    input.setAttribute("aria-label", annotationCopy("Annotation text"));
+    hint.textContent = annotationCopy("Enter to add");
+    cancel.textContent = annotationCopy("Cancel");
+    add.textContent = annotationCopy("Add");
+    if (closed) return;
+    list.replaceChildren();
+    for (const node of pinNodes.values()) node.remove();
+    pinNodes.clear();
+    anchors.clear();
+    title.textContent = annotationCopy("All annotations {count}", { count: pins.length });
+    const count = pins.filter((p) => p.status === "unsent").length;
+    send.textContent = busy
+      ? annotationCopy("Sending…")
+      : annotationCopy("Send to assistant ({count})", { count });
+    send.disabled = busy || !allowed || !count;
+    ipcRenderer.send(PIN_STATE_CHANNEL, count);
+    const visible = filterPreviewPins(pins, filter);
+    const missing: PreviewPin[] = [],
+      located: PreviewPin[] = [];
+    for (const pin of pins) {
+      const element = findPinElement(pin);
+      anchors.set(pin.id, element);
+      if (visible.includes(pin)) (element ? located : missing).push(pin);
+      if (!element || !visible.includes(pin)) continue;
+      const node = make(
+        "button",
+        "pin" + (pin.status === "fixed" ? " fixed" : ""),
+        String(pin.number),
+      );
+      node.setAttribute(
+        "aria-label",
+        annotationCopy("Annotation {number}", { number: pin.number }),
+      );
+      node.onclick = () => {
+        const row = list.querySelector(`[data-pin-id="${pin.id}"]`);
+        row?.scrollIntoView({ block: "nearest" });
+        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          row?.animate([{ background: "#0a7cff22" }, { background: "transparent" }], {
+            duration: 650,
+          });
+        }
+      };
+      shadow.append(node);
+      pinNodes.set(pin.id, node);
+    }
+    const row = (pin: PreviewPin) => {
+      const item = make("div", "item");
+      item.dataset.pinId = pin.id;
+      const badge = make(
+        "button",
+        "badge" + (pin.status === "fixed" ? " fixed" : ""),
+        String(pin.number),
+      );
+      badge.onclick = () => focusPin(pin);
+      const body = make("div", ""),
+        copy = make("button", "copy", pin.text);
+      copy.onclick = () => focusPin(pin);
+      const element = make("span", "element", `${pin.tag} · ${pin.elementText}`);
+      element.title = pin.selectorChain.join("\n");
+      const meta = make(
+        "div",
+        "meta",
+        `${new Date(pin.createdAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · ${pin.status === "unsent" ? annotationCopy("Unsent") : pin.status === "sent" ? annotationCopy("Sent") : annotationCopy("Fixed")}`,
+      );
+      const fixed = make(
+        "button",
+        "resolve",
+        pin.status === "fixed" ? annotationCopy("Reopen") : annotationCopy("Mark as fixed"),
+      );
+      fixed.setAttribute("aria-pressed", String(pin.status === "fixed"));
+      fixed.onclick = () => {
+        if (!busy) {
+          void persist(
+            pins.map((p) =>
+              p.id === pin.id
+                ? { ...p, status: p.status === "fixed" ? (p.wasSent ? "sent" : "unsent") : "fixed" }
+                : p,
+            ),
+          ).catch(report);
+        }
+      };
+      body.append(copy, element, meta, fixed);
+      item.append(badge, body);
+      list.append(item);
+    };
+    located.forEach(row);
+    if (missing.length) {
+      list.append(make("h3", "missing", annotationCopy("Location not found")));
+      missing.forEach(row);
+    }
+    if (!visible.length) {
+      list.append(
+        make(
+          "p",
+          "hint",
+          pins.length
+            ? annotationCopy("No matching annotations")
+            : annotationCopy("Click an element to annotate it"),
+        ),
+      );
+    }
+    position();
+  }
+  (
+    [
+      ["all", annotationCopy("All")],
+      ["pending", annotationCopy("Open")],
+      ["fixed", annotationCopy("Fixed")],
+    ] as const
+  ).forEach(([value, text], index) => {
+    const button = make("button", "", text);
+    button.setAttribute("aria-pressed", String(filter === value));
+    button.onclick = () => {
+      filter = value;
+      thumb.style.transform = `translateX(${index * 100}%)`;
+      for (const node of filters.querySelectorAll("button")) {
+        node.setAttribute("aria-pressed", String(node === button));
+      }
+      render();
+    };
+    filters.append(button);
+  });
+  const dismissEditor = () => {
+    selected = null;
+    editor.style.display = "none";
+    input.value = "";
+  };
+  const save = async () => {
+    if (!selected || busy || !input.value.trim()) return;
+    busy = true;
+    add.disabled = true;
+    const target = selected,
+      text = input.value.trim();
+    try {
+      const rect = target.element.getBoundingClientRect(),
+        chain = pinSelectorChain(target.element),
+        element = await captureElement(target.element);
+      if (closed) return;
+      const key = previewPinKey(location.href),
+        createdAt = new Date().toISOString();
+      const parent = target.element.parentElement?.closest("[id],[data-testid]");
+      const pin: PreviewPin = {
+        id: nextId("pin"),
+        number: Math.max(0, ...pins.map((p) => p.number)) + 1,
+        text,
+        selectorChain: chain,
+        tag: target.element.localName,
+        elementText: pinText(target.element),
+        ancestor: parent?.id
+          ? `#${CSS.escape(parent.id)}`
+          : parent?.getAttribute("data-testid")
+            ? `[data-testid=${JSON.stringify(parent.getAttribute("data-testid"))}]`
+            : null,
+        relative: {
+          x: Math.max(0, Math.min(1, (target.x - rect.x) / Math.max(1, rect.width))),
+          y: Math.max(0, Math.min(1, (target.y - rect.y) / Math.max(1, rect.height))),
+        },
+        documentPosition: {
+          x: (target.x + scrollX) / Math.max(1, document.documentElement.scrollWidth),
+          y: (target.y + scrollY) / Math.max(1, document.documentElement.scrollHeight),
+        },
+        rect: rectFromDomRect(rect),
+        pageKey: key,
+        createdAt,
+        status: "unsent",
+        element: { ...element, selector: chain[0] ?? element.selector },
+        screenshot: null,
+      };
+      host.style.visibility = "hidden";
+      let screenshot: PreviewPin["screenshot"] = null;
+      try {
+        screenshot = await ipcRenderer.invoke(PIN_REQUEST_CHANNEL, {
+          action: "capture",
+          rect: {
+            x: Math.max(0, target.x - 160),
+            y: Math.max(0, target.y - 110),
+            width: 320,
+            height: 220,
+          },
+          ratio: devicePixelRatio,
+        });
+      } catch {
+        error.textContent = annotationCopy("The screenshot failed. Your annotation text is saved.");
+      } finally {
+        host.style.visibility = "";
+      }
+      if (closed) return;
+      await persist([...pins, { ...pin, screenshot }]);
+      dismissEditor();
+    } catch (cause) {
+      report(cause);
+    } finally {
+      busy = false;
+      add.disabled = false;
+      render();
+    }
+  };
+  const submit = () => {
+    if (busy || !allowed || !pins.some((p) => p.status === "unsent")) return;
+    busy = true;
+    render();
+    ipcRenderer.send(
+      ELEMENT_PICKED_CHANNEL,
+      previewPinsPayload(
+        pins,
+        nextId("pin"),
+        location.href,
+        document.title,
+        new Date().toISOString(),
+      ),
+      null,
+      "send",
+      devicePixelRatio,
+    );
+  };
+  const onCommand = (_event: unknown, action: unknown) => {
+    if (action === "send") submit();
+    else if (action === "close") closeWithMotion();
+  };
+  const key = (event: KeyboardEvent) => {
+    if (event.type !== "keydown" || event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (selected) dismissEditor();
+      else closeWithMotion();
+    } else if (shadow.activeElement === input && event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void save();
+    } else if (
+      !shadow.activeElement?.matches("input,textarea") &&
+      event.key.toLowerCase() === "c" &&
+      !event.metaKey &&
+      !event.ctrlKey
+    ) {
+      event.preventDefault();
+      closeWithMotion();
+    }
+  };
+  const pointerMove = (event: PointerEvent) => {
+    if (selected || event.target === host || !(event.target instanceof Element)) {
+      hover.style.display = label.style.display = "none";
+      return;
+    }
+    const rect = event.target.getBoundingClientRect();
+    positionBox(hover, rectFromDomRect(rect));
+    label.textContent = `${event.target.localName} · ${pinText(event.target)}`;
+    label.style.display = "block";
+    label.style.left = `${Math.max(4, rect.x)}px`;
+    label.style.top = `${Math.max(4, rect.y - 24)}px`;
+  };
+  const click = (event: MouseEvent) => {
+    if (event.target === host || !(event.target instanceof Element)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (busy) return;
+    selected = { element: event.target, x: event.clientX, y: event.clientY };
+    summary.textContent = `${event.target.localName} · ${pinText(event.target)}`;
+    editor.style.left = `${Math.max(4, Math.min(event.clientX + 12, innerWidth - side.offsetWidth - 284))}px`;
+    editor.style.top = `${Math.max(4, Math.min(event.clientY + 12, innerHeight - 160))}px`;
+    editor.style.display = "block";
+    input.focus();
+  };
+  const preventPage = (event: PointerEvent) => {
+    if (event.target !== host) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  };
+  const isolate = (event: Event) => event.stopPropagation();
+  const resize = new ResizeObserver(position);
+  function teardown(notify: boolean) {
+    if (closed) return;
+    closed = true;
+    resize.disconnect();
+    window.removeEventListener("pointermove", pointerMove, true);
+    window.removeEventListener("pointerdown", preventPage, true);
+    window.removeEventListener("click", click, true);
+    window.removeEventListener("keydown", key, true);
+    window.removeEventListener("scroll", position, true);
+    window.removeEventListener("resize", position);
+    ipcRenderer.off(PIN_COMMAND_CHANNEL, onCommand);
+    for (const event of PAGE_ISOLATED_EVENTS) host.removeEventListener(event, isolate);
+    host.remove();
+    activeSession = null;
+    if (notify) ipcRenderer.send(ELEMENT_PICKED_CHANNEL, null);
+  }
+  const closeWithMotion = () => {
+    if (closed) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      teardown(true);
+      return;
+    }
+    busy = true;
+    side
+      .animate([{ transform: "translateX(0)" }, { transform: "translateX(calc(100% + 20px))" }], {
+        duration: 480,
+        easing: "cubic-bezier(.32,.72,0,1)",
+        fill: "forwards",
+      })
+      .finished.then(
+        () => teardown(true),
+        () => teardown(true),
+      );
+  };
+  close.onclick = closeWithMotion;
+  cancel.onclick = dismissEditor;
+  add.onclick = () => void save();
+  send.onclick = submit;
+  window.addEventListener("pointermove", pointerMove, true);
+  window.addEventListener("pointerdown", preventPage, true);
+  window.addEventListener("click", click, true);
+  window.addEventListener("keydown", key, true);
+  window.addEventListener("scroll", position, { capture: true, passive: true });
+  window.addEventListener("resize", position);
+  for (const event of PAGE_ISOLATED_EVENTS) host.addEventListener(event, isolate);
+  ipcRenderer.on(PIN_COMMAND_CHANNEL, onCommand);
+  document.documentElement.append(host);
+  if (document.body) resize.observe(document.body);
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    side.animate([{ transform: "translateX(100%)" }, { transform: "translateX(0)" }], {
+      duration: 480,
+      easing: "cubic-bezier(.32,.72,0,1)",
+    });
+  }
+  activeSession = {
+    teardown,
+    applyTheme: (theme) => {
+      applyAnnotationTheme(host, theme);
+      render();
+    },
+    setSendEnabled: (value) => {
+      allowed = value;
+      render();
+    },
+    handleOverlayKey: key,
+  };
+  void ipcRenderer
+    .invoke(PIN_REQUEST_CHANNEL, { action: "load" })
+    .then((value: PreviewPin[]) => {
+      if (!closed) {
+        if (!Array.isArray(value)) throw new Error(annotationCopy("Invalid annotation records"));
+        pins = value;
+        render();
+      }
+    })
+    .catch(report);
+}
+
 ipcRenderer.on(
   START_PICK_CHANNEL,
   (
@@ -1892,9 +2401,11 @@ ipcRenderer.on(
     theme: DesktopPreviewAnnotationTheme | undefined,
     sendEnabled?: boolean,
     voice?: DesktopPreviewAnnotationVoiceConfig,
+    pins?: boolean,
   ) => {
     if (theme) annotationTheme = theme;
-    startAnnotation(sendEnabled === true, voice);
+    if (pins) startPinAnnotation(sendEnabled === true);
+    else startAnnotation(sendEnabled === true, voice);
   },
 );
 ipcRenderer.on(ANNOTATION_SEND_ENABLED_CHANNEL, (_event, enabled: boolean) => {

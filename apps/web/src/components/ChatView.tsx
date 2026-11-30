@@ -1,6 +1,8 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
+import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
+import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -3237,11 +3239,46 @@ export default function ChatView(props: ChatViewProps) {
   };
   const onWorktreeSetupWorkLocallyStable = useStableCallback(onWorktreeSetupWorkLocally);
   const onComposerSendStable = useStableCallback(onSend);
-  const sendPreviewAnnotation = (
+  const sendPreviewAnnotation = async (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
   ) => {
-    void onSend(undefined, "auto", "foreground", { annotation, image });
+    const images: ComposerImageAttachment[] = [];
+    for (const pin of annotation.pins ?? []) {
+      if (!pin.screenshot) continue;
+      const captured = capturePreviewAnnotationScreenshot({
+        ...annotation,
+        id: pin.id,
+        screenshot: pin.screenshot,
+      });
+      if (captured.status !== "captured") {
+        throw new Error(
+          gt("Couldn’t read the screenshot for annotation {number}. Add it again.", {
+            number: String(pin.number),
+          }),
+        );
+      }
+      await readComposerImageBytes(captured.file);
+      images.push({
+        type: "image",
+        id: pin.id,
+        name: gt("annotation-{number}.png", { number: String(pin.number) }),
+        mimeType: captured.file.type,
+        sizeBytes: captured.file.size,
+        previewUrl: pin.screenshot.dataUrl,
+        file: captured.file,
+      });
+    }
+    let accepted = false;
+    await onSend(undefined, "auto", "foreground", {
+      annotation,
+      image,
+      images,
+      onAccepted: () => {
+        accepted = true;
+      },
+    });
+    return accepted;
   };
   const sendPreviewAnnotationStable = useStableCallback(sendPreviewAnnotation);
   const onComposerResumeStable = useStableCallback(onResume);
