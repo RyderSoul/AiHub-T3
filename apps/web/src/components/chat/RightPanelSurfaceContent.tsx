@@ -82,7 +82,7 @@ export function RightPanelSurfaceContent(props: {
   readonly onSendAnnotation: (
     annotation: PreviewAnnotationPayload,
     image: ComposerImageAttachment | null,
-  ) => void;
+  ) => void | boolean | Promise<void | boolean>;
   readonly onCloseSurface: (surface: RightPanelSurface) => void;
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;

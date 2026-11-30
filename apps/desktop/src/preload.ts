@@ -494,8 +494,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       update: (state) =>
         ipcRenderer.invoke(IpcChannels.PREVIEW_ANNOTATION_VOICE_STATE_CHANNEL, state),
     },
-    pickElement: (tabId, voice) =>
-      ipcRenderer.invoke(IpcChannels.PREVIEW_PICK_ELEMENT_CHANNEL, { tabId, voice }),
+    pinAction: (tabId, action, ids) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_PIN_ACTION_CHANNEL, { tabId, action, ids }),
+    onPinState: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, tabId: string, count: number) =>
+        listener(tabId, count);
+      ipcRenderer.on(IpcChannels.PREVIEW_PIN_STATE_CHANNEL, wrapped);
+      return () => ipcRenderer.removeListener(IpcChannels.PREVIEW_PIN_STATE_CHANNEL, wrapped);
+    },
+    pickElement: (tabId, voice, pins) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_PICK_ELEMENT_CHANNEL, { tabId, voice, pins }),
     cancelPickElement: (tabId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_CANCEL_PICK_ELEMENT_CHANNEL, { tabId }),
     captureScreenshot: (tabId) =>

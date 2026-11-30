@@ -1,11 +1,18 @@
 import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+import {
+  ELEMENT_PICKED_CHANNEL,
+  PIN_COMMAND_CHANNEL,
+  PIN_REQUEST_CHANNEL,
+  PIN_STATE_CHANNEL,
+  START_PICK_CHANNEL,
+} from "./GuestProtocol.ts";
 import "./PickPreload.ts";
 
 const ipcListeners = vi.hoisted(() => new Map<string, Array<(...args: unknown[]) => void>>());
 const ipcSend = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+const ipcInvoke = vi.hoisted(() => vi.fn(async (): Promise<unknown> => undefined));
 const pageElementContext = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
 
 vi.mock("electron", () => ({
@@ -13,11 +20,16 @@ vi.mock("electron", () => ({
     on: (channel: string, listener: (...args: unknown[]) => void) => {
       ipcListeners.set(channel, [...(ipcListeners.get(channel) ?? []), listener]);
     },
-    off: () => {},
+    off: (channel: string, listener: (...args: unknown[]) => void) => {
+      ipcListeners.set(
+        channel,
+        (ipcListeners.get(channel) ?? []).filter((entry) => entry !== listener),
+      );
+    },
     send: (...args: unknown[]) => {
       ipcSend.calls.push(args);
     },
-    invoke: async () => undefined,
+    invoke: (...args: unknown[]) => ipcInvoke(...(args as [])),
   },
 }));
 
@@ -222,4 +234,83 @@ it("drops a straddling surrogate pair when falling back to outerHTML preview", a
   card.textContent = `${"a".repeat(494)}🚀tail`;
   expect(card.outerHTML.charCodeAt(499)).toBe(0xd83d);
   expect((await pickAndAttach(card))?.htmlPreview).toBe(card.outerHTML.slice(0, 499));
+});
+
+it("creates, persists, toggles, and sends preview pin annotations", async () => {
+  vi.useFakeTimers();
+  try {
+    ipcSend.calls.length = 0;
+    ipcInvoke.mockReset();
+    let storedPins: unknown[] = [];
+    ipcInvoke.mockImplementation(async (_channel?: unknown, request?: unknown) => {
+      const req = request as { action?: string; pins?: unknown[] } | undefined;
+      if (req?.action === "load") return storedPins;
+      if (req?.action === "save") {
+        storedPins = req.pins ?? [];
+        return null;
+      }
+      if (req?.action === "capture") return null;
+      return undefined;
+    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    window.matchMedia ??= (() => ({ matches: true }) as MediaQueryList) as typeof window.matchMedia;
+    Element.prototype.scrollIntoView ??= () => {};
+    using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
+
+    const button = document.body.appendChild(document.createElement("button"));
+    button.id = "checkout-pay";
+    button.textContent = "Pay";
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 20, 120, 40));
+
+    for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) {
+      listener({}, undefined, true, undefined, true);
+    }
+    await vi.advanceTimersByTimeAsync(500);
+
+    const shadowRoot = attachShadow.mock.results.at(-1)?.value;
+    if (!(shadowRoot instanceof ShadowRoot)) throw new Error("pin overlay did not start");
+
+    button.dispatchEvent(
+      new MouseEvent("click", { clientX: 50, clientY: 35, bubbles: true, cancelable: true }),
+    );
+    const textarea = shadowRoot.querySelector("textarea");
+    const addButton = Array.from(shadowRoot.querySelectorAll("button")).find(
+      (entry) => entry.textContent === "Add",
+    );
+    if (!textarea || !addButton) throw new Error("pin editor controls not found");
+    textarea.value = "Widen button";
+    addButton.click();
+
+    await vi.waitFor(() => expect(storedPins).toHaveLength(1));
+    expect(ipcInvoke).toHaveBeenCalledWith(
+      PIN_REQUEST_CHANNEL,
+      expect.objectContaining({ action: "save" }),
+    );
+    expect(ipcSend.calls).toContainEqual([PIN_STATE_CHANNEL, 1]);
+
+    for (const listener of ipcListeners.get(PIN_COMMAND_CHANNEL) ?? []) {
+      listener({}, "send");
+    }
+    await vi.waitFor(() =>
+      expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
+    );
+    const pickedCall = ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL);
+    const payload = pickedCall?.[1] as PreviewAnnotationPayload;
+    expect(payload.pins).toHaveLength(1);
+    expect(payload.pins?.[0]?.text).toBe("Widen button");
+    expect(payload.comment).toContain("1. Widen button");
+
+    for (const listener of ipcListeners.get(PIN_COMMAND_CHANNEL) ?? []) {
+      listener({}, "close");
+    }
+    expect(shadowRoot.host.isConnected).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

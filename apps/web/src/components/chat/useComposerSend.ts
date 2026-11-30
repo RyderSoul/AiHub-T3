@@ -428,6 +428,8 @@ export function useComposerSend(input: ComposerSendInput) {
     directAnnotation?: {
       annotation: PreviewAnnotationPayload;
       image: ComposerImageAttachment | null;
+      images?: readonly ComposerImageAttachment[];
+      onAccepted?: () => void;
     },
     detachedOverride?: {
       readonly prompt: string;
@@ -1262,8 +1264,12 @@ export function useComposerSend(input: ComposerSendInput) {
       // A direct annotation send writes its image and reference into the draft as it sends,
       // so the live draft may still lack them; anything else differing is a real edit.
       const annotationImageId = directAnnotation?.image?.id;
+      const directImageIds = new Set([
+        ...(directAnnotation?.images?.map((image) => image.id) ?? []),
+        annotationImageId,
+      ]);
       const attachmentIdsBeforeAnnotation = attachmentIdsAtSend.filter(
-        (id) => id !== annotationImageId,
+        (id) => !directImageIds.has(id),
       );
       const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
         left.length === right.length && left.every((id, index) => id === right[index]);
@@ -1283,7 +1289,7 @@ export function useComposerSend(input: ComposerSendInput) {
         const promptUnchanged = livePrompt === promptAtSend || livePrompt === promptForSend;
         const attachmentsUnchanged =
           sameIds(attachmentIds, attachmentIdsAtSend) ||
-          (annotationImageId !== undefined &&
+          ((annotationImageId !== undefined || Boolean(directAnnotation?.images?.length)) &&
             sameIds(attachmentIds, attachmentIdsBeforeAnnotation));
         // The reply is not in the prompt, so cancelling or changing it is checked on its own.
         const liveReply = liveDraft?.replyTo ?? null;
@@ -1631,6 +1637,7 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        directAnnotation?.onAccepted?.();
         if (checkoutPullRequestUrl) {
           linkCheckoutPullRequest(
             scopeThreadRef(environmentId, threadIdForSend),

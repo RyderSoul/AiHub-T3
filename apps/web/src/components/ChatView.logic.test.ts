@@ -1219,6 +1219,66 @@ describe("mergeDirectPreviewAnnotation", () => {
     expect(result.images).toEqual([]);
     expect(result.previewAnnotations[0]?.screenshot).toBeNull();
   });
+
+  it("attaches pin screenshots, strips embedded data URLs, and rejects over-limit pin batches", () => {
+    const pinScreenshot = {
+      dataUrl: "data:image/png;base64,PIN1",
+      width: 320,
+      height: 220,
+      cropRect: { x: 0, y: 0, width: 320, height: 220 },
+    };
+    const pinAnnotation = {
+      ...annotation("pin-batch"),
+      screenshot: null,
+      pins: [
+        {
+          id: "pin-1",
+          number: 1,
+          text: "Widen button",
+          selectorChain: ["#pay"],
+          tag: "button",
+          elementText: "Pay",
+          ancestor: null,
+          relative: { x: 0.5, y: 0.5 },
+          documentPosition: { x: 0.5, y: 0.5 },
+          rect: { x: 0, y: 0, width: 20, height: 20 },
+          pageKey: "http://localhost:5173/",
+          createdAt: "2026-10-16T00:00:00.000Z",
+          status: "unsent" as const,
+          screenshot: pinScreenshot,
+          element: {
+            pageUrl: "http://localhost:5173/",
+            pageTitle: null,
+            tagName: "BUTTON",
+            selector: "#pay",
+            htmlPreview: '<button id="pay">Pay</button>',
+            componentName: null,
+            source: null,
+            stack: [],
+            styles: "",
+            pickedAt: "2026-10-16T00:00:00.000Z",
+          },
+        },
+      ],
+    };
+    const merged = mergeDirectPreviewAnnotation({
+      images: [],
+      fileCount: 0,
+      previewAnnotations: [],
+      direct: { annotation: pinAnnotation, image: null, images: [image("pin-1")] },
+    });
+    expect(merged.images.map((entry) => entry.id)).toEqual(["pin-1"]);
+    expect(merged.previewAnnotations[0]?.pins?.[0]?.screenshot?.dataUrl).toBe("");
+
+    expect(() =>
+      mergeDirectPreviewAnnotation({
+        images: [],
+        fileCount: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        previewAnnotations: [],
+        direct: { annotation: pinAnnotation, image: null, images: [image("pin-1")] },
+      }),
+    ).toThrow(/attachment limit/i);
+  });
 });
 
 describe("snapshotComposerSend", () => {
