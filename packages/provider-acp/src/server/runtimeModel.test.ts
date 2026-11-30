@@ -7,6 +7,7 @@ import {
   applyAcpAgentTerminalUpdate,
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
+  extractAcpModelContextWindow,
   extractMcpToolCallIdentity,
   makeAcpUnreadToolCalls,
   MAX_UNREAD_TOOL_CALLS,
@@ -14,6 +15,7 @@ import {
   parsePermissionRequest,
   parseSessionModeState,
   parseSessionUpdateEvent,
+  resolveAcpSessionModelId,
   sessionModelStateFromInitialize,
   sessionUpdateCountsAsLoadReplayActivity,
   sessionUpdateIsReplay,
@@ -2036,5 +2038,68 @@ describe("embeddedTerminalIdsFromSessionUpdate", () => {
         },
       }),
     ).toBeUndefined();
+  });
+});
+
+describe("extractAcpModelContextWindow", () => {
+  it("prefers model metadata context window fields and ignores generic output maxTokens", () => {
+    const session = {
+      initializeResult: {
+        protocolVersion: 1,
+        _meta: { contextWindow: 128_000 },
+      } satisfies EffectAcpSchema.InitializeResponse,
+      sessionSetupResult: {
+        sessionId: "session-1",
+        models: {
+          currentModelId: "gemini-3-pro",
+          availableModels: [
+            {
+              modelId: "gemini-3-pro",
+              name: "Gemini 3 Pro",
+              _meta: { maxTokens: 8_192, contextWindow: 1_000_000 },
+            },
+            {
+              modelId: "output-only-meta",
+              name: "Output Only",
+              _meta: { maxTokens: 16_384 },
+            },
+          ],
+        },
+        _meta: { limits: { context: 512_000 } },
+      },
+    };
+
+    expect(extractAcpModelContextWindow("gemini-3-pro", session)).toBe(1_000_000);
+    expect(extractAcpModelContextWindow(undefined, session)).toBe(1_000_000);
+    expect(extractAcpModelContextWindow("output-only-meta", session)).toBe(512_000);
+    expect(resolveAcpSessionModelId(session.sessionSetupResult, session.initializeResult)).toBe(
+      "gemini-3-pro",
+    );
+  });
+
+  it("reads context window from configOptions model metadata when models list omits it", () => {
+    const session = {
+      sessionSetupResult: {
+        sessionId: "session-2",
+        configOptions: [
+          {
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select" as const,
+            currentValue: "custom-model",
+            options: [
+              {
+                value: "custom-model",
+                name: "Custom Model",
+                _meta: { limits: { input: 256_000 } },
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    expect(extractAcpModelContextWindow(undefined, session)).toBe(256_000);
   });
 });

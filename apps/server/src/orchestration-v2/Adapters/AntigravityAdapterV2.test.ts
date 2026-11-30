@@ -52,6 +52,7 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import {
   type AntigravityAdapterV2Options,
   type AntigravityAdapterV2RuntimeInput,
+  antigravityModelContextWindow,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapterV2,
 } from "./AntigravityAdapterV2.ts";
@@ -3498,5 +3499,344 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
         ["Create b.txt", "running"],
       ]);
     }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 context window reporting", () => {
+  it("resolves ACP metadata context windows first and falls back to Gemini/Antigravity defaults", () => {
+    const instanceId = ProviderInstanceId.make("antigravity-window-test");
+    const emptySession = {
+      sessionId: "mock-session-1",
+      initializeResult: { protocolVersion: 1 },
+      sessionSetupResult: { sessionId: "mock-session-1" },
+      modelConfigId: undefined,
+    } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult;
+
+    const reportedSession = {
+      sessionId: "mock-session-1",
+      initializeResult: { protocolVersion: 1 },
+      sessionSetupResult: {
+        sessionId: "mock-session-1",
+        models: {
+          currentModelId: "gemini-3-pro",
+          availableModels: [
+            {
+              modelId: "gemini-3-pro",
+              name: "Gemini 3 Pro",
+              _meta: { contextWindow: 1_500_000 },
+            },
+          ],
+        },
+      },
+      modelConfigId: undefined,
+    } satisfies AcpSessionRuntime.AcpSessionRuntimeStartResult;
+
+    assert.equal(
+      antigravityModelContextWindow(
+        { instanceId, model: "gemini-3-pro" },
+        reportedSession,
+        instanceId,
+      ),
+      1_500_000,
+    );
+    assert.equal(
+      antigravityModelContextWindow(
+        { instanceId, model: "antigravity-default" },
+        emptySession,
+        instanceId,
+      ),
+      1_000_000,
+    );
+    assert.equal(
+      antigravityModelContextWindow(
+        { instanceId, model: "gemini-4-carbon" },
+        emptySession,
+        instanceId,
+      ),
+      1_000_000,
+    );
+    assert.equal(
+      antigravityModelContextWindow(
+        { instanceId, model: "gemini-1.5-pro" },
+        emptySession,
+        instanceId,
+      ),
+      2_000_000,
+    );
+    assert.equal(
+      antigravityModelContextWindow(
+        { instanceId, model: "claude-opus-4-6-thinking" },
+        emptySession,
+        instanceId,
+      ),
+      200_000,
+    );
+    assert.equal(
+      antigravityModelContextWindow(
+        { instanceId, model: "claude-sonnet-4-6[1m]" },
+        emptySession,
+        instanceId,
+      ),
+      1_000_000,
+    );
+    assert.equal(
+      antigravityModelContextWindow(
+        { instanceId, model: "gpt-oss-120b-medium" },
+        emptySession,
+        instanceId,
+      ),
+      128_000,
+    );
+    assert.isUndefined(
+      antigravityModelContextWindow(
+        { instanceId: ProviderInstanceId.make("other-provider"), model: "gemini-3-pro" },
+        emptySession,
+        instanceId,
+      ),
+    );
+  });
+
+  it.effect(
+    "enriches Antigravity usage_update without size and prompt usage into contextUsage and turn tokenUsage",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let turnIndex = 0;
+        const instanceId = ProviderInstanceId.make("antigravity-context-test");
+        const threadId = ThreadId.make("thread-antigravity-context");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () =>
+                  Effect.gen(function* () {
+                    turnIndex += 1;
+                    const send = (update: EffectAcpSchema.SessionUpdate) =>
+                      sessionUpdate === undefined
+                        ? Effect.die("the adapter must handle session updates")
+                        : sessionUpdate(
+                            normalizeAntigravitySessionUpdate({
+                              sessionId: "mock-session-1",
+                              update,
+                            }),
+                          );
+                    if (turnIndex === 1) {
+                      yield* send({
+                        sessionUpdate: "usage_update",
+                        used: 18_500,
+                        size: 0,
+                      });
+                      return {
+                        stopReason: "end_turn" as const,
+                        usage: {
+                          totalTokens: 18_500,
+                          inputTokens: 12_000,
+                          cachedReadTokens: 6_000,
+                          outputTokens: 500,
+                          thoughtTokens: 120,
+                        },
+                      };
+                    }
+                    if (turnIndex === 2) {
+                      yield* send({
+                        sessionUpdate: "usage_update",
+                        used: 42_000,
+                        size: 2_097_152,
+                      });
+                      return {
+                        stopReason: "end_turn" as const,
+                        usage: {
+                          totalTokens: 24_000,
+                          inputTokens: 20_000,
+                          outputTokens: 1_000,
+                        },
+                      };
+                    }
+                    return {
+                      stopReason: "end_turn" as const,
+                      usage: {
+                        totalTokens: 9_200,
+                        inputTokens: 8_000,
+                        cachedReadTokens: 1_000,
+                        outputTokens: 200,
+                      },
+                    };
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-context"),
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(session.getModelContextWindow?.(modelSelection), 1_000_000);
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        const appThread = {
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          id: threadId,
+          projectId: ProjectId.make("project-antigravity-context"),
+          title: "Antigravity context",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: process.cwd(),
+          activeProviderThreadId: providerThread.id,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        };
+
+        const runTurnAndCollect = (ordinal: number, currentProviderThread: typeof providerThread) =>
+          Effect.gen(function* () {
+            yield* session.startTurn({
+              appThread,
+              threadId,
+              runId: RunId.make(`run-antigravity-context-${ordinal}`),
+              runOrdinal: ordinal,
+              providerTurnOrdinal: ordinal,
+              attemptId: RunAttemptId.make(`attempt-antigravity-context-${ordinal}`),
+              rootNodeId: NodeId.make(`node-antigravity-context-${ordinal}`),
+              providerThread: currentProviderThread,
+              message: {
+                createdBy: "user",
+                creationSource: "web",
+                messageId: MessageId.make(`message-antigravity-context-${ordinal}`),
+                text: `turn ${ordinal}`,
+                attachments: [],
+              },
+              modelSelection,
+              runtimePolicy,
+            });
+            return Array.from(
+              yield* session.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+          });
+
+        // Turn 1: usage_update with size: 0 falls back to model window 1_000_000 + prompt breakdown
+        const events1 = yield* runTurnAndCollect(1, providerThread);
+        const thread1 = events1.findLast((event) => event.type === "provider_thread.updated");
+        const turn1 = events1.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        if (
+          thread1?.type !== "provider_thread.updated" ||
+          turn1?.type !== "provider_turn.updated"
+        ) {
+          return assert.fail("missing turn 1 updates");
+        }
+        assert.deepInclude(thread1.providerThread.contextUsage, {
+          usedTokens: 18_500,
+          maxTokens: 1_000_000,
+        });
+        assert.deepInclude(turn1.providerTurn.tokenUsage, {
+          usedTokens: 18_500,
+          maxTokens: 1_000_000,
+          inputTokens: 18_000,
+          cachedInputTokens: 6_000,
+          outputTokens: 500,
+          reasoningOutputTokens: 120,
+        });
+
+        // Turn 2: explicit positive size from ACP usage_update is preserved
+        const events2 = yield* runTurnAndCollect(2, thread1.providerThread);
+        const thread2 = events2.findLast((event) => event.type === "provider_thread.updated");
+        const turn2 = events2.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        if (
+          thread2?.type !== "provider_thread.updated" ||
+          turn2?.type !== "provider_turn.updated"
+        ) {
+          return assert.fail("missing turn 2 updates");
+        }
+        assert.deepInclude(thread2.providerThread.contextUsage, {
+          usedTokens: 42_000,
+          maxTokens: 2_097_152,
+        });
+        assert.deepInclude(turn2.providerTurn.tokenUsage, {
+          usedTokens: 42_000,
+          maxTokens: 2_097_152,
+          inputTokens: 20_000,
+          outputTokens: 1_000,
+        });
+
+        // Turn 3: no usage_update emitted; derives context usage from PromptResponse.usage + model default
+        const events3 = yield* runTurnAndCollect(3, thread2.providerThread);
+        const thread3 = events3.findLast((event) => event.type === "provider_thread.updated");
+        const turn3 = events3.findLast(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+        );
+        if (
+          thread3?.type !== "provider_thread.updated" ||
+          turn3?.type !== "provider_turn.updated"
+        ) {
+          return assert.fail("missing turn 3 updates");
+        }
+        assert.deepInclude(thread3.providerThread.contextUsage, {
+          usedTokens: 9_200,
+          maxTokens: 1_000_000,
+        });
+        assert.deepInclude(turn3.providerTurn.tokenUsage, {
+          usedTokens: 9_200,
+          maxTokens: 1_000_000,
+          inputTokens: 9_000,
+          cachedInputTokens: 1_000,
+          outputTokens: 200,
+        });
+      }).pipe(Effect.provide(layerSession)),
   );
 });

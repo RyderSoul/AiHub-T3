@@ -136,11 +136,13 @@ export function TurnThroughputTrigger({
   threadId,
   projection,
   disconnected = false,
+  inline = false,
 }: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   projection: ThreadStructure;
   disconnected?: boolean;
+  inline?: boolean;
 }) {
   const gt = useGT();
   const locale = useLocale();
@@ -159,32 +161,38 @@ export function TurnThroughputTrigger({
         ? gt("{count} tok", { count: snapshot.outputTokens.toLocaleString(locale) })
         : m(snapshot.phase);
 
-  return (
-    <div className="pointer-events-auto flex items-center justify-end px-2 pt-1">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger
-          render={
-            <Button
-              type="button"
-              size="micro"
-              variant="ghost-muted"
-              aria-label={gt("Current turn usage")}
-              data-turn-throughput-trigger
-            />
-          }
-        >
-          <GaugeIcon className="size-3 shrink-0" aria-hidden />
-          <span className="tabular-nums">{summaryLabel}</span>
-        </PopoverTrigger>
-        <PopoverPopup side="top" align="end" sideOffset={8} className="w-76">
-          <LiveTurnThroughput
-            environmentId={environmentId}
-            threadId={threadId}
-            projection={projection}
-            disconnected={disconnected}
+  const popover = (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            size="micro"
+            variant="ghost-muted"
+            aria-label={gt("Current turn usage")}
+            data-turn-throughput-trigger
           />
-        </PopoverPopup>
-      </Popover>
-    </div>
+        }
+      >
+        <GaugeIcon className="size-3 shrink-0" aria-hidden />
+        <span className="tabular-nums">{summaryLabel}</span>
+      </PopoverTrigger>
+      <PopoverPopup side="top" align="end" sideOffset={8} className="w-76">
+        <LiveTurnThroughput
+          environmentId={environmentId}
+          threadId={threadId}
+          projection={projection}
+          disconnected={disconnected}
+        />
+      </PopoverPopup>
+    </Popover>
+  );
+
+  if (inline) {
+    return popover;
+  }
+
+  return (
+    <div className="pointer-events-auto flex items-center justify-end px-2 pt-1">{popover}</div>
   );
 }

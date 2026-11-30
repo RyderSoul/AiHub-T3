@@ -433,6 +433,92 @@ export function extractModelConfigId(sessionResponse: AcpSessionSetupResponse): 
   return findModelConfigOption(sessionResponse.configOptions)?.id.trim();
 }
 
+const ACP_CONTEXT_WINDOW_META_KEYS = [
+  "maxContextWindowTokens",
+  "contextWindow",
+  "totalContextTokens",
+  "contextLength",
+  "maxInputTokens",
+] as const;
+
+function positiveSafeIntegerMetaField(
+  record: unknown,
+  keys: ReadonlyArray<string>,
+): number | undefined {
+  if (!isRecord(record)) return undefined;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+      return value;
+    }
+  }
+  if (isRecord(record.limits)) {
+    for (const key of ["context", "input", ...keys]) {
+      const value = record.limits[key];
+      if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+        return value;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function resolveAcpSessionModelId(
+  sessionSetupResult?: AcpSessionSetupResponse | null,
+  initializeResult?: EffectAcpSchema.InitializeResponse | null,
+): string | undefined {
+  const modelOption = findModelConfigOption(sessionSetupResult?.configOptions);
+  if (modelOption?.currentValue.trim()) {
+    return modelOption.currentValue.trim();
+  }
+  const setupModelId = sessionSetupResult?.models?.currentModelId.trim();
+  if (setupModelId) {
+    return setupModelId;
+  }
+  const initModelId = initializeResult
+    ? sessionModelStateFromInitialize(initializeResult)?.currentModelId.trim()
+    : undefined;
+  return initModelId || undefined;
+}
+
+export function extractAcpModelContextWindow(
+  modelId: string | undefined,
+  session: {
+    readonly initializeResult?: EffectAcpSchema.InitializeResponse | null | undefined;
+    readonly sessionSetupResult?: AcpSessionSetupResponse | null | undefined;
+  },
+): number | undefined {
+  const resolvedModelId =
+    modelId?.trim() ||
+    resolveAcpSessionModelId(session.sessionSetupResult, session.initializeResult);
+  const models =
+    session.sessionSetupResult?.models ??
+    (session.initializeResult
+      ? sessionModelStateFromInitialize(session.initializeResult)
+      : undefined);
+  if (resolvedModelId !== undefined) {
+    const modelInfo = models?.availableModels.find((model) => model.modelId === resolvedModelId);
+    const fromModelInfo = positiveSafeIntegerMetaField(
+      modelInfo?._meta,
+      ACP_CONTEXT_WINDOW_META_KEYS,
+    );
+    if (fromModelInfo !== undefined) return fromModelInfo;
+
+    const modelOption = findModelConfigOption(session.sessionSetupResult?.configOptions);
+    const optionEntries =
+      modelOption?.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options)) ?? [];
+    const matchingOption = optionEntries.find((entry) => entry.value === resolvedModelId);
+    const optionMeta = isRecord(matchingOption) ? matchingOption._meta : undefined;
+    const fromOptionMeta = positiveSafeIntegerMetaField(optionMeta, ACP_CONTEXT_WINDOW_META_KEYS);
+    if (fromOptionMeta !== undefined) return fromOptionMeta;
+  }
+
+  return (
+    positiveSafeIntegerMetaField(session.sessionSetupResult?._meta, ACP_CONTEXT_WINDOW_META_KEYS) ??
+    positiveSafeIntegerMetaField(session.initializeResult?._meta, ACP_CONTEXT_WINDOW_META_KEYS)
+  );
+}
+
 export function findSessionConfigOption(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
   configId: string,

@@ -14,7 +14,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import {
+  compactBeforeSendTokens,
+  deriveLatestContextWindowSnapshot,
+  latestProviderTurnTokenUsage,
+} from "./contextWindow.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -260,5 +264,46 @@ describe("compactBeforeSendTokens", () => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(
       expected ? 293_611 : null,
     );
+  });
+});
+
+describe("deriveLatestContextWindowSnapshot", () => {
+  it("derives Antigravity context window percentage and merges thread maxTokens fallback", () => {
+    const antigravityThreadId = ProviderThreadId.make("provider-thread-antigravity");
+    const antigravityProviderThread = {
+      id: antigravityThreadId,
+      contextUsage: {
+        usedTokens: 18_500,
+        maxTokens: 1_000_000,
+      },
+      updatedAt: DateTime.makeUnsafe(lastTurnAt),
+    };
+    const turnUsageWithoutMax = {
+      usedTokens: 18_500,
+      maxTokens: null,
+      inputTokens: 18_000,
+      cachedInputTokens: 6_000,
+      outputTokens: 500,
+      reasoningOutputTokens: 120,
+      updatedAt: lastTurnAt,
+    };
+    const liveUsage = latestProviderTurnTokenUsage(
+      [{ providerThreadId: antigravityThreadId, tokenUsage: turnUsageWithoutMax }],
+      null,
+      antigravityProviderThread,
+    );
+    const snapshot = deriveLatestContextWindowSnapshot([], liveUsage, antigravityProviderThread);
+
+    expect(snapshot).toMatchObject({
+      usedTokens: 18_500,
+      maxTokens: 1_000_000,
+      remainingTokens: 981_500,
+      inputTokens: 18_000,
+      cachedInputTokens: 6_000,
+      outputTokens: 500,
+      reasoningOutputTokens: 120,
+    });
+    expect(snapshot?.usedPercentage).toBeCloseTo(1.85, 5);
+    expect(snapshot?.remainingPercentage).toBeCloseTo(98.15, 5);
   });
 });

@@ -76,6 +76,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import { ComposerContextCapsule } from "./chat/ComposerContextCapsule";
 import { TurnThroughputTrigger } from "./chat/TurnThroughputStatus";
 import { hasEnabledPersonalAntigravity } from "./swarm/SwarmBoardPanel.logic";
 import * as Schema from "effect/Schema";
@@ -4142,16 +4143,29 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </ComposerSurface.Host>
-                        {isServerThread &&
-                        !embedded &&
-                        settings.turnThroughputEnabled &&
-                        serverProjection ? (
-                          <TurnThroughputTrigger
-                            environmentId={environmentId}
-                            threadId={threadId}
-                            projection={serverProjection}
-                            disconnected={Boolean(activeEnvironmentUnavailable)}
-                          />
+                        {isServerThread && !embedded && serverProjection ? (
+                          <div className="pointer-events-auto flex items-center justify-end gap-1.5 px-2 pt-1 empty:hidden">
+                            <ComposerContextCapsule
+                              contextWindow={activeContextWindow}
+                              liveTokenUsage={activeThreadLiveTokenUsage}
+                              projection={serverProjection}
+                              reportsContextWindow={Boolean(
+                                activeProviderStatus?.reportsContextWindow,
+                              )}
+                              compactAvailable={manualCompactionProviderAvailable}
+                              compactDisabled={compactDisabled}
+                              onCompactContext={onComposerCompactContextStable}
+                            />
+                            {settings.turnThroughputEnabled ? (
+                              <TurnThroughputTrigger
+                                environmentId={environmentId}
+                                threadId={threadId}
+                                projection={serverProjection}
+                                disconnected={Boolean(activeEnvironmentUnavailable)}
+                                inline
+                              />
+                            ) : null}
+                          </div>
                         ) : null}
                         <div className="min-h-0">
                           <div
