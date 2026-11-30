@@ -37,6 +37,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
@@ -79,6 +80,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { MagpieLedgerSection } from "./MagpieLedgerSection";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
@@ -245,6 +247,18 @@ export function UsagePage() {
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const magpieEnvironmentId =
+    selectedEnvironments.find(
+      (environment) =>
+        environment.environmentId === localEnvironmentId &&
+        environment.isConnected &&
+        environment.canReadDiagnostics,
+    )?.environmentId ??
+    selectedEnvironments.find(
+      (environment) => environment.isConnected && environment.canReadDiagnostics,
+    )?.environmentId ??
+    null;
 
   const updatePreferences = (patch: Partial<UsagePagePreferences>) => {
     const nextPreferences = { ...preferences, ...patch };
@@ -585,6 +599,10 @@ export function UsagePage() {
                 onSelectModel={selectUsageModel}
               />
             )}
+            {selectedEnvironments.length > 0 &&
+            (showingLimits || (shown !== null && canReadDiagnostics)) ? (
+              <MagpieLedgerSection windowDays={windowDays} environmentId={magpieEnvironmentId} />
+            ) : null}
           </WorkspacePageContainer>
         </ScrollArea>
       </div>
