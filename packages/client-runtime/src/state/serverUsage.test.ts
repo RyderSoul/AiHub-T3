@@ -11,6 +11,8 @@ import {
   type UsageSource,
   type UsageSummary,
   type UsageSummaryInput,
+  type MagpieUsageInput,
+  type MagpieUsageSnapshot,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -88,6 +90,22 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
   const inputs: UsageSummaryInput[] = [];
   const client = {
     [WS_METHODS.serverRefreshUsageRates]: () => Effect.succeed(PRICING),
+    [WS_METHODS.serverGetMagpieUsage]: (input: MagpieUsageInput) =>
+      Effect.succeed({
+        available: true,
+        computers: [],
+        agents: [],
+        models: [],
+        quotas: [],
+        totals: {
+          calls: input.days ?? 999,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        },
+        updatedAt: "2026-09-04T12:00:00Z",
+      } satisfies MagpieUsageSnapshot),
     [WS_METHODS.subscribeServerConfig]: () =>
       Stream.concat(
         Stream.make({ version: 1 as const, type: "snapshot" as const, config: CONFIG }),
@@ -330,6 +348,29 @@ it.effect("reads usage in full when the saved answer cannot be read", () =>
     const unmount = harness.registry.mount(summary);
     yield* settledSummary(harness.registry, summary);
     expect(harness.inputs().map(({ provisional }) => provisional)).toEqual([true, undefined]);
+    unmount();
+  }),
+);
+
+it.effect("fetches Magpie usage snapshot via server.getMagpieUsage", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness();
+    const magpieAtom = harness.atoms.magpieUsage({
+      environmentId: TARGET.environmentId,
+      input: { days: 30 },
+    });
+    const unmount = harness.registry.mount(magpieAtom);
+    const snapshot = yield* AtomRegistry.toStream(harness.registry, magpieAtom).pipe(
+      Stream.filterMap((result) =>
+        AsyncResult.isSuccess(result) && !result.waiting
+          ? Result.succeed(result.value)
+          : Result.failVoid,
+      ),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    expect(snapshot.available).toBe(true);
+    expect(snapshot.totals.calls).toBe(30);
     unmount();
   }),
 );

@@ -1729,6 +1729,11 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       },
     }),
+    magpieUsage: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:magpie-usage",
+      tag: WS_METHODS.serverGetMagpieUsage,
+      staleTimeMs: 30_000,
+    }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
       tag: WS_METHODS.subscribeResourceTelemetry,

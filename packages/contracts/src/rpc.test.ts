@@ -3,6 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
+import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
@@ -78,5 +79,43 @@ describe("WebSocket RPC contracts", () => {
 
     expect(Exit.isSuccess(decode({ ...request, path: null }))).toBe(true);
     expect(Exit.isFailure(decode({ ...request, path: "/repo/.git/hooks" }))).toBe(true);
+  });
+
+  it("registers server.getMagpieUsage with valid day windows and diagnostics permissions matching server.getUsageSummary", () => {
+    const getMagpieUsage = WsRpcGroup.requests.get(WS_METHODS.serverGetMagpieUsage);
+    if (getMagpieUsage === undefined) throw new Error("server.getMagpieUsage is not registered");
+    const decodeInput = Schema.decodeUnknownExit(getMagpieUsage.payloadSchema);
+    const decodeOutput = Schema.decodeUnknownExit(getMagpieUsage.successSchema);
+
+    for (const days of [7, 30, 90, null]) {
+      expect(Exit.isSuccess(decodeInput({ days }))).toBe(true);
+    }
+    for (const days of [1, 14, "all"]) {
+      expect(Exit.isFailure(decodeInput({ days }))).toBe(true);
+    }
+
+    expect(
+      Exit.isSuccess(
+        decodeOutput({
+          available: false,
+          computers: [],
+          agents: [],
+          models: [],
+          quotas: [],
+          totals: {
+            calls: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+          },
+          updatedAt: "2026-11-30T00:00:00.000Z",
+        }),
+      ),
+    ).toBe(true);
+
+    expect(clientRpcRequiredScopes(WS_METHODS.serverGetMagpieUsage, { days: 7 })).toEqual(
+      clientRpcRequiredScopes(WS_METHODS.serverGetUsageSummary, {}),
+    );
   });
 });
