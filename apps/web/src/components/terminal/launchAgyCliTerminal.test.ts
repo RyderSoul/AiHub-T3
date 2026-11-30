@@ -38,7 +38,7 @@ describe("buildAgyCliLaunchCommand", () => {
       }
     }
     expect(command).toContain("antigravity-acp");
-    expect(command).toContain('AGY_CLI_DISABLE_AUTO_UPDATE=true "$AGY_BIN"');
+    expect(command).toContain('AGY_CLI_DISABLE_AUTO_UPDATE=true "$_a"');
     expect(command).not.toMatch(/["'\s]acp(?:["'\s]|$)/);
     expect(command).not.toContain("exit 1");
     expect(command).toContain("Antigravity CLI (agy) was not found");
@@ -51,7 +51,16 @@ describe("buildAgyCliLaunchCommand", () => {
     const pathIndex = command.indexOf("command -v agy");
     expect(customIndex).toBeGreaterThan(-1);
     expect(pathIndex).toBeGreaterThan(customIndex);
-    expect(command).toContain("Custom configured path: /custom/Antigravity App/bin/agy");
+  });
+
+  it("stays well below macOS PTY MAX_CANON (1024 bytes) to prevent input truncation", () => {
+    const defaultBytes = new TextEncoder().encode(buildAgyCliLaunchCommand()).length;
+    const customBytes = new TextEncoder().encode(
+      buildAgyCliLaunchCommand("/custom/Antigravity App/bin/agy"),
+    ).length;
+
+    expect(defaultBytes).toBeLessThan(700);
+    expect(customBytes).toBeLessThan(800);
   });
 });
 

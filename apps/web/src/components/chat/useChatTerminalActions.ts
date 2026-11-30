@@ -241,7 +241,10 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     }
 
     const command = buildAgyCliLaunchCommand(customAntigravityBinaryPath);
-    const writeResult = await terminalActions.writeToTerminal(targetTerminalId, `${command}\r`);
+    const writeResult = await terminalActions.writeToTerminal(
+      targetTerminalId,
+      projectScriptTerminalInput(command),
+    );
     if (!writeResult) return;
     if (writeResult._tag === "Failure" && !isAtomCommandInterrupted(writeResult)) {
       const error = squashAtomCommandFailure(writeResult);

@@ -100,39 +100,21 @@ export function extractAntigravityBinaryPath(
  */
 export function buildAgyCliLaunchCommand(customBinaryPath?: string | null): string {
   const trimmedCustom = customBinaryPath?.trim() ?? "";
-  const customStep =
-    trimmedCustom.length > 0
-      ? [
-          `_agy_custom=${quotePosixShellArg(trimmedCustom)}`,
-          'if [ -x "$_agy_custom" ]; then AGY_BIN="$_agy_custom"; elif _agy_found=$(command -v "$_agy_custom" 2>/dev/null) && [ -x "$_agy_found" ]; then AGY_BIN="$_agy_found"; fi',
-        ]
-      : [];
-
-  const commonCandidateWords = COMMON_AGY_CLI_LOCATIONS.map((location) =>
+  const candidateWords = COMMON_AGY_CLI_LOCATIONS.map((location) =>
     location.startsWith("$HOME/")
       ? `"$HOME/${location.slice("$HOME/".length)}"`
       : quotePosixShellArg(location),
   ).join(" ");
-
-  const notFoundLines = [
-    "Antigravity CLI (agy) was not found in PATH or standard install locations.",
-    "Checked:",
-    ...(trimmedCustom.length > 0 ? [`  - Custom configured path: ${trimmedCustom}`] : []),
-    "  - PATH (command -v agy)",
-    ...COMMON_AGY_CLI_LOCATIONS.map((location) => `  - ${location}`),
-    "  - T3 managed directory (${T3CODE_HOME:-$HOME/.t3}/tools/antigravity-acp)",
-    "Install Antigravity (or enable the agy CLI in PATH / Settings -> Providers -> Antigravity) and re-run.",
-  ]
-    .map((line) => quotePosixShellArg(line))
-    .join(" ");
+  const initialResolve =
+    trimmedCustom.length > 0
+      ? `_a=$(command -v ${quotePosixShellArg(trimmedCustom)} 2>/dev/null || command -v agy 2>/dev/null)`
+      : "_a=$(command -v agy 2>/dev/null)";
 
   return [
-    'AGY_BIN=""',
-    ...customStep,
-    'if [ -z "$AGY_BIN" ] && _agy_found=$(command -v agy 2>/dev/null) && [ -x "$_agy_found" ]; then AGY_BIN="$_agy_found"; fi',
-    `if [ -z "$AGY_BIN" ]; then for _agy_cand in ${commonCandidateWords}; do if [ -x "$_agy_cand" ]; then AGY_BIN="$_agy_cand"; break; fi; done; fi`,
-    'if [ -z "$AGY_BIN" ]; then _t3_base="${T3CODE_HOME:-$HOME/.t3}"; for _agy_root in "$_t3_base/tools/antigravity-acp" "$_t3_base/userdata/tools/antigravity-acp"; do if [ -d "$_agy_root" ]; then _agy_found=$(find "$_agy_root" -maxdepth 4 -type f \\( -name agy -o -name antigravity \\) 2>/dev/null | head -n 1); if [ -n "$_agy_found" ] && [ -x "$_agy_found" ]; then AGY_BIN="$_agy_found"; break; fi; fi; done; fi',
-    `if [ -n "$AGY_BIN" ]; then AGY_CLI_DISABLE_AUTO_UPDATE=true "$AGY_BIN"; else printf '%s\\n' ${notFoundLines}; fi`,
+    `(${initialResolve}`,
+    `[ -x "$_a" ] || for _c in ${candidateWords}; do [ -x "$_c" ] && _a="$_c" && break; done`,
+    '[ -x "$_a" ] || _a=$(find "${T3CODE_HOME:-$HOME/.t3}/tools/antigravity-acp" "${T3CODE_HOME:-$HOME/.t3}/userdata/tools/antigravity-acp" -maxdepth 4 -type f \\( -name agy -o -name antigravity \\) 2>/dev/null | head -n 1)',
+    'if [ -n "$_a" ] && [ -x "$_a" ]; then AGY_CLI_DISABLE_AUTO_UPDATE=true "$_a"; else echo \'Antigravity CLI (agy) was not found. Configure Settings -> Providers -> Antigravity.\'; fi)',
   ].join("; ");
 }
 
