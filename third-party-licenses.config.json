@@ -253,6 +253,21 @@
           ]
         }
       ]
+    },
+    {
+      "bundles": ["desktop", "web"],
+      "license": "MIT",
+      "name": "zds-xiaoxin/stardust (ported feature modules)",
+      "sourceUrl": "https://github.com/zds-xiaoxin/stardust",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 OpenSource Xiaoxin (开源小新)"],
+          "preamble": [
+            "Ported preview pin annotations, provider fallback chains, project usage/throughput attribution, and artifact wall features from zds-xiaoxin/stardust (adapted without upstream branding or telemetry)."
+          ]
+        }
+      ]
     }
   ],
   "packageOverrides": [

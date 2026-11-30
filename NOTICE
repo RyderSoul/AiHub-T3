@@ -1,0 +1,8 @@
+AiHub-T3 Third-Party Attribution Notice
+
+AiHub-T3 is derived from pingdotgg/t3code (MIT License, Copyright (c) 2026 T3 Tools Inc.).
+
+Ported features (preview pin annotations, provider fallback chains, project usage/throughput attribution, and artifact wall) incorporate MIT-licensed source from:
+- OpenSource Xiaoxin / zds-xiaoxin/stardust (MIT License, Copyright (c) 2026 OpenSource Xiaoxin (开源小新))
+  https://github.com/zds-xiaoxin/stardust
+  Adapted for AiHub-T3 without upstream branding or telemetry.

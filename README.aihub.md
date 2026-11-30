@@ -5,6 +5,7 @@ AiHub-T3 is a local-first, privacy-focused multi-host build of [pingdotgg/t3code
 ## License Heritage
 
 - Upstream project: `pingdotgg/t3code` (MIT License).
+- Ported features (preview pin annotations, provider fallback chains, project usage/throughput attribution, and artifact wall) incorporate MIT-licensed components from `zds-xiaoxin/stardust` (Copyright (c) 2026 OpenSource Xiaoxin), adapted without Stardust branding or telemetry.
 - Modifications in AiHub-T3 preserve upstream MIT licensing while removing external telemetry/observability reporting and cloud-relay dependency gates.
 
 ## 1. Local macOS Desktop Usage
