@@ -1,3 +1,9 @@
+import {
+  isSwarmWorkerThread,
+  providerFallbackCandidates,
+  providerFallbackModelSelection,
+} from "./providerFallback.ts";
+import { isRestrictedPersonalAntigravityConfig } from "../mcp/antigravityGuard.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -29,6 +35,7 @@ import {
   type GuestMessageId,
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
+  isLiveSubagentShell,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   MessageId,
@@ -70,11 +77,13 @@ import {
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
   ProviderInstanceId,
+  type ProviderDriverKind,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ProviderInteractionMode,
   isRuntimeModeAbove,
   resolveProviderInstanceEnabled,
   resolveProjectProviderInstanceEnabled,
+  type ServerSettings as ServerSettingsContract,
   type ProviderSessionId,
   RunId,
   RuntimeMode,
@@ -119,6 +128,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
@@ -1692,6 +1702,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
+  const antigravitySubagentFallbackLock = yield* Semaphore.make(1);
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
   const runtimeModeCeiling: RuntimeModeCeiling | undefined =
@@ -1714,6 +1725,78 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return capabilities.turns.supportsNativeGoals === true ? driver : undefined;
     }
     return driver === "codex" || driver === "claudeAgent" ? driver : undefined;
+  });
+
+  const isRestrictedPersonalAntigravityTarget = Effect.fn(
+    "Orchestrator.isRestrictedPersonalAntigravityTarget",
+  )(function* (
+    settings: Pick<ServerSettingsContract, "providerInstances">,
+    instanceId: ProviderInstanceId,
+    knownDriver?: ProviderDriverKind | undefined,
+    knownAuthType?: string | undefined,
+  ) {
+    const configured = settings.providerInstances[instanceId];
+    let driver = knownDriver ?? configured?.driver;
+    let authType = knownAuthType;
+    if (driver === undefined || (driver === "antigravity" && authType === undefined)) {
+      const metadata =
+        providerAdapters.getMetadata === undefined
+          ? undefined
+          : yield* providerAdapters
+              .getMetadata(instanceId)
+              .pipe(Effect.orElseSucceed(() => undefined));
+      driver ??= metadata?.driver;
+      authType ??= metadata?.authType;
+      if (driver === undefined) {
+        const adapter = yield* providerAdapters.get(instanceId).pipe(Effect.option);
+        if (Option.isSome(adapter)) {
+          driver = adapter.value.driver;
+        }
+      }
+    }
+    return isRestrictedPersonalAntigravityConfig(driver, configured?.config, authType);
+  });
+
+  const isSwarmSubagentThread = Effect.fn("Orchestrator.isSwarmSubagentThread")(function* (
+    threadId: ThreadId,
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "runs">,
+  ) {
+    if (projection.thread.lineage.relationshipToParent !== "subagent") return false;
+    if (isSwarmWorkerThread(projection.messages)) return true;
+    const loadedMessageIds = new Set(projection.messages.map((message) => message.id));
+    if (!projection.runs.some((run) => !loadedMessageIds.has(run.userMessageId))) return false;
+    const { messages } = yield* projectionStore
+      .getThreadRecords(threadId, ["messages"], { messageRoles: ["user"] })
+      .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
+    return isSwarmWorkerThread(messages);
+  });
+
+  const hasOtherActivePersonalAntigravitySubagent = Effect.fn(
+    "Orchestrator.hasOtherActivePersonalAntigravitySubagent",
+  )(function* (threadId: ThreadId, settings: Pick<ServerSettingsContract, "providerInstances">) {
+    const index = yield* projectionStore
+      .listActiveShellIndex()
+      .pipe(Effect.orElseSucceed(() => []));
+    const candidateIds = index
+      .filter((entry) => entry.mayBeLive && entry.id !== threadId)
+      .map((entry) => entry.id);
+    if (candidateIds.length === 0) return false;
+    const snapshot = yield* projectionStore
+      .getShellSnapshot({ location: "active", threadIds: candidateIds })
+      .pipe(
+        Effect.orElseSucceed(() => ({ threads: [] as ReadonlyArray<OrchestrationV2ThreadShell> })),
+      );
+    for (const shell of snapshot.threads) {
+      if (
+        shell.id !== threadId &&
+        shell.lineage.relationshipToParent === "subagent" &&
+        isLiveSubagentShell(shell) &&
+        (yield* isRestrictedPersonalAntigravityTarget(settings, shell.providerInstanceId))
+      ) {
+        return true;
+      }
+    }
+    return false;
   });
 
   /** Unsupported goal controls can become new objectives in native providers. */
@@ -7305,6 +7388,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.idleCompaction === undefined
         ? {
             keepRunIds: [
+              command.providerFallbackOfRunId,
               command.manualContinuationOfRunId,
               command.restartContinuationOfRunId,
               command.usageLimitContinuationOfRunId,
@@ -7318,6 +7402,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    if (command.providerFallbackOfRunId !== undefined) {
+      const source = projection.runs.find((run) => run.id === command.providerFallbackOfRunId);
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const targetAntigravityRestricted =
+        command.modelSelection !== undefined &&
+        projection.thread.lineage.relationshipToParent === "subagent" &&
+        (yield* isRestrictedPersonalAntigravityTarget(settings, command.modelSelection.instanceId));
+      const blockedByAntigravityGuard =
+        targetAntigravityRestricted &&
+        ((yield* isSwarmSubagentThread(command.threadId, projection)) ||
+          (yield* hasOtherActivePersonalAntigravitySubagent(command.threadId, settings)));
+      if (
+        source === undefined ||
+        source.status !== "failed" ||
+        latestExecutedRun(projection.runs)?.id !== source.id ||
+        latestRootProviderFailure(source, projection.turnItems)?.class !== "usage_limit" ||
+        projection.thread.providerInstanceId !== source.providerInstanceId ||
+        !modelSelectionsEqual(projection.thread.modelSelection, source.modelSelection) ||
+        projection.thread.archivedAt !== null ||
+        projection.thread.deletedAt !== null ||
+        projection.thread.settledOverride === "settled" ||
+        projection.runtimeRequests.some((request) => request.status === "pending") ||
+        projection.runs.some(isActiveRun) ||
+        command.dispatchMode.type !== "start_immediately" ||
+        command.modelSelection === undefined ||
+        !resolveProjectProviderInstanceEnabled(
+          settings,
+          projection.thread.projectId,
+          command.modelSelection.instanceId,
+        ) ||
+        !providerFallbackCandidates(settings, source, projection.runs).includes(
+          command.modelSelection.instanceId,
+        ) ||
+        blockedByAntigravityGuard ||
+        (yield* stopReachedRun(command, command.threadId, source.id))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This run is no longer eligible for automatic provider fallback.",
+        });
+      }
+    }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -7515,9 +7642,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // A run the thread queues for itself continues the task of the run that sent it.
     const continuedTaskId = projection.runs.find((run) =>
-      command.restartContinuationOfRunId === undefined
+      (command.restartContinuationOfRunId ?? command.providerFallbackOfRunId) === undefined
         ? command.senderThreadId === command.threadId && isActiveRun(run)
-        : run.id === command.restartContinuationOfRunId,
+        : run.id === (command.restartContinuationOfRunId ?? command.providerFallbackOfRunId),
     )?.delegatedTaskId;
 
     if (projection.thread.settledOverride !== null) {
@@ -7718,6 +7845,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A run that continues one cut short still owes that run's result.
     const continuedRunId =
       command.restartContinuationOfRunId ??
+      command.providerFallbackOfRunId ??
       command.usageLimitContinuationOfRunId ??
       command.manualContinuationOfRunId;
     const outputSchema =
@@ -9568,6 +9696,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         mergeBackHandoff?.id ??
         legacyImportRecoveryHandoff?.id ??
         null,
+      ...(command.providerFallbackOfRunId === undefined
+        ? {}
+        : { providerFallbackOfRunId: command.providerFallbackOfRunId }),
       ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
       ...(command.restartContinuationOfRunId === undefined
         ? {}
@@ -9963,6 +10094,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: checkpointScope,
     });
+    if (command.providerFallbackOfRunId !== undefined) {
+      const source = projection.runs.find((run) => run.id === command.providerFallbackOfRunId)!;
+      const settings = yield* serverSettings.getSettings.pipe(mapDispatchError(command));
+      const label = (id: ProviderInstanceId) => settings.providerInstances[id]?.displayName ?? id;
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId,
+        nodeId: rootNodeId,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`turn-item:provider-fallback:${runId}`),
+          threadId: command.threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: providerThread.id,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: ordinal * 100 - 2,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "system_notice",
+          message: `${label(source.providerInstanceId)} hit its quota or rate limit; switched automatically to ${label(modelSelection.instanceId)}.`,
+        },
+      });
+    }
     if (handoffTurnItem !== null) {
       yield* emitEvent({
         type: "turn-item.updated",
@@ -16617,6 +16779,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "message.dispatch" &&
       command.restartContinuationOfRunId === undefined &&
+      command.providerFallbackOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active" ||
@@ -17028,11 +17191,120 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  const startProviderFallback = Effect.fn("Orchestrator.startProviderFallback")(function* (
+    threadId: ThreadId,
+    sourceRunId: RunId,
+  ) {
+    const settings = yield* serverSettings.getSettings;
+    if (!settings.providerFallbackEnabled) return false;
+    const projection = yield* readCommandProjection(threadId);
+    const source = projection.runs.find((run) => run.id === sourceRunId);
+    if (
+      source?.status !== "failed" ||
+      latestExecutedRun(projection.runs)?.id !== source.id ||
+      latestRootProviderFailure(source, projection.turnItems)?.class !== "usage_limit" ||
+      projection.thread.providerInstanceId !== source.providerInstanceId ||
+      !modelSelectionsEqual(projection.thread.modelSelection, source.modelSelection) ||
+      projection.thread.archivedAt !== null ||
+      projection.thread.deletedAt !== null ||
+      projection.thread.settledOverride === "settled" ||
+      projection.runtimeRequests.some((request) => request.status === "pending") ||
+      projection.runs.some(isActiveRun)
+    )
+      return false;
+    const message = projection.messages.find((message) => message.id === source.userMessageId);
+    if (
+      message === undefined ||
+      message.notification !== undefined ||
+      message.idleCompaction !== undefined
+    )
+      return false;
+    const isSubagentThread = projection.thread.lineage.relationshipToParent === "subagent";
+    const swarmWorker = isSubagentThread && (yield* isSwarmSubagentThread(threadId, projection));
+    const sourceAdapter = yield* providerAdapters.get(source.providerInstanceId);
+    for (const instanceId of providerFallbackCandidates(settings, source, projection.runs)) {
+      if (!resolveProjectProviderInstanceEnabled(settings, projection.thread.projectId, instanceId))
+        continue;
+      const metadata =
+        providerAdapters.getMetadata === undefined
+          ? undefined
+          : yield* providerAdapters
+              .getMetadata(instanceId)
+              .pipe(Effect.orElseSucceed(() => undefined));
+      if (metadata?.enabled === false) continue;
+      const adapter = yield* providerAdapters.get(instanceId).pipe(Effect.option);
+      if (Option.isNone(adapter)) continue;
+      const restrictedAntigravity =
+        isSubagentThread &&
+        (yield* isRestrictedPersonalAntigravityTarget(
+          settings,
+          instanceId,
+          adapter.value.driver,
+          metadata?.authType,
+        ));
+      if (restrictedAntigravity && swarmWorker) continue;
+      const modelSelection = providerFallbackModelSelection(
+        instanceId,
+        source.modelSelection,
+        sourceAdapter.driver === adapter.value.driver,
+        metadata?.models,
+      );
+      if (modelSelection === null) continue;
+      const dispatchFallback = () =>
+        dispatchWithReceiptEffect({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:provider-fallback:${source.id}`),
+          threadId,
+          messageId: MessageId.make(`message:provider-fallback:${source.id}`),
+          providerFallbackOfRunId: source.id,
+          modelSelection,
+          text: message.text,
+          ...(message.context === undefined ? {} : { context: message.context }),
+          attachments: message.attachments,
+          createdBy: message.createdBy,
+          creationSource: "server",
+          dispatchMode: { type: "start_immediately" },
+        }).pipe(
+          Effect.map((result) =>
+            result.storedEvents.some((stored) => stored.event.type === "run.created"),
+          ),
+        );
+      if (restrictedAntigravity) {
+        const outcome = yield* antigravitySubagentFallbackLock.withPermits(1)(
+          Effect.gen(function* () {
+            if (yield* hasOtherActivePersonalAntigravitySubagent(threadId, settings)) {
+              return "blocked" as const;
+            }
+            return (yield* dispatchFallback()) ? ("started" as const) : ("not_started" as const);
+          }),
+        );
+        if (outcome === "blocked") continue;
+        return outcome === "started";
+      }
+      return yield* dispatchFallback();
+    }
+    return false;
+  });
+
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent) {
       if (stored.event.type !== "run.updated") return;
       const threadId = stored.event.threadId;
       const run = stored.event.payload;
+      if (run.status === "failed") {
+        const started = yield* threadDispatch
+          .withLock(threadId, startProviderFallback(threadId, run.id))
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to start quota fallback", {
+                threadId,
+                runId: run.id,
+                cause,
+              }).pipe(Effect.as(false)),
+            ),
+          );
+        if (started) return;
+      }
       // Take parent and child locks sequentially, never nested: delegation holds the parent
       // while writing child events, so nesting parent inside child would invert the order.
       // The keyed semaphores are neither reentrant nor deadlock-aware.

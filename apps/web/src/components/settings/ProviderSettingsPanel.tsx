@@ -102,6 +102,7 @@ import { IntervalSecondsField } from "./IntervalSecondsField";
 import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
+import { ProviderFallbackSettings } from "./ProviderFallbackSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
 import { AntigravityAccountSafetyNotice } from "./AntigravityAccountSafetyNotice";
 import {
@@ -1150,6 +1151,22 @@ export function EnvironmentProviderSettings({
           </div>
         </SettingsGroup>
       </SettingsSection>
+
+      <ProviderFallbackSettings
+        settings={settings}
+        instances={rows.map((row) => {
+          const instance = row.explicitInstance ?? { driver: row.driver };
+          return { instanceId: row.instanceId, instance, label: providerInstanceName(instance) };
+        })}
+        selectedInstanceId={selectedRow?.instanceId}
+        canWriteSettings={canWriteSettings && !readOnly && projectIds.length === 0}
+        canManageProviders={!readOnly && projectIds.length === 0}
+        onUpdate={updateSettings}
+        onUpdateInstance={(id, instance) => {
+          const previous = settings.providerInstances[id] ?? instance;
+          void updateInstance(id, previous, instance);
+        }}
+      />
 
       <UsageProviderSettings
         key={environmentId}

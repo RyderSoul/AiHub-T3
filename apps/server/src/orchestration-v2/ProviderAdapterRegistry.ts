@@ -2,6 +2,7 @@ import {
   ProviderInstanceId,
   ProviderSetupError,
   type OrchestrationV2ProviderCapabilities,
+  type ServerProviderModel,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -50,6 +51,8 @@ export interface ProviderAdapterRegistryV2Shape {
     {
       readonly driver: ProviderAdapter.ProviderAdapterV2["Service"]["driver"];
       readonly continuationKey: string;
+      readonly models?: ReadonlyArray<ServerProviderModel>;
+      readonly authType?: string;
       readonly enabled: boolean;
       readonly capabilities: OrchestrationV2ProviderCapabilities;
     },
@@ -167,9 +170,12 @@ export const layerFromProviderInstanceRegistry: Layer.Layer<
               (cause) => new ProviderAdapterRegistryMetadataError({ instanceId, cause }),
             ),
           );
+        const snapshot = yield* instance.snapshot.getSnapshot;
         return {
           driver: instance.driverKind,
           continuationKey: instance.continuationIdentity.continuationKey,
+          ...(snapshot.models === undefined ? {} : { models: snapshot.models }),
+          ...(snapshot.auth?.type === undefined ? {} : { authType: snapshot.auth.type }),
           enabled: instance.enabled,
           capabilities,
         };
