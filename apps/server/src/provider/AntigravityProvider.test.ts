@@ -374,6 +374,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         models: [],
         setup: { canAuthenticate: true, canInstall: true },
         showInteractionModeToggle: false,
+        reportsContextWindow: true,
         supportsConversationRollback: true,
         supportsTextGeneration: false,
       });

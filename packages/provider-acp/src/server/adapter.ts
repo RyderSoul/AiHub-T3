@@ -14,6 +14,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -90,7 +91,9 @@ import {
   acpContentBlockDisplayText,
   embeddedTerminalIdsFromSessionUpdate,
   extractMcpToolCallIdentity,
+  extractAcpModelContextWindow,
   findModelConfigOption,
+  resolveAcpSessionModelId,
   makeAcpUnreadToolCalls,
   mergeToolCallState,
   parsePermissionRequest,
@@ -428,6 +431,52 @@ export function acpPerTurnPromptUsage(
     ...(cachedInputTokens === undefined ? {} : { cachedInputTokens }),
     ...(cacheCreationTokens === undefined ? {} : { cacheCreationTokens }),
     ...(reasoningTokens === undefined ? {} : { reasoningTokens }),
+  };
+}
+
+/**
+ * Combines session-level context window occupancy (`contextUsage`) and optional
+ * per-turn prompt counters (`promptUsage`) into `OrchestrationV2ProviderTurn.tokenUsage`.
+ */
+function acpProviderTurnTokenUsage(input: {
+  readonly contextUsage: ThreadTokenUsageSnapshot | null | undefined;
+  readonly promptUsage: TurnTokenUsage | undefined;
+  readonly modelMaxTokens?: number | undefined;
+  readonly includePromptFallback?: boolean;
+  readonly updatedAt: DateTime.Utc;
+}): OrchestrationV2ProviderTurnTokenUsage | undefined {
+  const usablePrompt =
+    input.promptUsage !== undefined && input.promptUsage.usageStatus !== "unavailable"
+      ? input.promptUsage
+      : undefined;
+  const base = input.contextUsage ?? undefined;
+  if (base === undefined && !(input.includePromptFallback && usablePrompt !== undefined)) {
+    return undefined;
+  }
+  const inputTokens = usablePrompt?.inputTokens ?? base?.inputTokens;
+  const outputTokens = usablePrompt?.outputTokens ?? base?.outputTokens;
+  const cachedInputTokens = usablePrompt?.cachedInputTokens ?? base?.cachedInputTokens;
+  const reasoningOutputTokens = usablePrompt?.reasoningTokens ?? base?.reasoningOutputTokens;
+  const usedTokens =
+    base !== undefined
+      ? Math.max(0, Math.round(base.usedTokens))
+      : Math.max(0, Math.round((inputTokens ?? 0) + (outputTokens ?? 0)));
+  const maxTokens = base?.maxTokens !== undefined ? base.maxTokens : (input.modelMaxTokens ?? null);
+  return {
+    usedTokens,
+    maxTokens,
+    ...(inputTokens === undefined ? {} : { inputTokens: Math.max(0, Math.round(inputTokens)) }),
+    ...(cachedInputTokens === undefined
+      ? {}
+      : { cachedInputTokens: Math.max(0, Math.round(cachedInputTokens)) }),
+    ...(outputTokens === undefined ? {} : { outputTokens: Math.max(0, Math.round(outputTokens)) }),
+    ...(reasoningOutputTokens === undefined
+      ? {}
+      : { reasoningOutputTokens: Math.max(0, Math.round(reasoningOutputTokens)) }),
+    ...(base?.autoCompactThreshold !== undefined && base.autoCompactThreshold > 0
+      ? { autoCompactThreshold: Math.round(base.autoCompactThreshold) }
+      : {}),
+    updatedAt: DateTime.formatIso(input.updatedAt),
   };
 }
 
@@ -1802,6 +1851,8 @@ interface ActiveAcpTurn {
       }
     | undefined;
   contextUsage: ThreadTokenUsageSnapshot | null;
+  contextUsageUpdatedInTurn: boolean;
+  contextUsageClearedByCompaction: boolean;
   nativeMetadata: OrchestrationV2ProviderThreadNativeMetadata | null;
   readonly tools: Map<string, AcpToolCallState & { readonly backgroundCommandTaskId?: string }>;
   /** Confirmed T3 MCP tool outputs keyed by `${toolCallId}\0${tool}\0${inputHash}`. */
@@ -3149,15 +3200,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
           Queue.offer(events, event).pipe(Effect.asVoid);
+        const resolveModelContextWindow = Effect.fnUntraced(function* (sessionId: string) {
+          if (sessionId !== (yield* Ref.get(activeSessionId))) return undefined;
+          const selection = yield* Ref.get(activeSelection);
+          const setup = yield* Ref.get(activeSessionSetup);
+          if (setup === null) return undefined;
+          const flavorWindow =
+            selection === null ? undefined : flavor.getModelContextWindow?.(selection, setup);
+          if (flavorWindow !== undefined) return flavorWindow;
+          const rawModelId =
+            selection?.model ??
+            resolveAcpSessionModelId(setup.sessionSetupResult, setup.initializeResult);
+          return extractAcpModelContextWindow(rawModelId, setup);
+        });
         const withModelContextWindow = Effect.fnUntraced(function* (
           sessionId: string,
           usage: ThreadTokenUsageSnapshot,
+          windowOptions?: { readonly preserveExplicitMaxTokens?: boolean },
         ) {
-          if (sessionId !== (yield* Ref.get(activeSessionId))) return usage;
-          const selection = yield* Ref.get(activeSelection);
-          const setup = yield* Ref.get(activeSessionSetup);
-          if (selection === null || setup === null) return usage;
-          const maxTokens = flavor.getModelContextWindow?.(selection, setup);
+          if (
+            windowOptions?.preserveExplicitMaxTokens === true &&
+            usage.maxTokens !== undefined &&
+            usage.maxTokens !== null &&
+            usage.maxTokens > 0
+          ) {
+            return usage;
+          }
+          const maxTokens = yield* resolveModelContextWindow(sessionId);
           return maxTokens === undefined ? usage : { ...usage, maxTokens };
         });
         const publishProviderThreadState = Effect.fnUntraced(function* (
@@ -3196,6 +3265,38 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             ...(context === null ? { sessionScoped: true } : {}),
           });
         });
+        const providerTurnPayload = (
+          context: ActiveAcpTurn,
+          status: OrchestrationV2ProviderTurn["status"],
+          completedAt: DateTime.Utc | null,
+          tokenUsage?: OrchestrationV2ProviderTurnTokenUsage,
+        ): OrchestrationV2ProviderTurn => ({
+          id: context.providerTurnId,
+          providerThreadId: context.input.providerThread.id,
+          nodeId: context.input.rootNodeId,
+          runAttemptId: context.input.attemptId,
+          nativeTurnRef:
+            context.nativePromptId === undefined
+              ? { driver, nativeId: context.nativeTurnId, strength: "weak" }
+              : { driver, nativeId: context.nativePromptId, strength: "strong" },
+          ordinal: context.input.providerTurnOrdinal,
+          status,
+          startedAt: context.startedAt,
+          completedAt,
+          ...(tokenUsage === undefined ? {} : { tokenUsage }),
+          ...(status === "running" || status === "pending"
+            ? {}
+            : {
+                // The prompt tap only captures usage for flavors that declared
+                // per-turn counters, so undeclared agents stay unavailable here.
+                turnTokenUsage: acpPerTurnPromptUsage(
+                  context.promptUsage,
+                  context.subagents.size > 0,
+                  status,
+                  flavor.geminiPromptUsage,
+                ),
+              }),
+        });
         // Replayed history only records the snapshot; `ensureThread` publishes it.
         const projectExtractedContextUsage = Effect.fnUntraced(function* (
           notification: EffectAcpSchema.SessionNotification,
@@ -3214,7 +3315,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             new Map(current).set(notification.sessionId, usage),
           );
           const context = yield* Ref.get(activeTurn);
-          if (context?.nativeThreadId === notification.sessionId) context.contextUsage = usage;
+          if (context?.nativeThreadId === notification.sessionId) {
+            context.contextUsage = usage;
+            context.contextUsageUpdatedInTurn = true;
+            context.contextUsageClearedByCompaction = false;
+          }
           if (live) yield* publishProviderThreadState(notification.sessionId, context);
         });
         let scheduleDeferredFinalize: (context: ActiveAcpTurn) => Effect.Effect<void> = () =>
@@ -5681,6 +5786,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             };
             if (status === "completed") {
               context.contextUsage = null;
+              context.contextUsageUpdatedInTurn = false;
+              context.contextUsageClearedByCompaction = true;
               yield* Ref.update(contextUsageBySessionId, (current) => {
                 const updated = new Map(current);
                 updated.delete(context.nativeThreadId);
@@ -6718,12 +6825,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
+              const enrichedUsage = yield* withModelContextWindow(
+                notification.sessionId,
+                stateEvent.usage,
+                { preserveExplicitMaxTokens: true },
+              );
               yield* Ref.update(contextUsageBySessionId, (current) =>
-                new Map(current).set(notification.sessionId, stateEvent.usage),
+                new Map(current).set(notification.sessionId, enrichedUsage),
               );
               if (context?.nativeThreadId === notification.sessionId) {
-                context.contextUsage = stateEvent.usage;
+                context.contextUsage = enrichedUsage;
+                context.contextUsageUpdatedInTurn = true;
+                context.contextUsageClearedByCompaction = false;
               }
+              yield* publishProviderThreadState(notification.sessionId, context);
+              if (context?.nativeThreadId === notification.sessionId && !context.finalized) {
+                const now = yield* DateTime.now;
+                const liveTokenUsage = acpProviderTurnTokenUsage({
+                  contextUsage: enrichedUsage,
+                  promptUsage: undefined,
+                  updatedAt: now,
+                });
+                if (liveTokenUsage !== undefined) {
+                  yield* emitProviderEvent({
+                    type: "provider_turn.updated",
+                    driver,
+                    threadId: context.input.threadId,
+                    providerTurn: providerTurnPayload(context, "running", null, liveTokenUsage),
+                  });
+                }
+              }
+              return;
             } else {
               const metadata = yield* Ref.modify(nativeMetadataBySessionId, (current) => {
                 const merged = {
@@ -7971,6 +8103,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               if (sessionUpdateIsReplay(rawNotification)) {
                 const normalized =
                   flavor.normalizeSessionUpdate?.(rawNotification) ?? rawNotification;
+                if (
+                  normalized.update.sessionUpdate === "usage_update" &&
+                  normalized.sessionId ===
+                    ((yield* Ref.get(loadingSessionId)) ?? (yield* Ref.get(activeSessionId)))
+                ) {
+                  const usageEvent = parseSessionUpdateEvent(normalized).events.find(
+                    (event) => event._tag === "UsageUpdated",
+                  );
+                  if (usageEvent?._tag === "UsageUpdated") {
+                    const enrichedUsage = yield* withModelContextWindow(
+                      normalized.sessionId,
+                      usageEvent.usage,
+                      { preserveExplicitMaxTokens: true },
+                    );
+                    yield* Ref.update(contextUsageBySessionId, (current) =>
+                      new Map(current).set(normalized.sessionId, enrichedUsage),
+                    );
+                  }
+                }
                 yield* projectExtractedContextUsage(normalized, false);
                 yield* recordLoadedHistory(normalized, false);
                 return;
@@ -9389,37 +9540,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* pendingLateSessionSetup;
         }
 
-        const providerTurnPayload = (
-          context: ActiveAcpTurn,
-          status: OrchestrationV2ProviderTurn["status"],
-          completedAt: DateTime.Utc | null,
-        ): OrchestrationV2ProviderTurn => ({
-          id: context.providerTurnId,
-          providerThreadId: context.input.providerThread.id,
-          nodeId: context.input.rootNodeId,
-          runAttemptId: context.input.attemptId,
-          nativeTurnRef:
-            context.nativePromptId === undefined
-              ? { driver, nativeId: context.nativeTurnId, strength: "weak" }
-              : { driver, nativeId: context.nativePromptId, strength: "strong" },
-          ordinal: context.input.providerTurnOrdinal,
-          status,
-          startedAt: context.startedAt,
-          completedAt,
-          ...(status === "running" || status === "pending"
-            ? {}
-            : {
-                // The prompt tap only captures usage for flavors that declared
-                // per-turn counters, so undeclared agents stay unavailable here.
-                turnTokenUsage: acpPerTurnPromptUsage(
-                  context.promptUsage,
-                  context.subagents.size > 0,
-                  status,
-                  flavor.geminiPromptUsage,
-                ),
-              }),
-        });
-
         const terminalizeOpenRunOwnedItems = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           options: { readonly terminalizeSubagents: boolean },
@@ -9608,6 +9728,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
           ) {
             context.contextUsage = null;
+            context.contextUsageUpdatedInTurn = false;
+            context.contextUsageClearedByCompaction = true;
             yield* Ref.update(contextUsageBySessionId, (current) => {
               const updated = new Map(current);
               updated.delete(context.nativeThreadId);
@@ -9638,7 +9760,62 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
           yield* reportAgentModeChanges(context.input.threadId);
-          const turn = providerTurnPayload(context, settledStatus, now);
+          if (context.contextUsage !== null && context.contextUsage.maxTokens == null) {
+            context.contextUsage = yield* withModelContextWindow(
+              context.nativeThreadId,
+              context.contextUsage,
+              { preserveExplicitMaxTokens: true },
+            );
+            yield* Ref.update(contextUsageBySessionId, (current) =>
+              context.contextUsage === null
+                ? current
+                : new Map(current).set(context.nativeThreadId, context.contextUsage),
+            );
+          }
+          const turnPromptUsage = acpPerTurnPromptUsage(
+            context.promptUsage,
+            context.subagents.size > 0,
+            settledStatus,
+            flavor.geminiPromptUsage,
+          );
+          const resolvedMaxTokens = yield* resolveModelContextWindow(context.nativeThreadId);
+          const turnTokenUsageSnapshot = acpProviderTurnTokenUsage({
+            contextUsage: context.contextUsageUpdatedInTurn ? context.contextUsage : null,
+            promptUsage: turnPromptUsage,
+            modelMaxTokens: resolvedMaxTokens,
+            includePromptFallback:
+              !context.contextUsageClearedByCompaction && flavor.reportsPerTurnPromptUsage === true,
+            updatedAt: now,
+          });
+          if (
+            !context.contextUsageUpdatedInTurn &&
+            !context.contextUsageClearedByCompaction &&
+            turnTokenUsageSnapshot !== undefined
+          ) {
+            const synthesizedUsage: ThreadTokenUsageSnapshot = {
+              usedTokens: turnTokenUsageSnapshot.usedTokens,
+              ...(turnTokenUsageSnapshot.maxTokens == null
+                ? {}
+                : { maxTokens: turnTokenUsageSnapshot.maxTokens }),
+              ...(turnTokenUsageSnapshot.inputTokens === undefined
+                ? {}
+                : { inputTokens: turnTokenUsageSnapshot.inputTokens }),
+              ...(turnTokenUsageSnapshot.cachedInputTokens === undefined
+                ? {}
+                : { cachedInputTokens: turnTokenUsageSnapshot.cachedInputTokens }),
+              ...(turnTokenUsageSnapshot.outputTokens === undefined
+                ? {}
+                : { outputTokens: turnTokenUsageSnapshot.outputTokens }),
+              ...(turnTokenUsageSnapshot.reasoningOutputTokens === undefined
+                ? {}
+                : { reasoningOutputTokens: turnTokenUsageSnapshot.reasoningOutputTokens }),
+            };
+            context.contextUsage = synthesizedUsage;
+            yield* Ref.update(contextUsageBySessionId, (current) =>
+              new Map(current).set(context.nativeThreadId, synthesizedUsage),
+            );
+          }
+          const turn = providerTurnPayload(context, settledStatus, now, turnTokenUsageSnapshot);
           yield* emitProviderEvent({
             type: "provider_turn.updated",
             driver,
@@ -10579,6 +10756,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
+              contextUsageUpdatedInTurn: false,
+              contextUsageClearedByCompaction: false,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
               claimedToolResults: new Map(),
@@ -11163,7 +11342,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const contextUsage =
                     replayedUsage === undefined
                       ? null
-                      : yield* withModelContextWindow(sessionId, replayedUsage);
+                      : yield* withModelContextWindow(sessionId, replayedUsage, {
+                          preserveExplicitMaxTokens: true,
+                        });
                   if (contextUsage !== null) {
                     yield* Ref.update(contextUsageBySessionId, (current) =>
                       new Map(current).set(sessionId, contextUsage),

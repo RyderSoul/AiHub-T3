@@ -2,6 +2,7 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ModelSelection,
   type OrchestrationV2ProviderCapabilities,
   type ProviderSetupError,
 } from "@t3tools/contracts";
@@ -61,6 +62,10 @@ import {
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
+import {
+  extractAcpModelContextWindow,
+  resolveAcpSessionModelId,
+} from "@t3tools/provider-acp/server/runtimeModel";
 
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
 
@@ -110,6 +115,50 @@ export interface AntigravityAdapterV2Options {
   readonly continuationRequests?: Parameters<typeof makeAcpAdapterV2>[0]["continuationRequests"];
   /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
   readonly profileDirectory?: string;
+}
+
+/**
+ * Resolves the context window limit for an Antigravity ACP session, preferring
+ * any metadata window reported by the ACP runtime and falling back to known
+ * Antigravity / Gemini model defaults.
+ */
+export function antigravityModelContextWindow(
+  selection: ModelSelection,
+  session: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+  instanceId?: ProviderInstanceId,
+): number | undefined {
+  if (
+    instanceId !== undefined &&
+    selection.instanceId !== undefined &&
+    selection.instanceId !== instanceId
+  ) {
+    return undefined;
+  }
+  const rawSelectionModel =
+    selection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : selection.model.trim();
+  const sessionModelId = resolveAcpSessionModelId(
+    session.sessionSetupResult,
+    session.initializeResult,
+  );
+  const effectiveModelId = rawSelectionModel || sessionModelId;
+  const reportedWindow = extractAcpModelContextWindow(effectiveModelId, session);
+  if (reportedWindow !== undefined) {
+    return reportedWindow;
+  }
+  const normalized = effectiveModelId?.trim().toLowerCase() ?? "";
+  if (normalized.includes("1m")) {
+    return 1_000_000;
+  }
+  if (normalized.includes("gemini-1.5-pro")) {
+    return 2_000_000;
+  }
+  if (normalized.includes("claude")) {
+    return 200_000;
+  }
+  if (normalized.includes("gpt-oss")) {
+    return 128_000;
+  }
+  return 1_000_000;
 }
 
 /**
@@ -313,6 +362,8 @@ export function makeAntigravityAcpAdapterFlavor(
     promptInactivityTimeout: "15 minutes",
     reportsPerTurnPromptUsage: true,
     geminiPromptUsage: true,
+    getModelContextWindow: (selection, session) =>
+      antigravityModelContextWindow(selection, session, options.instanceId),
     ...(profileDirectory === undefined
       ? {}
       : {
