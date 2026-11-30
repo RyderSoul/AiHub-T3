@@ -76,6 +76,7 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import { TurnThroughputTrigger } from "./chat/TurnThroughputStatus";
 import { hasEnabledPersonalAntigravity } from "./swarm/SwarmBoardPanel.logic";
 import * as Schema from "effect/Schema";
 import {
@@ -4091,6 +4092,17 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </ComposerSurface.Host>
+                        {isServerThread &&
+                        !embedded &&
+                        settings.turnThroughputEnabled &&
+                        serverProjection ? (
+                          <TurnThroughputTrigger
+                            environmentId={environmentId}
+                            threadId={threadId}
+                            projection={serverProjection}
+                            disconnected={Boolean(activeEnvironmentUnavailable)}
+                          />
+                        ) : null}
                         <div className="min-h-0">
                           <div
                             data-terminal-open={terminalUiState.terminalOpen ? "true" : undefined}

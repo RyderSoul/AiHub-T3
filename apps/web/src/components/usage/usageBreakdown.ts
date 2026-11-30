@@ -1,8 +1,11 @@
-import type { UsageTokenTotals } from "@t3tools/contracts";
+import type { UsageProviderKind, UsageTokenTotals } from "@t3tools/contracts";
 import {
   isModelCostUnknown,
   type CategoryCost,
+  type ModelThroughputTotals,
   type ModelTotals,
+  type ProjectTotals,
+  type ProviderThroughputTotals,
   type SpeedCost,
 } from "@t3tools/shared/usageMerge";
 
@@ -14,6 +17,54 @@ export function sortModelsByTokens(models: readonly ModelTotals[]) {
   return models.toSorted(
     (left, right) => right.totalTokens - left.totalTokens || right.costUsd - left.costUsd,
   );
+}
+
+export function sortProjectsByMetric(
+  projects: readonly ProjectTotals[],
+  metric: "cost" | "tokens",
+) {
+  return projects.toSorted((left, right) => {
+    const primary =
+      metric === "tokens" ? right.totalTokens - left.totalTokens : right.costUsd - left.costUsd;
+    if (primary !== 0) return primary;
+    const secondary = right.totalTokens - left.totalTokens;
+    if (secondary !== 0) return secondary;
+    return String(left.key).localeCompare(String(right.key));
+  });
+}
+
+export function projectShare(project: ProjectTotals, metric: "cost" | "tokens"): number | null {
+  if (metric === "tokens") return project.tokenShare;
+  return project.records > 0 && project.unpricedRecords === project.records
+    ? null
+    : project.costShare;
+}
+
+export function sortThroughputProviders(providers: readonly ProviderThroughputTotals[]) {
+  return providers.toSorted(
+    (left, right) =>
+      right.outputTokens - left.outputTokens ||
+      (right.tokensPerSecond ?? -1) - (left.tokensPerSecond ?? -1) ||
+      left.provider.localeCompare(right.provider),
+  );
+}
+
+export function sortThroughputModels(models: readonly ModelThroughputTotals[]) {
+  return models.toSorted(
+    (left, right) =>
+      right.outputTokens - left.outputTokens ||
+      (right.tokensPerSecond ?? -1) - (left.tokensPerSecond ?? -1) ||
+      left.provider.localeCompare(right.provider) ||
+      left.model.localeCompare(right.model),
+  );
+}
+
+export function modelThroughputFor(
+  models: readonly ModelThroughputTotals[],
+  provider: UsageProviderKind,
+  model: string,
+): ModelThroughputTotals | undefined {
+  return models.find((entry) => entry.provider === provider && entry.model === model);
 }
 
 /** Unknown cost yields null cost share; unpriced models still have token shares. */

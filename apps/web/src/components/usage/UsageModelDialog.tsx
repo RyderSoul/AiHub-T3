@@ -1,6 +1,10 @@
 import { T, useGT, useLocale, Var } from "gt-react";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
+import {
+  isModelCostUnknown,
+  type ModelThroughputTotals,
+  type ModelTotals,
+} from "@t3tools/shared/usageMerge";
 
 import { mergeAnsweredUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -36,6 +40,7 @@ export interface UsageChartWindow {
 
 export function UsageModelDialog({
   model,
+  throughput,
   environments,
   metric,
   chartWindow,
@@ -43,6 +48,7 @@ export function UsageModelDialog({
   onClose,
 }: {
   readonly model: ModelTotals;
+  readonly throughput?: ModelThroughputTotals | undefined;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly metric: UsageChartMetric;
   readonly chartWindow: UsageChartWindow;
@@ -60,6 +66,7 @@ export function UsageModelDialog({
   const costUnknown = isModelCostUnknown(model);
   const hitRate = cacheHitRate(model);
   const perMillion = costPerMillionTokens(model);
+  const throughputRate = throughput?.tokensPerSecond ?? null;
   const stats = [
     { label: gt("Cost"), value: costUnknown ? gt("Unpriced") : formatUsd(model.costUsd, locale) },
     { label: gt("Tokens"), value: formatTokens(model.totalTokens) },
@@ -67,6 +74,12 @@ export function UsageModelDialog({
       ? null
       : { label: gt("Per 1M tokens"), value: formatUsd(perMillion, locale) },
     hitRate === null ? null : { label: gt("Cache hit"), value: formatPercent(hitRate) },
+    throughputRate === null
+      ? null
+      : {
+          label: gt("Output rate"),
+          value: gt("{rate} tok/s", { rate: throughputRate.toFixed(1) }),
+        },
   ].filter((stat) => stat !== null);
 
   return (
@@ -95,7 +108,13 @@ export function UsageModelDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="flex flex-col gap-8">
-            <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
+            <dl
+              className={
+                stats.length > 4
+                  ? "grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-5"
+                  : "grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4"
+              }
+            >
               {stats.map((stat) => (
                 <div key={stat.label} className="flex min-w-0 flex-col gap-0.5">
                   <dt className="text-xs text-muted-foreground">{stat.label}</dt>

@@ -1,7 +1,21 @@
-import type { ModelTotals } from "@t3tools/shared/usageMerge";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type {
+  ModelThroughputTotals,
+  ModelTotals,
+  ProjectTotals,
+  ProviderThroughputTotals,
+} from "@t3tools/shared/usageMerge";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cacheHitRate, costPerMillionTokens } from "./usageBreakdown";
+import {
+  cacheHitRate,
+  costPerMillionTokens,
+  modelThroughputFor,
+  projectShare,
+  sortProjectsByMetric,
+  sortThroughputModels,
+  sortThroughputProviders,
+} from "./usageBreakdown";
 
 const model = (
   name: string,
@@ -46,5 +60,77 @@ describe("model rates", () => {
     expect(cacheHitRate(mixed)).toBe(0.25);
     expect(costPerMillionTokens(mixed)).toBe(2);
     expect(costPerMillionTokens({ ...mixed, unpricedRecords: 4 })).toBeNull();
+  });
+
+  it("sorts projects by selected metric and computes share safely", () => {
+    const alpha: ProjectTotals = {
+      key: ProjectId.make("alpha"),
+      kind: "project",
+      environmentId: EnvironmentId.make("env-1"),
+      environmentLabel: "Local",
+      projectId: ProjectId.make("alpha"),
+      title: "Alpha",
+      costUsd: 12,
+      totalTokens: 1_000,
+      records: 1,
+      unpricedRecords: 0,
+      costShare: 0.75,
+      tokenShare: 1 / 6,
+    };
+    const beta: ProjectTotals = {
+      key: "unlinked",
+      kind: "unlinked",
+      costUsd: 4,
+      totalTokens: 5_000,
+      records: 1,
+      unpricedRecords: 0,
+      costShare: 0.25,
+      tokenShare: 5 / 6,
+    };
+
+    expect(sortProjectsByMetric([beta, alpha], "cost").map((row) => row.key)).toEqual([
+      "alpha",
+      "unlinked",
+    ]);
+    expect(sortProjectsByMetric([alpha, beta], "tokens").map((row) => row.key)).toEqual([
+      "unlinked",
+      "alpha",
+    ]);
+    expect(projectShare(alpha, "cost")).toBe(0.75);
+    expect(projectShare(beta, "tokens")).toBeCloseTo(5 / 6);
+    expect(projectShare({ ...alpha, unpricedRecords: 1 }, "cost")).toBeNull();
+  });
+
+  it("sorts throughput providers and models and resolves model throughput", () => {
+    const providers: readonly ProviderThroughputTotals[] = [
+      { provider: "codex", outputTokens: 500, modelMs: 5_000, turns: 1, tokensPerSecond: 100 },
+      { provider: "claude", outputTokens: 900, modelMs: 15_000, turns: 2, tokensPerSecond: 60 },
+    ];
+    const models: readonly ModelThroughputTotals[] = [
+      {
+        provider: "codex",
+        model: "gpt-5.4",
+        outputTokens: 500,
+        modelMs: 5_000,
+        turns: 1,
+        tokensPerSecond: 100,
+      },
+      {
+        provider: "claude",
+        model: "claude-sonnet-4-5",
+        outputTokens: 900,
+        modelMs: 15_000,
+        turns: 2,
+        tokensPerSecond: 60,
+      },
+    ];
+
+    expect(sortThroughputProviders(providers).map((p) => p.provider)).toEqual(["claude", "codex"]);
+    expect(sortThroughputModels(models).map((m) => m.model)).toEqual([
+      "claude-sonnet-4-5",
+      "gpt-5.4",
+    ]);
+    expect(modelThroughputFor(models, "codex", "gpt-5.4")?.tokensPerSecond).toBe(100);
+    expect(modelThroughputFor(models, "codex", "missing")).toBeUndefined();
   });
 });

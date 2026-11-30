@@ -146,6 +146,19 @@ describe("ClientSettings default UI language", () => {
   });
 });
 
+describe("ClientSettings turn throughput toggle", () => {
+  it("defaults turnThroughputEnabled to true and accepts boolean patches", () => {
+    expect(DEFAULT_CLIENT_SETTINGS.turnThroughputEnabled).toBe(true);
+    expect(decodeClientSettings({}).turnThroughputEnabled).toBe(true);
+    expect(decodeClientSettings({ turnThroughputEnabled: false }).turnThroughputEnabled).toBe(
+      false,
+    );
+    expect(decodeClientSettingsPatch({ turnThroughputEnabled: false })).toEqual({
+      turnThroughputEnabled: false,
+    });
+  });
+});
+
 describe("ServerSettings usage price overrides", () => {
   const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
 
