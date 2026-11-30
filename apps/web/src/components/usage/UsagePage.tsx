@@ -29,6 +29,7 @@ import {
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
+  type ModelThroughputTotals,
 } from "@t3tools/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
@@ -82,10 +83,12 @@ import { UsageLimitsSection } from "./UsageLimits";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
+import { UsageProjectsSection, UsageThroughputSection } from "./UsageMetricsPanels";
 import { UsageShareBar } from "./UsageShareBar";
 import {
   costTypeSegments,
   modelShare,
+  modelThroughputFor,
   sortModelsByTokens,
   speedCostSegments,
   tokenTypeSegments,
@@ -148,10 +151,15 @@ function selectUsageModel(key: string | null): void {
 
 function UsageModelDialogHost({
   models,
+  throughputByModel,
   onSetPrice,
   ...dialogProps
-}: Omit<Parameters<typeof UsageModelDialog>[0], "model" | "onSetPrice" | "onClose"> & {
+}: Omit<
+  Parameters<typeof UsageModelDialog>[0],
+  "model" | "throughput" | "onSetPrice" | "onClose"
+> & {
   readonly models: MergedUsage["models"];
+  readonly throughputByModel: readonly ModelThroughputTotals[];
   readonly onSetPrice: (model: string) => void;
 }) {
   const selectedKey = useAtomValue(selectedUsageModelKeyAtom);
@@ -166,6 +174,7 @@ function UsageModelDialogHost({
     <UsageModelDialog
       {...dialogProps}
       model={model}
+      throughput={modelThroughputFor(throughputByModel, model.provider, model.model)}
       onSetPrice={() => {
         selectUsageModel(null);
         onSetPrice(model.model);
@@ -582,6 +591,7 @@ export function UsagePage() {
       {showingLimits ? null : (
         <UsageModelDialogHost
           models={merged.models}
+          throughputByModel={merged.throughput.byModel}
           environments={selectedEnvironments}
           metric={metric === "tokens" ? "tokens" : "cost"}
           chartWindow={{
@@ -1091,6 +1101,16 @@ function UsageOverview({
           </div>
         )}
       </section>
+
+      <UsageProjectsSection projects={merged.projects} metric={metric} loading={loadingPartial} />
+
+      <UsageThroughputSection
+        throughput={merged.throughput}
+        models={merged.models}
+        loading={loadingPartial}
+        loadingProviders={loadingProviders}
+        onSelectModel={onSelectModel}
+      />
     </div>
   );
 }

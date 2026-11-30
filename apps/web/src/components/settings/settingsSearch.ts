@@ -532,6 +532,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "turn-throughput",
+    title: msg("Turn throughput"),
+    to: "/settings/chat",
+    searchTerms: [
+      msg("turn throughput tokens per second tok/s speed live rate composer usage stats"),
+    ],
+  },
+  {
     id: "screen-reader-announcements",
     title: msg("Screen reader announcements"),
     to: "/settings/chat",
