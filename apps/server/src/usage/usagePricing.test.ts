@@ -3,11 +3,14 @@ import { describe, expect, it } from "@effect/vitest";
 import { cursorRateModel } from "@t3tools/provider-cursor/server/accountUsage";
 import type { UsageSpeed } from "@t3tools/provider-core/server/usage";
 import {
+  BUILTIN_DEFAULT_RATES,
   cacheSavingsUsd,
   createOverrideRateTable,
+  isUnlistedModel,
   lookupRate,
   parseRateTable,
   priceUsage,
+  withBuiltinDefaultRates,
 } from "./usagePricing.ts";
 
 const rate = (input: number, cacheRead?: number) => ({
@@ -436,5 +439,169 @@ describe("usage pricing", () => {
     });
 
     expect(lookupRate(table, "example-model")).toBeNull();
+  });
+
+  it("includes mainstream OpenAI, Anthropic, and Gemini rates in BUILTIN_DEFAULT_RATES", () => {
+    expect(BUILTIN_DEFAULT_RATES.size).toBeGreaterThan(30);
+
+    for (const model of [
+      "gpt-4o",
+      "gpt-4o-mini",
+      "gpt-4.1",
+      "gpt-4.1-mini",
+      "o3",
+      "o3-mini",
+      "o4-mini",
+      "gpt-5",
+      "gpt-5-mini",
+      "gpt-5.1",
+      "gpt-5.2",
+      "gpt-5.3",
+      "gpt-5.4",
+      "gpt-6-astra",
+      "gpt-6-sol",
+      "claude-3-5-sonnet",
+      "claude-3-5-sonnet-20241022",
+      "claude-3-7-sonnet",
+      "claude-3-7-sonnet-20250219",
+      "claude-sonnet-4",
+      "claude-sonnet-4-20250514",
+      "claude-opus-4",
+      "claude-haiku-4",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-5-20250929",
+      "claude-opus-4-5",
+      "claude-opus-4-5-20251101",
+      "claude-sonnet-4-6",
+      "claude-opus-4-6",
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-3-pro",
+      "gemini-3-pro-preview",
+      "gemini-3-flash",
+      "gemini-3-flash-preview",
+      "gemini-4-argon",
+      "gemini-4-carbon",
+      "gemini-4-hydrogen",
+      "gemini-4-neon",
+    ]) {
+      const found = lookupRate(BUILTIN_DEFAULT_RATES, model);
+      expect(found, `expected built-in rate for ${model}`).not.toBeNull();
+      expect(found!.inputCostPerToken).toBeGreaterThan(0);
+      expect(found!.outputCostPerToken).toBeGreaterThan(0);
+    }
+
+    // Unlisted Gemini 3/4 variants fall back to the matching Gemini tier rate.
+    expect(lookupRate(BUILTIN_DEFAULT_RATES, "gemini-4-xenon")).toEqual(
+      lookupRate(BUILTIN_DEFAULT_RATES, "gemini-4-pro"),
+    );
+    expect(lookupRate(BUILTIN_DEFAULT_RATES, "gemini-4-xenon-flash")).toEqual(
+      lookupRate(BUILTIN_DEFAULT_RATES, "gemini-4-flash"),
+    );
+    expect(lookupRate(BUILTIN_DEFAULT_RATES, "gemini-4-xenon-flash-lite")).toEqual(
+      lookupRate(BUILTIN_DEFAULT_RATES, "gemini-4-flash-lite"),
+    );
+    expect(lookupRate(BUILTIN_DEFAULT_RATES, "gemini-3-pro-custom")).toEqual(
+      lookupRate(BUILTIN_DEFAULT_RATES, "gemini-3-pro"),
+    );
+    expect(lookupRate(BUILTIN_DEFAULT_RATES, "gemini-3-flash-custom")).toEqual(
+      lookupRate(BUILTIN_DEFAULT_RATES, "gemini-3-flash"),
+    );
+  });
+
+  it("layers fetched LiteLLM rates over BUILTIN_DEFAULT_RATES without overwriting them", () => {
+    const fetched = parseRateTable({
+      "gpt-5.4": rate(9e-6, 9e-7),
+    });
+    const merged = withBuiltinDefaultRates(fetched);
+
+    expect(lookupRate(merged, "gpt-5.4")?.inputCostPerToken).toBe(9e-6);
+    expect(lookupRate(merged, "claude-sonnet-4-6")).toEqual(
+      lookupRate(BUILTIN_DEFAULT_RATES, "claude-sonnet-4-6"),
+    );
+    expect(withBuiltinDefaultRates(parseRateTable({}))).toBe(BUILTIN_DEFAULT_RATES);
+  });
+
+  it("normalizes Magpie gateway prefixes, date/search suffixes, and dot aliases while respecting exact overrides", () => {
+    const table = withBuiltinDefaultRates(
+      parseRateTable({
+        "openai/gpt-5.4": rate(3e-6, 3e-7),
+      }),
+    );
+
+    expect(lookupRate(table, "remote-magpie/ai-studio/gemini-2.5-pro")).toEqual(
+      lookupRate(table, "gemini-2.5-pro"),
+    );
+    expect(lookupRate(table, "remote-magpie/ai-studio/gemini-4-hydrogen-search")).toEqual(
+      lookupRate(table, "gemini-4-hydrogen"),
+    );
+    expect(lookupRate(table, "gemini-4-hydrogen-search")).toEqual(
+      lookupRate(table, "gemini-4-hydrogen"),
+    );
+    expect(lookupRate(table, "remote-magpie/group/claude-sonnet-4-6")).toEqual(
+      lookupRate(table, "claude-sonnet-4-6"),
+    );
+    expect(lookupRate(table, "remote-magpie/group/mix-claude-sonnet-4-6")).toEqual(
+      lookupRate(table, "claude-sonnet-4-6"),
+    );
+    expect(lookupRate(table, "remote-magpie/openai/gpt-5.4")?.inputCostPerToken).toBe(3e-6);
+    expect(lookupRate(table, "remote-magpie/codex/gpt-5.4-2026-03-05")).toEqual(
+      lookupRate(table, "gpt-5.4"),
+    );
+    expect(lookupRate(table, "magpie/gpt-4o-2024-11-20")).toEqual(lookupRate(table, "gpt-4o"));
+    expect(lookupRate(table, "magpie/ai-studio/gemini-2.5-flash-search")).toEqual(
+      lookupRate(table, "gemini-2.5-flash"),
+    );
+    expect(lookupRate(table, "ai-studio/gemini-2.5-flash-lite")).toEqual(
+      lookupRate(table, "gemini-2.5-flash-lite"),
+    );
+    expect(lookupRate(table, "group/mix-claude-sonnet-4.6")).toEqual(
+      lookupRate(table, "claude-sonnet-4-6"),
+    );
+    expect(lookupRate(table, "claude-3.5-sonnet-latest")).toEqual(
+      lookupRate(table, "claude-3-5-sonnet"),
+    );
+    expect(lookupRate(table, "gemini-2.5-pro-preview-05-06")).toEqual(
+      lookupRate(table, "gemini-2.5-pro"),
+    );
+
+    // Unpriceable family names and custom unpriced groups stay unpriced unless overridden.
+    expect(lookupRate(table, "magpie/opus")).toBeNull();
+    expect(lookupRate(table, "remote-magpie/group/sonnet")).toBeNull();
+    expect(lookupRate(table, "group/jinx-fufu-heihei")).toBeNull();
+
+    // Unlisted model detection ignores tier fallbacks and skips unpriceable gateway aliases.
+    expect(isUnlistedModel(parseRateTable({ "gemini-4-pro": rate(2e-6) }), "gemini-4-xenon")).toBe(
+      true,
+    );
+    expect(isUnlistedModel(table, "magpie/opus")).toBe(false);
+
+    // Exact overrides always win before any prefix or suffix stripping.
+    const overrides = createOverrideRateTable({
+      "group/jinx-fufu-heihei": { inputCostPerMillionTokens: 12, outputCostPerMillionTokens: 36 },
+      "group/mix-claude-sonnet-4-6": {
+        inputCostPerMillionTokens: 20,
+        outputCostPerMillionTokens: 40,
+      },
+      "remote-magpie/ai-studio/gemini-4-hydrogen-search": {
+        inputCostPerMillionTokens: 9,
+        outputCostPerMillionTokens: 27,
+      },
+    });
+    expect(priceUsage(table, record("group/jinx-fufu-heihei"), overrides)).toMatchObject({
+      costUsd: 72,
+      costSource: "modelPriced",
+    });
+    expect(priceUsage(table, record("group/mix-claude-sonnet-4-6"), overrides)).toMatchObject({
+      costUsd: 100,
+      costSource: "modelPriced",
+    });
+    expect(
+      priceUsage(table, record("remote-magpie/ai-studio/gemini-4-hydrogen-search"), overrides),
+    ).toMatchObject({
+      costUsd: 54,
+      costSource: "modelPriced",
+    });
   });
 });
