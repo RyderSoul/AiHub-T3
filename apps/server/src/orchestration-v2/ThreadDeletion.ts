@@ -228,14 +228,18 @@ export const runDirectThreadHardCleanup = Effect.fn("ThreadDeletion.runDirectThr
     }
 
     if (maintenance !== undefined) {
-      yield* maintenance.purgeDeletedThread(input.threadId).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Failed to purge deleted thread via ProjectionMaintenance", {
-            threadId: input.threadId,
-            cause,
-          }),
-        ),
-      );
+      yield* maintenance
+        .purgeDeletedThread(input.threadId, {
+          ignorePendingOutbox: input.skipOutboxEffectsCleanup !== true,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to purge deleted thread via ProjectionMaintenance", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
       return;
     }
 

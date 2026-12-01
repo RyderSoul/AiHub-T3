@@ -10,6 +10,7 @@ import {
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -216,6 +217,8 @@ interface AntigravityProviderOptions {
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
+  /** Last saved values, because the health check does not run a PATH agy and observes neither. */
+  readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
 }
 
 function omitUsageLimits(draft: ServerProviderDraft): ServerProviderDraft {
@@ -239,6 +242,15 @@ function antigravityRuntimeModes(
     ? ["approval-required", "auto-accept-edits", "auto", "full-access"]
     : RUNTIME_MODES_WITHOUT_AUTO;
 }
+
+/**
+ * True during an explicit `refreshUsage` call so drivers can distinguish explicit
+ * quota requests from background/health-check refreshes of unverified PATH binaries.
+ */
+export const ExplicitUsageLimitsRefresh = Context.Reference<boolean>(
+  "t3/provider/AntigravityProvider/ExplicitUsageLimitsRefresh",
+  { defaultValue: () => false },
+);
 
 export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(function* (
   settings: AntigravitySettings,
@@ -266,9 +278,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       enabled: settings.enabled,
       checkedAt,
       models: [],
+      slashCommands: options.rememberedMetadata?.slashCommands ?? [],
       probe: {
         installed: false,
-        version: null,
+        version: options.rememberedMetadata?.version ?? null,
         status: "warning",
         auth: { status: "unknown", ...(options.auth ? { type: options.auth.type } : {}) },
         message: settings.enabled
@@ -781,6 +794,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ? {
             refreshUsage: (options.invalidateUsageCache ?? Effect.void).pipe(
               Effect.andThen(refreshUsageLimits()),
+              Effect.provideService(ExplicitUsageLimitsRefresh, true),
             ),
           }
         : {}),

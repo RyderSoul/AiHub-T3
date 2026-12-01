@@ -42,6 +42,7 @@ export interface ProjectionMaintenanceV2Shape {
    */
   readonly purgeDeletedThread: (
     threadId: ThreadId,
+    options?: { readonly ignorePendingOutbox?: boolean | undefined },
   ) => Effect.Effect<number, ProjectionMaintenanceError>;
 }
 
@@ -679,11 +680,12 @@ export const hardPurgeThreadRows = Effect.fn("ProjectionMaintenance.hardPurgeThr
 /**
  * Returns deleted thread IDs whose rows can be permanently purged without breaking
  * live run-fork descendants, active delegated child threads, pending merge-backs,
- * or (when scanning all threads) active effect-outbox work.
+ * or (unless `ignorePendingOutbox` is true) active effect-outbox work.
  */
 export const findPurgeableDeletedThreadIds = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   deletedThreadId?: ThreadId | undefined,
+  options?: { readonly ignorePendingOutbox?: boolean | undefined },
 ) {
   const tables = yield* listExistingTables(sql).pipe(NodeSqliteClient.readOnly);
   const ids = new Set<string>();
@@ -743,7 +745,7 @@ export const findPurgeableDeletedThreadIds = Effect.fnUntraced(function* (
     `.pipe(NodeSqliteClient.readOnly);
     for (const row of blockedRows) blocked.add(row.thread_id);
 
-    if (deletedThreadId === undefined && hasOutbox) {
+    if (options?.ignorePendingOutbox !== true && hasOutbox) {
       const busyRows = yield* sql<{ readonly thread_id: string }>`
         SELECT DISTINCT thread_id
         FROM orchestration_v2_effect_outbox
@@ -1038,8 +1040,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     const purgeThreads = Effect.fnUntraced(function* (
       deletedThreadId: ThreadId | undefined,
       betweenPages: Effect.Effect<void>,
+      options?: { readonly ignorePendingOutbox?: boolean | undefined },
     ) {
-      const threadIds = yield* findPurgeableDeletedThreadIds(sql, deletedThreadId);
+      const threadIds = yield* findPurgeableDeletedThreadIds(sql, deletedThreadId, options);
       let purged = 0;
       for (const threadId of threadIds) {
         purged += yield* hardPurgeThreadRows(sql, threadId, { requireDeletedTombstone: true });
@@ -1049,8 +1052,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       return purged;
     });
 
-    const purgeDeletedThread: ProjectionMaintenanceV2Shape["purgeDeletedThread"] = (threadId) =>
-      purgeThreads(threadId, Effect.void).pipe(
+    const purgeDeletedThread: ProjectionMaintenanceV2Shape["purgeDeletedThread"] = (
+      threadId,
+      options,
+    ) =>
+      purgeThreads(threadId, Effect.void, options).pipe(
         Effect.withSpan("ProjectionMaintenance.purgeDeletedThread"),
         Effect.mapError(
           (cause) => new ProjectionMaintenanceError({ operation: "purge deleted thread", cause }),
