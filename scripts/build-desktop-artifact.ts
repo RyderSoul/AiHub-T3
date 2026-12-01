@@ -1852,13 +1852,6 @@ const buildCommandEnvWithRepoBin = Effect.fn("buildCommandEnvWithRepoBin")(funct
   if (!pathParts.includes(repoBinDir) && (yield* fs.exists(repoBinDir))) {
     env.PATH = [...pathParts, repoBinDir].join(delimiter);
   }
-  if (hostPlatform === "darwin" && !env.CPLUS_INCLUDE_PATH) {
-    const devDir = env.DEVELOPER_DIR || "/Library/Developer/CommandLineTools";
-    const sdkLibcxxInclude = path.join(devDir, "SDKs/MacOSX.sdk/usr/include/c++/v1");
-    if (yield* fs.exists(sdkLibcxxInclude)) {
-      env.CPLUS_INCLUDE_PATH = sdkLibcxxInclude;
-    }
-  }
   return env;
 });
 
