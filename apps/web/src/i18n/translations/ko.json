@@ -1774,6 +1774,7 @@
   "dec509ec41570c46": "앱 열기",
   "60e61c1f47ab5efe": "작업 전환",
   "db0b0f5af59690af": "스레드",
+  "1779d24d679c3e53": "Swarm 보드 열기",
   "302b55f66796f688": "풀 리퀘스트를 연결할 수 없습니다",
   "28e9aee059c43f2a": "풀 리퀘스트 연결을 해제할 수 없습니다",
   "dbce00d60f9f5e09": "요청에 실패했습니다.",
@@ -12515,11 +12516,94 @@
   "ffaa75d2db1e7cc1": "업데이트가 적용되지 않았습니다",
   "626bcbe04dc55f93": "T3 Code가 아직 {current}입니다. 업데이트 버튼에서 {version}을(를) 다시 설치하세요.",
   "49214c047fbb1606": "제공자 업데이트가 중단되었습니다",
+  "2dce535d4f5ca0ed": "종료됨",
+  "7b4c6014fb1af244": "코디네이터",
+  "cbfab84097a2d2dc": "워커",
+  "cdab7266307ee937": "브리프",
+  "2d506df2faf76178": "정체",
+  "2b8e4b16af2b3f45": "블로커",
+  "150e10b6128f54ec": "네이티브 Antigravity Swarm",
+  "791b707b810d7d88": "Swarm 멤버 필터링",
+  "42fd6c32f4f07722": "네이티브 Swarm",
+  "b0101d0e078b923a": [
+    "활성 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " / 전체 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
+  "29f0824614831f53": "개요",
+  "77778bad196b035f": "멤버",
+  "ac11263533a33ef7": [
+    "활성 (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "aa3c0b5745366e9d": [
+    "전체 (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "435588d8dff03784": "현재 필터와 일치하는 멤버가 없습니다.",
+  "cace44c25b2529ad": "필터링됨",
+  "f47b87a64b1068c1": "보드 필터링",
+  "a8bb8df4d7df92b5": "공유 메시지 보드",
+  "76fc40cc0a931b7c": "최신순",
+  "33f61ceb98a7f91d": "오래된순",
+  "b8ebf81a5f9993c7": [
+    "최신 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "개 표시 중 (전체 ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    "개 보드 메시지)."
+  ],
+  "e7f4c98c70502ead": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 기준 필터링됨"
+  ],
+  "4f113bb0bc732b3d": "지우기",
+  "23086bf4abec7a97": [
+    "아직 ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    "의 보드 메시지가 없습니다."
+  ],
+  "0c4e7bf5d0bc5f1b": "아직 게시된 메시지가 없습니다. 코디네이터와 워커의 업데이트가 여기에 표시됩니다.",
+  "4513a9edfc6587df": "로컬 Antigravity 상태에서 읽어오는 읽기 전용 실시간 보기입니다. Swarm을 제어하려면 채팅에서 코디네이터에게 메시지를 보내세요.",
   "2a1419da20c2bb27": "Queued",
   "67733c48eaaec73a": "Plan",
   "bdbc3800fcc2daab": "Progress",
   "4f58511be68fcdd4": "Finding",
-  "2b8e4b16af2b3f45": "Blocker",
   "e7f0a92a0c0da9a7": "worktree",
   "55b672025b32a724": "shared",
   "ae1e71464abcfee7": "Failed to load swarm session.",
@@ -12527,6 +12611,7 @@
   "65b6f3612fa3d53c": "Failed to update swarm status.",
   "96c9624edeaacb76": "Failed to post message.",
   "1b96080b624f2b04": "Refresh swarm board",
+  "2d7d0b6e62261682": "Swarm 보드 모드",
   "7de691c2294e1e1a": "Swarm goal",
   "b8df120b83309570": "Optional goal for the cross-model swarm...",
   "0af5151fc67b31a1": "Message kind",
@@ -12541,12 +12626,13 @@
   "ba6d54c7cff7ea79": "Personal Google OAuth isolation active",
   "9f392344dad87cb5": "크로스 모델 /xswarm은 개인 Antigravity OAuth 계정을 자동 팬아웃에서 격리하면서 Codex, Claude 및 API 키/Vertex/Enterprise Gemini 워커를 예약합니다. 개인 Antigravity 계정은 터미널 agy CLI로 전환하지 않고 T3 Code에서 직접 Antigravity 기본 /swarm을 실행할 수 있습니다.",
   "66fcd82aa334a4b5": "Launch agy CLI",
+  "6940f747f91ecf14": "기본 /swarm",
+  "bcf30a88a32382d2": "크로스 모델 /xswarm",
   "7524898054895026": "No swarm session on this thread",
-  "ec4d826ef49a71f0": "격리된 멀티 모델 오케스트레이션 실행을 시작하려면 입력창에 /xswarm <목표>를 입력하거나 아래에서 공유 보드를 초기화하세요.",
+  "72961594b73455a4": "격리된 크로스 모델 오케스트레이션 실행을 시작하려면 입력창에 /xswarm <목표>를 입력하거나, Antigravity에서 기본 /swarm을 실행하거나, 아래에서 공유 보드를 초기화하세요.",
   "3030a0ed5b9348dc": "Initialize Swarm Board",
   "db2fec7c6c08a6b4": "Workers",
   "cabdc9cbbd37c386": "No workers registered yet. Workers spawned via swarm_spawn_worker appear here with their isolation mode and status.",
-  "a8bb8df4d7df92b5": "Shared Message Board",
   "930020cf0ff47fe5": "No messages posted yet. Coordinator and worker updates appear chronologically here.",
   "52adbc863aeb5e59": "복사하지 못했습니다",
   "0944728904d886d2": "{label} 채도 및 밝기",

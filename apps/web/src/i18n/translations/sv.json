@@ -1775,6 +1775,7 @@
   "dec509ec41570c46": "Öppna app",
   "60e61c1f47ab5efe": "Växla uppgift",
   "db0b0f5af59690af": "Tråd",
+  "1779d24d679c3e53": "Öppna Swarm-tavlan",
   "302b55f66796f688": "Det gick inte att länka pull request",
   "28e9aee059c43f2a": "Det gick inte att ta bort länken till pull request",
   "dbce00d60f9f5e09": "Begäran misslyckades.",
@@ -12574,11 +12575,94 @@
   "ffaa75d2db1e7cc1": "Uppdateringen tillämpades inte",
   "626bcbe04dc55f93": "T3 Code har fortfarande {current}. Installera {version} igen med uppdateringsknappen.",
   "49214c047fbb1606": "Leverantörsuppdateringen avbröts",
+  "2dce535d4f5ca0ed": "Avslutad",
+  "7b4c6014fb1af244": "Koordinator",
+  "cbfab84097a2d2dc": "Worker",
+  "cdab7266307ee937": "Uppdrag",
+  "2d506df2faf76178": "Avstannad",
+  "2b8e4b16af2b3f45": "Blockerare",
+  "150e10b6128f54ec": "Inbyggd Antigravity Swarm",
+  "791b707b810d7d88": "Filtrera swarm-medlemmar",
+  "42fd6c32f4f07722": "Inbyggd Swarm",
+  "b0101d0e078b923a": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " aktiva / ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " totalt"
+  ],
+  "29f0824614831f53": "Översikt",
+  "77778bad196b035f": "Medlemmar",
+  "ac11263533a33ef7": [
+    "Aktiva (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "aa3c0b5745366e9d": [
+    "Alla (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "435588d8dff03784": "Inga medlemmar matchar det aktuella filtret.",
+  "cace44c25b2529ad": "Filtrerad",
+  "f47b87a64b1068c1": "Filtrera tavla",
+  "a8bb8df4d7df92b5": "Delad meddelandetavla",
+  "76fc40cc0a931b7c": "Nyaste först",
+  "33f61ceb98a7f91d": "Äldsta först",
+  "b8ebf81a5f9993c7": [
+    "Visar de senaste ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " av ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " meddelandena på tavlan."
+  ],
+  "e7f4c98c70502ead": [
+    "Filtrerad efter ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "4f113bb0bc732b3d": "Rensa",
+  "23086bf4abec7a97": [
+    "Inga tavelmeddelanden från ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " ännu."
+  ],
+  "0c4e7bf5d0bc5f1b": "Inga meddelanden har publicerats ännu. Uppdateringar från koordinatorn och workers visas här.",
+  "4513a9edfc6587df": "Skrivskyddad livevy från lokalt Antigravity-tillstånd. Skriv till koordinatorn i chatten för att styra swarmen.",
   "2a1419da20c2bb27": "Queued",
   "67733c48eaaec73a": "Plan",
   "bdbc3800fcc2daab": "Progress",
   "4f58511be68fcdd4": "Finding",
-  "2b8e4b16af2b3f45": "Blocker",
   "e7f0a92a0c0da9a7": "worktree",
   "55b672025b32a724": "shared",
   "ae1e71464abcfee7": "Failed to load swarm session.",
@@ -12586,6 +12670,7 @@
   "65b6f3612fa3d53c": "Failed to update swarm status.",
   "96c9624edeaacb76": "Failed to post message.",
   "1b96080b624f2b04": "Refresh swarm board",
+  "2d7d0b6e62261682": "Läge för Swarm-tavla",
   "7de691c2294e1e1a": "Swarm goal",
   "b8df120b83309570": "Optional goal for the cross-model swarm...",
   "0af5151fc67b31a1": "Message kind",
@@ -12600,12 +12685,13 @@
   "ba6d54c7cff7ea79": "Personal Google OAuth isolation active",
   "9f392344dad87cb5": "Modellöverskridande /xswarm schemalägger Codex-, Claude- och API-nyckel-/Vertex-/Enterprise-Gemini-workers samtidigt som personliga Antigravity OAuth-konton isoleras från automatiserad fan-out. Personliga Antigravity-konton kan köra Antigravitys inbyggda /swarm direkt i T3 Code utan att växla till terminalens agy CLI.",
   "66fcd82aa334a4b5": "Launch agy CLI",
+  "6940f747f91ecf14": "Inbyggd /swarm",
+  "bcf30a88a32382d2": "Modellöverskridande /xswarm",
   "7524898054895026": "No swarm session on this thread",
-  "ec4d826ef49a71f0": "Skriv /xswarm <mål> i inmatningsfältet för att starta en isolerad multimodell-orkestrering, eller initiera den delade tavlan nedan.",
+  "72961594b73455a4": "Skriv /xswarm <mål> i inmatningsfältet för att starta en isolerad modellöverskridande orkestrering, kör inbyggd /swarm i Antigravity eller initiera den delade tavlan nedan.",
   "3030a0ed5b9348dc": "Initialize Swarm Board",
   "db2fec7c6c08a6b4": "Workers",
   "cabdc9cbbd37c386": "No workers registered yet. Workers spawned via swarm_spawn_worker appear here with their isolation mode and status.",
-  "a8bb8df4d7df92b5": "Shared Message Board",
   "930020cf0ff47fe5": "No messages posted yet. Coordinator and worker updates appear chronologically here.",
   "52adbc863aeb5e59": "Kunde inte kopiera",
   "0944728904d886d2": "Mättnad och ljusstyrka för {label}",

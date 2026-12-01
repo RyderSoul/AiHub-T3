@@ -1,6 +1,7 @@
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
   type EnvironmentId,
+  NativeSwarmSnapshot,
   SwarmBoardMessage,
   type SwarmEnsureSessionInput,
   type SwarmPostMessageInput,
@@ -20,6 +21,9 @@ import { readPreparedConnection } from "~/state/session";
 
 const decodeSnapshotOrNull = Schema.decodeUnknownSync(
   Schema.toCodecJson(Schema.NullOr(SwarmSnapshot)),
+);
+const decodeNativeSnapshotOrNull = Schema.decodeUnknownSync(
+  Schema.toCodecJson(Schema.NullOr(NativeSwarmSnapshot)),
 );
 const decodeSession = Schema.decodeUnknownSync(Schema.toCodecJson(SwarmSession));
 const decodeMessage = Schema.decodeUnknownSync(Schema.toCodecJson(SwarmBoardMessage));
@@ -168,6 +172,20 @@ export function fetchSwarmByThread(
     path: `/api/swarm/by-thread/${encodeURIComponent(threadId)}`,
     signal: options?.signal,
     decode: decodeSnapshotOrNull,
+  });
+}
+
+export function fetchNativeSwarmByThread(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  options?: { readonly signal?: AbortSignal | undefined },
+): Promise<NativeSwarmSnapshot | null> {
+  return requestSwarmJson({
+    environmentId,
+    method: "GET",
+    path: `/api/swarm/native/by-thread/${encodeURIComponent(threadId)}`,
+    signal: options?.signal,
+    decode: decodeNativeSnapshotOrNull,
   });
 }
 

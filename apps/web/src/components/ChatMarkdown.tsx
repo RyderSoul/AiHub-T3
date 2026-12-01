@@ -38,6 +38,7 @@ import {
   MailIcon,
   MessageSquareIcon,
   MessageSquareWarningIcon,
+  Network,
   OctagonAlertIcon,
   PresentationIcon,
   StarIcon,
@@ -149,7 +150,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
-import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
@@ -234,6 +235,8 @@ import {
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./chat/markdownActionFailure";
+import { ContextChip, ContextChipLabel } from "./ContextChip";
+import { isAntigravitySwarmBoardHref } from "./swarm/NativeSwarmBoardView.logic";
 
 const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 
@@ -445,6 +448,7 @@ function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
+  if (isAntigravitySwarmBoardHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
@@ -1328,6 +1332,47 @@ const CHAT_MARKDOWN_COMPONENTS = {
         renderContextReference({ ...contextReference, label, leading, trailing })
       ) : (
         <span>{label}</span>
+      );
+    }
+    if (href && isAntigravitySwarmBoardHref(href)) {
+      const writtenLabel = hastPlainTextDeep(node).trim();
+      const label =
+        writtenLabel.length > 0 && !isAntigravitySwarmBoardHref(writtenLabel)
+          ? writtenLabel
+          : gt("Open Swarm Board");
+      const copyMarkdown = `[${label.replace(/[\\[\]]/g, "\\$&")}](${href})`;
+      if (!threadRef) {
+        return (
+          <ContextChip
+            data-markdown-copy={copyMarkdown}
+            data-native-swarm-board-link=""
+            kind="thread"
+          >
+            <Network aria-hidden />
+            <ContextChipLabel>{label}</ContextChipLabel>
+          </ContextChip>
+        );
+      }
+      return (
+        <ContextChip
+          kind="thread"
+          render={
+            <button
+              aria-label={label}
+              data-markdown-copy={copyMarkdown}
+              data-native-swarm-board-link=""
+              type="button"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                useRightPanelStore.getState().open(threadRef, "swarm");
+              }}
+            />
+          }
+        >
+          <Network aria-hidden />
+          <ContextChipLabel>{label}</ContextChipLabel>
+        </ContextChip>
       );
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";

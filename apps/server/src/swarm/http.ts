@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  NativeSwarmSnapshot,
   SwarmBoardMessage,
   SwarmEnsureSessionInput,
   SwarmPostMessageInput,
@@ -30,10 +31,12 @@ import {
   failEnvironmentScopeRequired,
 } from "../auth/http.ts";
 import { requestUrl } from "../requestUrl.ts";
+import * as NativeSwarmService from "./NativeSwarmService.ts";
 import * as SwarmBoardStore from "./SwarmBoardStore.ts";
 import * as SwarmService from "./SwarmService.ts";
 
 const SWARM_BY_THREAD_PATH = "/api/swarm/by-thread/:threadId";
+const NATIVE_SWARM_BY_THREAD_PATH = "/api/swarm/native/by-thread/:threadId";
 const SWARM_SESSIONS_PATH = "/api/swarm/sessions";
 const SWARM_MESSAGES_PATH = "/api/swarm/:swarmId/messages";
 const SWARM_STATUS_PATH = "/api/swarm/:swarmId/status";
@@ -49,6 +52,9 @@ const decodeThreadId = Schema.decodeUnknownEffect(ThreadId);
 const encodeSession = Schema.encodeEffect(Schema.toCodecJson(SwarmSession));
 const encodeMessage = Schema.encodeEffect(Schema.toCodecJson(SwarmBoardMessage));
 const encodeSnapshotOrNull = Schema.encodeEffect(Schema.toCodecJson(Schema.NullOr(SwarmSnapshot)));
+const encodeNativeSnapshotOrNull = Schema.encodeEffect(
+  Schema.toCodecJson(Schema.NullOr(NativeSwarmSnapshot)),
+);
 
 const authenticateRoute = Effect.fnUntraced(function* (requiredScope: AuthEnvironmentScope) {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -135,6 +141,37 @@ const handleGetByThread = Effect.gen(function* () {
       Effect.succeed(jsonError(400, "invalid_request", error.message)),
     SwarmStoreError: (error) => Effect.succeed(jsonError(500, "store_error", error.message)),
     SchemaError: () => Effect.succeed(jsonError(500, "encode_error", "Failed to encode swarm.")),
+    ...handleAuthTags,
+  }),
+);
+
+const handleGetNativeByThread = Effect.gen(function* () {
+  yield* authenticateRoute(AuthOrchestrationReadScope);
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const url = requestUrl(request);
+  const rawThreadId = Option.isSome(url)
+    ? extractSingleSegment(url.value.pathname, "/api/swarm/native/by-thread/")
+    : null;
+  const threadId = yield* decodeThreadId(rawThreadId).pipe(
+    Effect.mapError(
+      () =>
+        new SwarmBoardStore.SwarmValidationError({
+          message: "Valid threadId path parameter is required.",
+        }),
+    ),
+  );
+  const nativeSwarm = yield* Effect.serviceOption(NativeSwarmService.NativeSwarmService);
+  const snapshot = Option.isSome(nativeSwarm)
+    ? yield* nativeSwarm.value.getByThread(threadId)
+    : null;
+  const body = yield* encodeNativeSnapshotOrNull(snapshot);
+  return HttpServerResponse.jsonUnsafe(body, { status: 200, headers: NO_STORE_HEADERS });
+}).pipe(
+  Effect.catchTags({
+    SwarmValidationError: (error) =>
+      Effect.succeed(jsonError(400, "invalid_request", error.message)),
+    SchemaError: () =>
+      Effect.succeed(jsonError(500, "encode_error", "Failed to encode native swarm.")),
     ...handleAuthTags,
   }),
 );
@@ -243,6 +280,7 @@ const handleUpdateStatus = Effect.gen(function* () {
 
 export const layer = Layer.mergeAll(
   HttpRouter.add("GET", SWARM_BY_THREAD_PATH, handleGetByThread),
+  HttpRouter.add("GET", NATIVE_SWARM_BY_THREAD_PATH, handleGetNativeByThread),
   HttpRouter.add("POST", SWARM_SESSIONS_PATH, handleEnsureSession),
   HttpRouter.add("POST", SWARM_MESSAGES_PATH, handlePostMessage),
   HttpRouter.add("PATCH", SWARM_STATUS_PATH, handleUpdateStatus),

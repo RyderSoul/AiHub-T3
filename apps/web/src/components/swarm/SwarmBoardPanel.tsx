@@ -1,4 +1,5 @@
 import type {
+  NativeSwarmSnapshot,
   ProjectId,
   ScopedThreadRef,
   SwarmBoardMessageKind,
@@ -30,12 +31,16 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { Textarea } from "~/components/ui/textarea";
+import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRightPanelStore } from "~/rightPanelStore";
 
+import { NativeSwarmBoardView } from "./NativeSwarmBoardView";
+import { isNativeSwarmLive } from "./NativeSwarmBoardView.logic";
 import {
   ensureSwarmSession,
+  fetchNativeSwarmByThread,
   fetchSwarmByThread,
   postSwarmMessage,
   updateSwarmStatus,
@@ -51,6 +56,8 @@ import {
 
 const ACTIVE_SWARM_POLL_INTERVAL_MS = 3500;
 
+type SwarmBoardMode = "native" | "xswarm";
+
 export interface SwarmBoardPanelProps {
   readonly threadRef: ScopedThreadRef;
   readonly projectId?: ProjectId | null | undefined;
@@ -58,6 +65,7 @@ export interface SwarmBoardPanelProps {
   readonly hasPersonalAntigravity: boolean;
   readonly onLaunchAgyCli?: (() => void) | undefined;
   readonly initialSnapshot?: SwarmSnapshot | null | undefined;
+  readonly initialNativeSnapshot?: NativeSwarmSnapshot | null | undefined;
 }
 
 function formatMessageTime(iso: string): string {
@@ -66,15 +74,34 @@ function formatMessageTime(iso: string): string {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function firstRejectedErrorMessage(
+  results: ReadonlyArray<PromiseSettledResult<unknown>>,
+  fallback: string,
+): string | null {
+  for (const result of results) {
+    if (result.status === "rejected") {
+      return result.reason instanceof Error ? result.reason.message : fallback;
+    }
+  }
+  return null;
+}
+
 export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
   const gt = useGT();
   const messages = useMessages();
   const openThread = useRightPanelStore((state) => state.openThread);
 
+  const hasInitialState =
+    props.initialSnapshot !== undefined || props.initialNativeSnapshot !== undefined;
+
   const [snapshot, setSnapshot] = useState<SwarmSnapshot | null>(
     () => props.initialSnapshot ?? null,
   );
-  const [loading, setLoading] = useState<boolean>(props.initialSnapshot === undefined);
+  const [nativeSnapshot, setNativeSnapshot] = useState<NativeSwarmSnapshot | null>(
+    () => props.initialNativeSnapshot ?? null,
+  );
+  const [selectedMode, setSelectedMode] = useState<SwarmBoardMode | null>(null);
+  const [loading, setLoading] = useState<boolean>(!hasInitialState);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusBusy, setStatusBusy] = useState<boolean>(false);
   const [initBusy, setInitBusy] = useState<boolean>(false);
@@ -85,71 +112,78 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
   const [draftBody, setDraftBody] = useState<string>("");
   const [postingMessage, setPostingMessage] = useState<boolean>(false);
 
+  const applyFetchResults = useStableCallback(
+    (
+      xswarmResult: PromiseSettledResult<SwarmSnapshot | null>,
+      nativeResult: PromiseSettledResult<NativeSwarmSnapshot | null>,
+    ) => {
+      if (xswarmResult.status === "fulfilled") {
+        setSnapshot(xswarmResult.value);
+      }
+      if (nativeResult.status === "fulfilled") {
+        setNativeSnapshot(nativeResult.value);
+      }
+      const nextError = firstRejectedErrorMessage(
+        [xswarmResult, nativeResult],
+        gt("Failed to load swarm session."),
+      );
+      setErrorMessage(nextError);
+    },
+  );
+
   const refreshSnapshot = useStableCallback(
     async (options?: { readonly silent?: boolean; readonly signal?: AbortSignal }) => {
       if (!options?.silent) {
         setLoading(true);
       }
-      try {
-        const next = await fetchSwarmByThread(
-          props.threadRef.environmentId,
-          props.threadRef.threadId,
-          {
-            signal: options?.signal,
-          },
-        );
-        if (options?.signal?.aborted) return;
-        setSnapshot(next);
-        setErrorMessage(null);
-        if (!options?.silent) {
-          setLoading(false);
-        }
-      } catch (error) {
-        if (options?.signal?.aborted) return;
-        setErrorMessage(
-          error instanceof Error ? error.message : gt("Failed to load swarm session."),
-        );
-        if (!options?.silent) {
-          setLoading(false);
-        }
+      const [xswarmResult, nativeResult] = await Promise.allSettled([
+        fetchSwarmByThread(props.threadRef.environmentId, props.threadRef.threadId, {
+          signal: options?.signal,
+        }),
+        fetchNativeSwarmByThread(props.threadRef.environmentId, props.threadRef.threadId, {
+          signal: options?.signal,
+        }),
+      ]);
+      if (options?.signal?.aborted) return;
+      applyFetchResults(xswarmResult, nativeResult);
+      if (!options?.silent) {
+        setLoading(false);
       }
     },
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch latest swarm snapshot whenever thread changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetch latest /xswarm and native /swarm snapshots whenever thread changes
   useEffect(() => {
-    if (props.initialSnapshot !== undefined) {
+    if (hasInitialState) {
       return;
     }
     const controller = new AbortController();
-    void fetchSwarmByThread(props.threadRef.environmentId, props.threadRef.threadId, {
-      signal: controller.signal,
-    }).then(
-      (next) => {
-        if (controller.signal.aborted) return;
-        setSnapshot(next);
-        setErrorMessage(null);
-        setLoading(false);
-      },
-      (error) => {
-        if (controller.signal.aborted) return;
-        setErrorMessage(
-          error instanceof Error ? error.message : gt("Failed to load swarm session."),
-        );
-        setLoading(false);
-      },
-    );
+    void Promise.allSettled([
+      fetchSwarmByThread(props.threadRef.environmentId, props.threadRef.threadId, {
+        signal: controller.signal,
+      }),
+      fetchNativeSwarmByThread(props.threadRef.environmentId, props.threadRef.threadId, {
+        signal: controller.signal,
+      }),
+    ]).then(([xswarmResult, nativeResult]) => {
+      if (controller.signal.aborted) return;
+      applyFetchResults(xswarmResult, nativeResult);
+      setLoading(false);
+    });
     return () => {
       controller.abort();
     };
-  }, [gt, props.initialSnapshot, props.threadRef.environmentId, props.threadRef.threadId]);
+  }, [applyFetchResults, hasInitialState, props.threadRef.environmentId, props.threadRef.threadId]);
 
   const activeSessionId = snapshot?.session.id ?? null;
   const activeSessionStatus = snapshot?.session.status ?? null;
+  const nativeSwarmLive = isNativeSwarmLive(nativeSnapshot);
+  const shouldPoll =
+    (activeSessionId !== null && activeSessionStatus === "active") || nativeSwarmLive;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- poll server for live worker and board updates while session is active
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- poll server for live worker and board updates while an /xswarm session or native /swarm is active
   useEffect(() => {
-    if (!activeSessionId || activeSessionStatus !== "active") {
+    if (!shouldPoll) {
       return;
     }
     const controller = new AbortController();
@@ -160,7 +194,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [activeSessionId, activeSessionStatus, refreshSnapshot]);
+  }, [refreshSnapshot, shouldPoll]);
 
   const handleInitializeSession = useStableCallback(async () => {
     setInitBusy(true);
@@ -173,6 +207,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
         ...(trimmedGoal ? { goal: trimmedGoal } : {}),
       });
       setInitGoal("");
+      setSelectedMode("xswarm");
       await refreshSnapshot({ silent: true });
     } catch (error) {
       setErrorMessage(
@@ -224,6 +259,18 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
 
   const session = snapshot?.session ?? null;
   const sessionStatusMeta = session ? swarmSessionStatusMeta(session.status) : null;
+  const hasNativeBoard = nativeSnapshot !== null;
+  const hasXswarmBoard = session !== null;
+  const hasBothBoards = hasNativeBoard && hasXswarmBoard;
+  const defaultMode: SwarmBoardMode =
+    hasNativeBoard && (!hasXswarmBoard || nativeSwarmLive || session.status !== "active")
+      ? "native"
+      : "xswarm";
+  const activeMode: SwarmBoardMode = hasBothBoards
+    ? (selectedMode ?? defaultMode)
+    : hasNativeBoard
+      ? "native"
+      : "xswarm";
 
   return (
     <div
@@ -236,7 +283,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
           <span className="truncate font-medium text-xs">
             <T>Swarm Board</T>
           </span>
-          {sessionStatusMeta && (
+          {activeMode === "xswarm" && sessionStatusMeta && (
             <Badge size="sm" variant={sessionStatusMeta.variant}>
               {messages(sessionStatusMeta.label)}
             </Badge>
@@ -252,7 +299,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
           >
             <RefreshCw className={loading ? "animate-spin" : undefined} />
           </Button>
-          {session?.status === "active" && (
+          {activeMode === "xswarm" && session?.status === "active" && (
             <>
               <Button
                 disabled={statusBusy}
@@ -278,7 +325,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
               </Button>
             </>
           )}
-          {session && session.status !== "active" && (
+          {activeMode === "xswarm" && session && session.status !== "active" && (
             <Button
               disabled={statusBusy}
               onClick={() => void handleStatusChange("active")}
@@ -325,7 +372,29 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
           </Alert>
         )}
 
-        {!session && !loading && (
+        {hasBothBoards && (
+          <div className="flex items-center justify-between gap-2" data-slot="swarm-mode-switcher">
+            <ToggleGroup
+              aria-label={gt("Swarm board mode")}
+              onValueChange={(next) => {
+                if (next[0] === "native" || next[0] === "xswarm") {
+                  setSelectedMode(next[0]);
+                }
+              }}
+              value={[activeMode]}
+              variant="segmented"
+            >
+              <Toggle value="native">
+                <T>Native /swarm</T>
+              </Toggle>
+              <Toggle value="xswarm">
+                <T>Cross-model /xswarm</T>
+              </Toggle>
+            </ToggleGroup>
+          </div>
+        )}
+
+        {!hasNativeBoard && !hasXswarmBoard && !loading && (
           <div className="space-y-3 rounded-xl border border-border bg-card p-3.5">
             <div className="space-y-1">
               <div className="font-medium text-sm">
@@ -333,8 +402,9 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
               </div>
               <p className="text-muted-foreground text-xs leading-relaxed">
                 <T>
-                  Type /xswarm &lt;goal&gt; in the composer to launch an isolated multi-model
-                  orchestration run, or initialize the shared board below.
+                  Type /xswarm &lt;goal&gt; in the composer to launch an isolated cross-model
+                  orchestration run, run native /swarm in Antigravity, or initialize the shared
+                  board below.
                 </T>
               </p>
             </div>
@@ -362,7 +432,11 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
           </div>
         )}
 
-        {session && (
+        {activeMode === "native" && nativeSnapshot && (
+          <NativeSwarmBoardView snapshot={nativeSnapshot} threadRef={props.threadRef} />
+        )}
+
+        {activeMode === "xswarm" && session && (
           <>
             <section className="space-y-1.5 rounded-xl border border-border bg-card p-3">
               <div className="flex items-start justify-between gap-2">
@@ -520,7 +594,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
         )}
       </div>
 
-      {session && (
+      {activeMode === "xswarm" && session && (
         <form
           className="shrink-0 space-y-2 border-t border-border bg-background p-3"
           onSubmit={(event) => {

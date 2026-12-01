@@ -1775,6 +1775,7 @@
   "dec509ec41570c46": "Открыть приложение",
   "60e61c1f47ab5efe": "Отметить задачу",
   "db0b0f5af59690af": "Тред",
+  "1779d24d679c3e53": "Открыть доску Swarm",
   "302b55f66796f688": "Не удалось привязать пул-реквест",
   "28e9aee059c43f2a": "Не удалось отвязать пул-реквест",
   "dbce00d60f9f5e09": "Запрос не выполнен.",
@@ -12566,11 +12567,94 @@
   "ffaa75d2db1e7cc1": "Обновление не применилось",
   "626bcbe04dc55f93": "T3 Code всё ещё на {current}. Установите {version} снова с помощью кнопки обновления.",
   "49214c047fbb1606": "Обновление провайдера прервано",
+  "2dce535d4f5ca0ed": "Завершён",
+  "7b4c6014fb1af244": "Координатор",
+  "cbfab84097a2d2dc": "Воркер",
+  "cdab7266307ee937": "Задание",
+  "2d506df2faf76178": "Зависание",
+  "2b8e4b16af2b3f45": "Блокер",
+  "150e10b6128f54ec": "Нативный Antigravity Swarm",
+  "791b707b810d7d88": "Фильтровать участников swarm",
+  "42fd6c32f4f07722": "Нативный Swarm",
+  "b0101d0e078b923a": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " активных / ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " всего"
+  ],
+  "29f0824614831f53": "Обзор",
+  "77778bad196b035f": "Участники",
+  "ac11263533a33ef7": [
+    "Активные (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "aa3c0b5745366e9d": [
+    "Все (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "435588d8dff03784": "Нет участников, соответствующих текущему фильтру.",
+  "cace44c25b2529ad": "Отфильтровано",
+  "f47b87a64b1068c1": "Фильтровать доску",
+  "a8bb8df4d7df92b5": "Общая доска сообщений",
+  "76fc40cc0a931b7c": "Сначала новые",
+  "33f61ceb98a7f91d": "Сначала старые",
+  "b8ebf81a5f9993c7": [
+    "Показаны последние ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " из ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " сообщений доски."
+  ],
+  "e7f4c98c70502ead": [
+    "Отфильтровано по: ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "4f113bb0bc732b3d": "Сбросить",
+  "23086bf4abec7a97": [
+    "Пока нет сообщений от ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " на доске."
+  ],
+  "0c4e7bf5d0bc5f1b": "Сообщений пока нет. Здесь будут появляться обновления от координатора и воркеров.",
+  "4513a9edfc6587df": "Интерактивный просмотр локального состояния Antigravity только для чтения. Чтобы управлять swarm, напишите координатору в чате.",
   "2a1419da20c2bb27": "Queued",
   "67733c48eaaec73a": "Plan",
   "bdbc3800fcc2daab": "Progress",
   "4f58511be68fcdd4": "Finding",
-  "2b8e4b16af2b3f45": "Blocker",
   "e7f0a92a0c0da9a7": "worktree",
   "55b672025b32a724": "shared",
   "ae1e71464abcfee7": "Failed to load swarm session.",
@@ -12578,6 +12662,7 @@
   "65b6f3612fa3d53c": "Failed to update swarm status.",
   "96c9624edeaacb76": "Failed to post message.",
   "1b96080b624f2b04": "Refresh swarm board",
+  "2d7d0b6e62261682": "Режим доски Swarm",
   "7de691c2294e1e1a": "Swarm goal",
   "b8df120b83309570": "Optional goal for the cross-model swarm...",
   "0af5151fc67b31a1": "Message kind",
@@ -12592,12 +12677,13 @@
   "ba6d54c7cff7ea79": "Personal Google OAuth isolation active",
   "9f392344dad87cb5": "Кросс-модельный /xswarm планирует воркеров Codex, Claude и Gemini через API-ключ/Vertex/Enterprise, изолируя личные аккаунты Antigravity OAuth от автоматического распределения. Личные аккаунты Antigravity могут запускать нативный /swarm прямо в T3 Code без перехода в терминальный agy CLI.",
   "66fcd82aa334a4b5": "Launch agy CLI",
+  "6940f747f91ecf14": "Нативный /swarm",
+  "bcf30a88a32382d2": "Кросс-модельный /xswarm",
   "7524898054895026": "No swarm session on this thread",
-  "ec4d826ef49a71f0": "Введите /xswarm <цель> в поле ввода, чтобы запустить изолированную мультимодельную оркестрацию, или инициализируйте общую доску ниже.",
+  "72961594b73455a4": "Введите /xswarm <цель> в поле ввода, чтобы запустить изолированную кросс-модельную оркестрацию, выполните нативный /swarm в Antigravity или инициализируйте общую доску ниже.",
   "3030a0ed5b9348dc": "Initialize Swarm Board",
   "db2fec7c6c08a6b4": "Workers",
   "cabdc9cbbd37c386": "No workers registered yet. Workers spawned via swarm_spawn_worker appear here with their isolation mode and status.",
-  "a8bb8df4d7df92b5": "Shared Message Board",
   "930020cf0ff47fe5": "No messages posted yet. Coordinator and worker updates appear chronologically here.",
   "52adbc863aeb5e59": "Не удалось скопировать",
   "0944728904d886d2": "Насыщенность и яркость {label}",

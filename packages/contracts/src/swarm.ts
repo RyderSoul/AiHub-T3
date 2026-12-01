@@ -106,3 +106,69 @@ export const SwarmUpdateStatusInput = Schema.Struct({
   status: SwarmSessionStatus,
 });
 export type SwarmUpdateStatusInput = typeof SwarmUpdateStatusInput.Type;
+
+export const NativeSwarmMemberState = Schema.Literals(["working", "waiting", "stopped", "killed"]);
+export type NativeSwarmMemberState = typeof NativeSwarmMemberState.Type;
+
+export const NativeSwarmMemberRole = Schema.Literals(["coordinator", "worker"]);
+export type NativeSwarmMemberRole = typeof NativeSwarmMemberRole.Type;
+
+export const NativeSwarmPlanGoal = Schema.Struct({
+  title: Schema.String,
+  line: Schema.String,
+});
+export type NativeSwarmPlanGoal = typeof NativeSwarmPlanGoal.Type;
+
+export const NativeSwarmPlanThread = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  goal: Schema.String,
+  tasks: Schema.Array(Schema.String),
+});
+export type NativeSwarmPlanThread = typeof NativeSwarmPlanThread.Type;
+
+export const NativeSwarmPlan = Schema.Struct({
+  goal: NativeSwarmPlanGoal,
+  tasks: Schema.Record(Schema.String, Schema.String),
+  threads: Schema.Array(NativeSwarmPlanThread),
+});
+export type NativeSwarmPlan = typeof NativeSwarmPlan.Type;
+
+export const NativeSwarmMember = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  role: NativeSwarmMemberRole,
+  state: NativeSwarmMemberState,
+  model: Schema.NullOr(Schema.String),
+  workspaceMode: Schema.NullOr(Schema.String),
+  conversationId: Schema.NullOr(Schema.String),
+  childThreadId: Schema.NullOr(ThreadId),
+  taskSummary: Schema.NullOr(Schema.String),
+  lastReadSeq: Schema.NullOr(Schema.Number),
+  lastPostSeq: Schema.NullOr(Schema.Number),
+  lastPostTime: Schema.NullOr(Schema.String),
+});
+export type NativeSwarmMember = typeof NativeSwarmMember.Type;
+
+export const NativeSwarmBoardMessage = Schema.Struct({
+  seq: PositiveInt,
+  agent: TrimmedNonEmptyString,
+  text: Schema.String,
+  time: Schema.String,
+  kind: Schema.NullOr(Schema.String),
+});
+export type NativeSwarmBoardMessage = typeof NativeSwarmBoardMessage.Type;
+
+export const NativeSwarmSnapshot = Schema.Struct({
+  swarmId: TrimmedNonEmptyString,
+  title: Schema.String,
+  backend: Schema.NullOr(Schema.String),
+  createdAt: Schema.NullOr(Schema.String),
+  rootSessionId: TrimmedNonEmptyString,
+  coordinatorThreadId: ThreadId,
+  plan: Schema.NullOr(NativeSwarmPlan),
+  members: Schema.Array(NativeSwarmMember),
+  messages: Schema.Array(NativeSwarmBoardMessage),
+  totalMessageCount: Schema.Number,
+  truncatedMessages: Schema.Boolean,
+});
+export type NativeSwarmSnapshot = typeof NativeSwarmSnapshot.Type;

@@ -1775,6 +1775,7 @@
   "dec509ec41570c46": "Ouvrir l’app",
   "60e61c1f47ab5efe": "Cocher/décocher la tâche",
   "db0b0f5af59690af": "Fil",
+  "1779d24d679c3e53": "Ouvrir le tableau Swarm",
   "302b55f66796f688": "Impossible d’associer la pull request",
   "28e9aee059c43f2a": "Impossible de dissocier la pull request",
   "dbce00d60f9f5e09": "La requête a échoué.",
@@ -12566,11 +12567,94 @@
   "ffaa75d2db1e7cc1": "La mise à jour ne s’est pas appliquée",
   "626bcbe04dc55f93": "T3 Code est toujours en {current}. Installez à nouveau {version} depuis le bouton de mise à jour.",
   "49214c047fbb1606": "Mise à jour du fournisseur interrompue",
+  "2dce535d4f5ca0ed": "Tué",
+  "7b4c6014fb1af244": "Coordinateur",
+  "cbfab84097a2d2dc": "Worker",
+  "cdab7266307ee937": "Mission",
+  "2d506df2faf76178": "Stagnation",
+  "2b8e4b16af2b3f45": "Bloquant",
+  "150e10b6128f54ec": "Swarm natif Antigravity",
+  "791b707b810d7d88": "Filtrer les membres du swarm",
+  "42fd6c32f4f07722": "Swarm natif",
+  "b0101d0e078b923a": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " actifs / ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " au total"
+  ],
+  "29f0824614831f53": "Vue d’ensemble",
+  "77778bad196b035f": "Membres",
+  "ac11263533a33ef7": [
+    "Actifs (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "aa3c0b5745366e9d": [
+    "Tous (",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ")"
+  ],
+  "435588d8dff03784": "Aucun membre ne correspond au filtre actuel.",
+  "cace44c25b2529ad": "Filtré",
+  "f47b87a64b1068c1": "Filtrer le tableau",
+  "a8bb8df4d7df92b5": "Tableau de messages partagé",
+  "76fc40cc0a931b7c": "Plus récentes d’abord",
+  "33f61ceb98a7f91d": "Plus anciennes d’abord",
+  "b8ebf81a5f9993c7": [
+    "Affichage des ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " derniers messages sur ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    },
+    " du tableau."
+  ],
+  "e7f4c98c70502ead": [
+    "Filtré par ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    }
+  ],
+  "4f113bb0bc732b3d": "Effacer",
+  "23086bf4abec7a97": [
+    "Aucun message de ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " sur le tableau pour l’instant."
+  ],
+  "0c4e7bf5d0bc5f1b": "Aucun message publié pour l’instant. Les mises à jour du coordinateur et des workers apparaissent ici.",
+  "4513a9edfc6587df": "Vue en direct en lecture seule de l’état local d’Antigravity. Envoyez un message au coordinateur dans le chat pour orienter le swarm.",
   "2a1419da20c2bb27": "Queued",
   "67733c48eaaec73a": "Plan",
   "bdbc3800fcc2daab": "Progress",
   "4f58511be68fcdd4": "Finding",
-  "2b8e4b16af2b3f45": "Blocker",
   "e7f0a92a0c0da9a7": "worktree",
   "55b672025b32a724": "shared",
   "ae1e71464abcfee7": "Failed to load swarm session.",
@@ -12578,6 +12662,7 @@
   "65b6f3612fa3d53c": "Failed to update swarm status.",
   "96c9624edeaacb76": "Failed to post message.",
   "1b96080b624f2b04": "Refresh swarm board",
+  "2d7d0b6e62261682": "Mode du tableau Swarm",
   "7de691c2294e1e1a": "Swarm goal",
   "b8df120b83309570": "Optional goal for the cross-model swarm...",
   "0af5151fc67b31a1": "Message kind",
@@ -12592,12 +12677,13 @@
   "ba6d54c7cff7ea79": "Personal Google OAuth isolation active",
   "9f392344dad87cb5": "La commande /xswarm inter-modèles planifie des agents Codex, Claude et Gemini (clé API/Vertex/Enterprise) tout en isolant les comptes personnels Antigravity OAuth de la distribution automatisée. Les comptes Antigravity personnels peuvent exécuter le /swarm natif d’Antigravity directement dans T3 Code sans passer par la CLI agy dans le terminal.",
   "66fcd82aa334a4b5": "Launch agy CLI",
+  "6940f747f91ecf14": "/swarm natif",
+  "bcf30a88a32382d2": "/xswarm inter-modèles",
   "7524898054895026": "No swarm session on this thread",
-  "ec4d826ef49a71f0": "Saisissez /xswarm <objectif> dans la zone de saisie pour lancer une orchestration multimodèle isolée, ou initialisez le tableau partagé ci-dessous.",
+  "72961594b73455a4": "Saisissez /xswarm <objectif> dans la zone de saisie pour lancer une orchestration inter-modèles isolée, exécutez /swarm natif dans Antigravity ou initialisez le tableau partagé ci-dessous.",
   "3030a0ed5b9348dc": "Initialize Swarm Board",
   "db2fec7c6c08a6b4": "Workers",
   "cabdc9cbbd37c386": "No workers registered yet. Workers spawned via swarm_spawn_worker appear here with their isolation mode and status.",
-  "a8bb8df4d7df92b5": "Shared Message Board",
   "930020cf0ff47fe5": "No messages posted yet. Coordinator and worker updates appear chronologically here.",
   "52adbc863aeb5e59": "Échec de la copie",
   "0944728904d886d2": "Saturation et luminosité de {label}",

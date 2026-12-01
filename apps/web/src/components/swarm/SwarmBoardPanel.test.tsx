@@ -3,6 +3,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  type NativeSwarmSnapshot,
   type ServerProvider,
   type SwarmSnapshot,
 } from "@t3tools/contracts";
@@ -24,6 +25,7 @@ import {
 import {
   __setSwarmFetcherForTests,
   ensureSwarmSession,
+  fetchNativeSwarmByThread,
   fetchSwarmByThread,
   postSwarmMessage,
   SwarmApiError,
@@ -50,6 +52,141 @@ function makeAntigravityProvider(enabled: boolean): ServerProvider {
     hasChecked: true,
     supportsConversationRollback: true,
   } as unknown as ServerProvider;
+}
+
+function makeNativeSnapshot(overrides?: Partial<NativeSwarmSnapshot>): NativeSwarmSnapshot {
+  return {
+    swarmId: "native-swarm-1",
+    title: "Native Web Integration",
+    backend: "antigravity",
+    createdAt: "2026-12-01T12:00:00.000Z",
+    rootSessionId: "root-session-1",
+    coordinatorThreadId: TEST_THREAD_ID,
+    plan: {
+      goal: {
+        title: "Ship Native Swarm Board",
+        line: "Observe native /swarm runs live in the side panel.",
+      },
+      tasks: {
+        "worker-ui": "Build NativeSwarmBoardView and SwarmBoardPanel switcher",
+        "worker-api": "Expose /api/swarm/native/by-thread/:threadId",
+      },
+      threads: [
+        {
+          id: "track-frontend",
+          title: "Frontend Track",
+          goal: "Render read-only board and markdown chip",
+          tasks: ["worker-ui", "worker-api"],
+        },
+      ],
+    },
+    members: [
+      {
+        name: "coordinator",
+        role: "coordinator",
+        state: "waiting",
+        model: "gemini-2.5-pro",
+        workspaceMode: "inherit",
+        conversationId: "conv-coord",
+        childThreadId: null,
+        taskSummary: "Coordinate stages",
+        lastReadSeq: 2,
+        lastPostSeq: 1,
+        lastPostTime: "2026-12-01 12:00:00",
+      },
+      {
+        name: "worker-ui",
+        role: "worker",
+        state: "working",
+        model: "gemini-2.5-pro",
+        workspaceMode: "share",
+        conversationId: "conv-ui",
+        childThreadId: TEST_CHILD_THREAD_ID,
+        taskSummary: "Build NativeSwarmBoardView and SwarmBoardPanel switcher",
+        lastReadSeq: 2,
+        lastPostSeq: 2,
+        lastPostTime: "2026-12-01 12:02:00",
+      },
+      {
+        name: "worker-old",
+        role: "worker",
+        state: "killed",
+        model: null,
+        workspaceMode: null,
+        conversationId: null,
+        childThreadId: null,
+        taskSummary: "Archived step",
+        lastReadSeq: 1,
+        lastPostSeq: null,
+        lastPostTime: null,
+      },
+    ],
+    messages: [
+      {
+        seq: 1,
+        agent: "coordinator",
+        text: "@worker-ui Build the native swarm view",
+        time: "2026-12-01 12:00:00",
+        kind: "brief",
+      },
+      {
+        seq: 2,
+        agent: "worker-ui",
+        text: "@coordinator [done] NativeSwarmBoardView ready",
+        time: "2026-12-01 12:02:00",
+        kind: null,
+      },
+    ],
+    totalMessageCount: 12,
+    truncatedMessages: true,
+    ...overrides,
+  };
+}
+
+function makeXswarmSnapshot(): SwarmSnapshot {
+  return {
+    session: {
+      id: "swarm-42",
+      projectId: TEST_PROJECT_ID,
+      coordinatorThreadId: TEST_THREAD_ID,
+      title: "Cross-model audit",
+      goal: "Audit server routes and MCP tools",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:05:00.000Z",
+    },
+    members: [
+      {
+        id: "member-1",
+        swarmId: "swarm-42",
+        roleName: "verifier",
+        taskId: null,
+        childThreadId: TEST_CHILD_THREAD_ID,
+        providerDriver: "claudeAgent",
+        providerInstanceId: ProviderInstanceId.make("claude"),
+        authMethod: null,
+        modelSlug: "claude-sonnet-4-5",
+        isolationMode: "worktree",
+        worktreePath: "/tmp/repo/.worktrees/verifier-1",
+        status: "working",
+        summary: "Running Vitest suites",
+        createdAt: "2026-01-01T00:01:00.000Z",
+        updatedAt: "2026-01-01T00:02:00.000Z",
+      },
+    ],
+    messages: [
+      {
+        seq: 1,
+        swarmId: "swarm-42",
+        authorRole: "coordinator",
+        authorThreadId: TEST_THREAD_ID,
+        kind: "plan",
+        targetRole: "verifier",
+        body: "Verify MCP tool schemas",
+        createdAt: "2026-01-01T00:01:30.000Z",
+      },
+    ],
+  };
 }
 
 describe("SwarmBoardPanel.logic", () => {
@@ -168,6 +305,7 @@ describe("swarmApi", () => {
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     };
+    const nativeSnapshotJson = makeNativeSnapshot();
 
     __setSwarmFetcherForTests(async (input, init) => {
       const url =
@@ -181,6 +319,9 @@ describe("swarmApi", () => {
         body: typeof init?.body === "string" ? init.body : undefined,
       });
 
+      if (url.includes("/api/swarm/native/by-thread/")) {
+        return new Response(JSON.stringify(nativeSnapshotJson), { status: 200 });
+      }
       if (url.includes("/api/swarm/by-thread/")) {
         return new Response(JSON.stringify({ session: sessionJson, members: [], messages: [] }), {
           status: 200,
@@ -210,6 +351,10 @@ describe("swarmApi", () => {
     const snapshot = await fetchSwarmByThread(TEST_ENV_ID, TEST_THREAD_ID);
     expect(snapshot?.session.id).toBe("swarm-1");
 
+    const nativeSnapshot = await fetchNativeSwarmByThread(TEST_ENV_ID, TEST_THREAD_ID);
+    expect(nativeSnapshot?.swarmId).toBe("native-swarm-1");
+    expect(nativeSnapshot?.members).toHaveLength(3);
+
     const ensured = await ensureSwarmSession(TEST_ENV_ID, {
       projectId: TEST_PROJECT_ID,
       coordinatorThreadId: TEST_THREAD_ID,
@@ -227,7 +372,8 @@ describe("swarmApi", () => {
 
     const updated = await updateSwarmStatus(TEST_ENV_ID, "swarm-1", { status: "completed" });
     expect(updated.status).toBe("completed");
-    expect(calls.map((c) => c.method)).toEqual(["GET", "POST", "POST", "PATCH"]);
+    expect(calls.map((c) => c.method)).toEqual(["GET", "GET", "POST", "POST", "PATCH"]);
+    expect(calls[1]?.url).toContain(`/api/swarm/native/by-thread/${TEST_THREAD_ID}`);
     expect(calls.every((c) => c.authorization === "Bearer swarm-test-token")).toBe(true);
   });
 
@@ -250,11 +396,12 @@ describe("swarmApi", () => {
 });
 
 describe("SwarmBoardPanel", () => {
-  it("renders personal Antigravity isolation banner with Launch agy CLI action when enabled", () => {
+  it("renders personal Antigravity isolation banner with Launch agy CLI action when enabled and empty state", () => {
     const html = renderToStaticMarkup(
       <GTProvider locale="en" translations={{}}>
         <SwarmBoardPanel
           hasPersonalAntigravity={true}
+          initialNativeSnapshot={null}
           initialSnapshot={null}
           onLaunchAgyCli={() => {}}
           projectId={TEST_PROJECT_ID}
@@ -268,54 +415,13 @@ describe("SwarmBoardPanel", () => {
     expect(html).toContain("Cross-model /xswarm");
     expect(html).toContain("native /swarm directly in T3 Code");
     expect(html).toContain("Type /xswarm &lt;goal&gt;");
+    expect(html).toContain("run native /swarm in Antigravity");
     expect(html).toContain("Launch agy CLI");
     expect(html).toContain("Initialize Swarm Board");
   });
 
   it("renders worker cards with isolation and Open thread button plus chronological board feed", () => {
-    const snapshot: SwarmSnapshot = {
-      session: {
-        id: "swarm-42",
-        projectId: TEST_PROJECT_ID,
-        coordinatorThreadId: TEST_THREAD_ID,
-        title: "Cross-model audit",
-        goal: "Audit server routes and MCP tools",
-        status: "active",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        updatedAt: "2026-01-01T00:05:00.000Z",
-      },
-      members: [
-        {
-          id: "member-1",
-          swarmId: "swarm-42",
-          roleName: "verifier",
-          taskId: null,
-          childThreadId: TEST_CHILD_THREAD_ID,
-          providerDriver: "claudeAgent",
-          providerInstanceId: ProviderInstanceId.make("claude"),
-          authMethod: null,
-          modelSlug: "claude-sonnet-4-5",
-          isolationMode: "worktree",
-          worktreePath: "/tmp/repo/.worktrees/verifier-1",
-          status: "working",
-          summary: "Running Vitest suites",
-          createdAt: "2026-01-01T00:01:00.000Z",
-          updatedAt: "2026-01-01T00:02:00.000Z",
-        },
-      ],
-      messages: [
-        {
-          seq: 1,
-          swarmId: "swarm-42",
-          authorRole: "coordinator",
-          authorThreadId: TEST_THREAD_ID,
-          kind: "plan",
-          targetRole: "verifier",
-          body: "Verify MCP tool schemas",
-          createdAt: "2026-01-01T00:01:30.000Z",
-        },
-      ],
-    };
+    const snapshot = makeXswarmSnapshot();
 
     const html = renderToStaticMarkup(
       <GTProvider locale="en" translations={{}}>
@@ -329,6 +435,7 @@ describe("SwarmBoardPanel", () => {
     );
 
     expect(html).not.toContain("Personal Google OAuth isolation active");
+    expect(html).not.toContain("swarm-mode-switcher");
     expect(html).toContain("Cross-model audit");
     expect(html).toContain("Audit server routes and MCP tools");
     expect(html).toContain("verifier");
@@ -337,5 +444,58 @@ describe("SwarmBoardPanel", () => {
     expect(html).toContain("Open thread");
     expect(html).toContain("#1");
     expect(html).toContain("Verify MCP tool schemas");
+  });
+
+  it("renders native-only read-only view when only initialNativeSnapshot is present", () => {
+    const nativeSnapshot = makeNativeSnapshot();
+
+    const html = renderToStaticMarkup(
+      <GTProvider locale="en" translations={{}}>
+        <SwarmBoardPanel
+          hasPersonalAntigravity={false}
+          initialNativeSnapshot={nativeSnapshot}
+          initialSnapshot={null}
+          projectId={TEST_PROJECT_ID}
+          threadRef={{ environmentId: TEST_ENV_ID, threadId: TEST_THREAD_ID }}
+        />
+      </GTProvider>,
+    );
+
+    expect(html).not.toContain("swarm-mode-switcher");
+    expect(html).toContain("native-swarm-board-view");
+    expect(html).toContain("Native Web Integration");
+    expect(html).toContain("Native Swarm");
+    expect(html).toContain("2 active / 3 total");
+    expect(html).toContain("Ship Native Swarm Board");
+    expect(html).toContain("Frontend Track");
+    expect(html).toContain("Active (2)");
+    expect(html).toContain("All (3)");
+    expect(html).toContain("worker-ui");
+    expect(html).not.toContain("worker-old");
+    expect(html).toContain("Open thread");
+    expect(html).toContain("Showing latest 2 of 12 board messages.");
+    expect(html).toContain("Brief");
+    expect(html).toContain("Done");
+    expect(html).toContain("Read-only live view from local Antigravity state.");
+    expect(html).not.toContain("Post board message");
+  });
+
+  it("renders segmented mode switcher when both native and cross-model snapshots exist", () => {
+    const html = renderToStaticMarkup(
+      <GTProvider locale="en" translations={{}}>
+        <SwarmBoardPanel
+          hasPersonalAntigravity={false}
+          initialNativeSnapshot={makeNativeSnapshot()}
+          initialSnapshot={makeXswarmSnapshot()}
+          projectId={TEST_PROJECT_ID}
+          threadRef={{ environmentId: TEST_ENV_ID, threadId: TEST_THREAD_ID }}
+        />
+      </GTProvider>,
+    );
+
+    expect(html).toContain("swarm-mode-switcher");
+    expect(html).toContain("Native /swarm");
+    expect(html).toContain("Cross-model /xswarm");
+    expect(html).toContain("native-swarm-board-view");
   });
 });

@@ -127,6 +127,9 @@ function normalizeLocalFileHref(href: string): string {
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
   }
+  if (/^sidecar:/i.test(href)) {
+    return href.replace(/^sidecar:/i, "sidecar:");
+  }
   try {
     const url = new URL(href);
     return isLocalEditorFileUrl(url) ? url.href : href;
@@ -182,6 +185,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       ...(defaultSchema.protocols?.href ?? []),
       "file",
       "sandbox",
+      "sidecar",
       "t3-citation",
       "t3-context",
       THREAD_LINK_PROTOCOL,
