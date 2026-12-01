@@ -1,6 +1,8 @@
+import "~/index.css";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { CSSProperties } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const persisted = vi.hoisted(() => ({ title: "" }));
 const openMenu = vi.hoisted(() => vi.fn());
@@ -23,6 +25,11 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
 
 import { render, stubGlobal } from "../../../test/render";
 import { ChatHeader } from "./ChatHeader";
+import {
+  PanelLayoutControls,
+  ThreadPanelHeaderControl,
+  WorkspaceTitlebarControls,
+} from "./PanelLayoutControls";
 
 function header(title: string) {
   return (
@@ -102,4 +109,110 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   await expect.element(input).not.toBeInTheDocument();
   expect(persisted.title).toBe("New thread");
   expect(windowEscapes).toEqual([true]);
+});
+
+it("keeps trailing header capsules clear of titlebar controls including agy CLI", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
+  };
+  const layoutVars = {
+    "--workspace-topbar-height": "48px",
+    "--workspace-controls-top": "0px",
+    "--workspace-controls-right": "12px",
+  } as CSSProperties;
+  const controlProps = {
+    terminalAvailable: true,
+    terminalOpen: false,
+    terminalShortcutLabel: null,
+    agyCliAvailable: true,
+    onLaunchAgyCli: () => {},
+    threadPanelOpen: false,
+    threadPanelPresentation: "inline" as const,
+    threadPanelShortcutLabel: null,
+    rightPanelAvailable: true,
+    rightPanelOpen: false,
+    rightPanelShortcutLabel: null,
+    onToggleTerminal: () => {},
+    onToggleThreadPanel: () => {},
+    onToggleRightPanel: () => {},
+  };
+
+  await using closedScreen = await render(
+    <div style={layoutVars}>
+      <WorkspaceTitlebarControls
+        showMaximizeControl
+        rightPanelOpen={false}
+        animationsActive={false}
+        maximized={false}
+        onToggleMaximized={() => {}}
+        maximizeShortcutLabel={null}
+      >
+        <PanelLayoutControls {...controlProps} showThreadPanelControl />
+      </WorkspaceTitlebarControls>
+      <header className="fixed inset-x-0 top-0 flex h-[var(--workspace-topbar-height)] items-center px-3 sm:px-5">
+        <ChatHeader
+          activeThreadEnvironmentId={EnvironmentId.make("environment")}
+          activeThreadId={ThreadId.make("thread")}
+          activeThreadTitle="Long thread title for header geometry check"
+          isServerThread
+          activeProject={null}
+          parentThreadLink={null}
+          onOpenThread={() => {}}
+          rightPanelOpen={false}
+          onNewThreadInProject={() => {}}
+          trailingSlot={
+            <>
+              <span>146k / 1m · 14%</span>
+              <span>Quota 94%</span>
+            </>
+          }
+        />
+      </header>
+    </div>,
+  );
+
+  const closedTrailing = closedScreen.container.querySelector("[data-chat-header-trailing]");
+  const closedControls = closedScreen.container.querySelector("[data-panel-layout-controls]");
+  expect(closedTrailing).not.toBeNull();
+  expect(closedControls).not.toBeNull();
+  expect(closedTrailing!.getBoundingClientRect().right).toBeLessThanOrEqual(
+    closedControls!.getBoundingClientRect().left,
+  );
+
+  await closedScreen.unmount();
+
+  await using openScreen = await render(
+    <div style={layoutVars}>
+      <header className="relative flex h-[var(--workspace-topbar-height)] w-full items-center px-3 sm:px-5">
+        <ThreadPanelHeaderControl {...controlProps} rightPanelOpen />
+        <ChatHeader
+          activeThreadEnvironmentId={EnvironmentId.make("environment")}
+          activeThreadId={ThreadId.make("thread")}
+          activeThreadTitle="Long thread title for header geometry check"
+          isServerThread
+          activeProject={null}
+          parentThreadLink={null}
+          onOpenThread={() => {}}
+          rightPanelOpen
+          onNewThreadInProject={() => {}}
+          trailingSlot={
+            <>
+              <span>146k / 1m · 14%</span>
+              <span>Quota 94%</span>
+            </>
+          }
+        />
+      </header>
+    </div>,
+  );
+
+  const openTrailing = openScreen.container.querySelector("[data-chat-header-trailing]");
+  const openControls = openScreen.container.querySelector("[data-panel-layout-controls]");
+  expect(openTrailing).not.toBeNull();
+  expect(openControls).not.toBeNull();
+  expect(openTrailing!.getBoundingClientRect().right).toBeLessThanOrEqual(
+    openControls!.getBoundingClientRect().left,
+  );
 });

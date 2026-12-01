@@ -258,7 +258,7 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        rightPanelOpen ? "pr-10" : "pr-56 sm:pr-48",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -413,7 +413,12 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {trailingSlot ? (
-        <div className="flex shrink-0 items-center gap-1 empty:hidden">{trailingSlot}</div>
+        <div
+          data-chat-header-trailing
+          className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag] empty:hidden"
+        >
+          {trailingSlot}
+        </div>
       ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
