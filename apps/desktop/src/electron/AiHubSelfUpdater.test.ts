@@ -1,0 +1,697 @@
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Tests hit a local mock HTTP server and test macOS ditto swapping.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
+
+import {
+  makeAiHubSelfUpdater,
+  parseSimpleUpdateYaml,
+  pickLatestGitHubRelease,
+  resolveMacAppBundlePath,
+  runDittoExtract,
+  type GitHubReleaseRecord,
+} from "./AiHubSelfUpdater.ts";
+import {
+  ElectronUpdaterCheckForUpdatesError,
+  ElectronUpdaterDownloadUpdateError,
+  ElectronUpdaterQuitAndInstallError,
+} from "./ElectronUpdater.ts";
+
+const TEST_ERROR_FACTORIES = {
+  makeCheckError: (channel: string | null, cause: unknown) =>
+    new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
+  makeDownloadError: (channel: string | null, cause: unknown) =>
+    new ElectronUpdaterDownloadUpdateError({ channel, cause }),
+  makeQuitError: ({
+    channel,
+    isSilent,
+    isForceRunAfter,
+    cause,
+  }: {
+    readonly channel: string | null;
+    readonly isSilent: boolean;
+    readonly isForceRunAfter: boolean;
+    readonly cause: unknown;
+  }) =>
+    new ElectronUpdaterQuitAndInstallError({
+      channel,
+      isSilent,
+      isForceRunAfter,
+      cause,
+    }),
+};
+
+function acquireTempDir(prefix: string): Effect.Effect<string, never, Scope.Scope> {
+  return Effect.acquireRelease(
+    Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), prefix))),
+    (dir) => Effect.promise(() => NodeFSP.rm(dir, { recursive: true, force: true })),
+  );
+}
+
+function acquireHttpServer(
+  handler: (req: NodeHttp.IncomingMessage, res: NodeHttp.ServerResponse) => void,
+): Effect.Effect<string, never, Scope.Scope> {
+  return Effect.acquireRelease(
+    Effect.promise(async () => {
+      const server = NodeHttp.createServer(handler);
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => resolve());
+      });
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        server.close();
+        throw new Error("Expected numeric listening port.");
+      }
+      return { server, baseUrl: `http://127.0.0.1:${address.port}` };
+    }),
+    ({ server }) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve) => {
+            server.close(() => resolve());
+          }),
+      ),
+  ).pipe(Effect.map(({ baseUrl }) => baseUrl));
+}
+
+async function createFakeAppBundle(
+  parentDir: string,
+  bundleName: string,
+  version: string,
+): Promise<string> {
+  const appPath = NodePath.join(parentDir, bundleName);
+  const contentsPath = NodePath.join(appPath, "Contents");
+  await NodeFSP.mkdir(NodePath.join(contentsPath, "MacOS"), { recursive: true });
+  await NodeFSP.writeFile(
+    NodePath.join(contentsPath, "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleShortVersionString</key>
+  <string>${version}</string>
+</dict>
+</plist>\n`,
+    "utf-8",
+  );
+  await NodeFSP.writeFile(NodePath.join(contentsPath, "MacOS", "AiHub-T3"), "#!/bin/sh\n", {
+    mode: 0o755,
+  });
+  return appPath;
+}
+
+describe("AiHubSelfUpdater helpers", () => {
+  it("parses app-update.yml and multi-arch latest-mac.yml", () => {
+    const appUpdate = parseSimpleUpdateYaml(`
+provider: github
+owner: RyderSoul
+repo: AiHub-T3
+releaseType: release
+`);
+    assert.equal(appUpdate.provider, "github");
+    assert.equal(appUpdate.owner, "RyderSoul");
+    assert.equal(appUpdate.repo, "AiHub-T3");
+
+    const latestMac = parseSimpleUpdateYaml(`
+version: 0.1.14-aihub.1
+files:
+  - url: AiHub-T3-0.1.14-aihub.1-arm64.zip
+    sha512: abc123==
+    size: 1024
+  - url: AiHub-T3-0.1.14-aihub.1-x64.zip
+    sha512: def456==
+    size: 2048
+path: AiHub-T3-0.1.14-aihub.1-arm64.zip
+sha512: abc123==
+releaseDate: '2026-12-01T08:00:00.000Z'
+`);
+    assert.equal(latestMac.version, "0.1.14-aihub.1");
+    assert.equal(latestMac.releaseDate, "2026-12-01T08:00:00.000Z");
+    assert.deepEqual(latestMac.files, [
+      { url: "AiHub-T3-0.1.14-aihub.1-arm64.zip", sha512: "abc123==" },
+      { url: "AiHub-T3-0.1.14-aihub.1-x64.zip", sha512: "def456==" },
+    ]);
+  });
+
+  it("picks newer GitHub releases across aihub versions and skips drafts or wrong channels", () => {
+    const releases: ReadonlyArray<GitHubReleaseRecord> = [
+      {
+        tag_name: "v0.1.14-aihub.3",
+        draft: true,
+        prerelease: false,
+        assets: [
+          {
+            name: "AiHub-T3-0.1.14-aihub.3-arm64.zip",
+            browser_download_url: "https://example.invalid/draft.zip",
+          },
+        ],
+      },
+      {
+        tag_name: "v0.1.14-nightly.20261201.1",
+        draft: false,
+        prerelease: true,
+        assets: [
+          {
+            name: "AiHub-T3-0.1.14-nightly.20261201.1-arm64.zip",
+            browser_download_url: "https://example.invalid/nightly.zip",
+          },
+        ],
+      },
+      {
+        tag_name: "v0.1.14-aihub.2",
+        name: "AiHub-T3 v0.1.14-aihub.2",
+        body: "- Fix header jitter",
+        draft: false,
+        prerelease: false,
+        assets: [
+          {
+            name: "AiHub-T3-0.1.14-aihub.2-x64.zip",
+            browser_download_url: "https://example.invalid/v2-x64.zip",
+          },
+          {
+            name: "AiHub-T3-0.1.14-aihub.2-arm64.zip",
+            browser_download_url: "https://example.invalid/v2-arm64.zip",
+          },
+        ],
+      },
+      {
+        tag_name: "v0.1.14-aihub.1",
+        draft: false,
+        prerelease: false,
+        assets: [
+          {
+            name: "AiHub-T3-0.1.14-aihub.1-arm64.zip",
+            browser_download_url: "https://example.invalid/v1-arm64.zip",
+          },
+        ],
+      },
+    ];
+
+    const fromBase = pickLatestGitHubRelease(releases, {
+      currentVersion: "0.1.13",
+      channel: "latest",
+      allowPrerelease: false,
+      allowDowngrade: false,
+      targetArch: "arm64",
+    });
+    assert.equal(fromBase?.version, "0.1.14-aihub.2");
+    assert.equal(
+      fromBase?.assets.zipAsset.browser_download_url,
+      "https://example.invalid/v2-arm64.zip",
+    );
+
+    const fromAihub1 = pickLatestGitHubRelease(releases, {
+      currentVersion: "0.1.14-aihub.1",
+      channel: "latest",
+      allowPrerelease: false,
+      allowDowngrade: false,
+      targetArch: "arm64",
+    });
+    assert.equal(fromAihub1?.version, "0.1.14-aihub.2");
+
+    const upToDate = pickLatestGitHubRelease(releases, {
+      currentVersion: "0.1.14-aihub.2",
+      channel: "latest",
+      allowPrerelease: false,
+      allowDowngrade: false,
+      targetArch: "arm64",
+    });
+    assert.isNull(upToDate);
+
+    const allowDowngradePick = pickLatestGitHubRelease(releases, {
+      currentVersion: "0.2.0",
+      channel: "latest",
+      allowPrerelease: false,
+      allowDowngrade: true,
+      targetArch: "x64",
+    });
+    assert.equal(allowDowngradePick?.version, "0.1.14-aihub.2");
+    assert.equal(
+      allowDowngradePick?.assets.zipAsset.browser_download_url,
+      "https://example.invalid/v2-x64.zip",
+    );
+  });
+
+  it("resolves outermost macOS .app bundle paths and ignores non-bundle executables", () => {
+    assert.equal(
+      resolveMacAppBundlePath("/Applications/AiHub-T3.app/Contents/MacOS/AiHub-T3"),
+      "/Applications/AiHub-T3.app",
+    );
+    assert.equal(
+      resolveMacAppBundlePath(
+        "/Applications/AiHub-T3.app/Contents/Frameworks/AiHub-T3 Helper.app/Contents/MacOS/AiHub-T3 Helper",
+      ),
+      "/Applications/AiHub-T3.app",
+    );
+    assert.isNull(resolveMacAppBundlePath("/Users/ryder/project/node_modules/.bin/electron"));
+  });
+});
+
+describe("AiHubSelfUpdater check & download", () => {
+  it.live("checks GitHub releases, downloads zip, and verifies SHA-256 checksum", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tempDir = yield* acquireTempDir("aihub-updater-ok-");
+        const archiveBytes = Buffer.from("PK\x03\x04mock-zip-payload-v2");
+        const sha256 = NodeCrypto.createHash("sha256").update(archiveBytes).digest("hex");
+        const appUpdateYmlPath = NodePath.join(tempDir, "app-update.yml");
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            appUpdateYmlPath,
+            "provider: github\nowner: RyderSoul\nrepo: AiHub-T3\n",
+            "utf-8",
+          ),
+        );
+
+        const baseUrl = yield* acquireHttpServer((req, res) => {
+          if (req.url === "/repos/RyderSoul/AiHub-T3/releases?per_page=20") {
+            res.setHeader("content-type", "application/json");
+            res.end(
+              JSON.stringify([
+                {
+                  tag_name: "v0.1.14-aihub.1",
+                  name: "AiHub-T3 v0.1.14-aihub.1",
+                  body: "- Fixed bottom jitter",
+                  draft: false,
+                  prerelease: false,
+                  published_at: "2026-12-01T08:00:00.000Z",
+                  assets: [
+                    {
+                      name: "AiHub-T3-0.1.14-aihub.1-arm64.zip",
+                      browser_download_url: "https://api.github.com/assets/release.zip",
+                    },
+                    {
+                      name: "SHA256SUMS",
+                      browser_download_url: "https://api.github.com/assets/SHA256SUMS",
+                    },
+                  ],
+                },
+              ]),
+            );
+            return;
+          }
+          if (req.url === "/assets/SHA256SUMS") {
+            res.end(`${sha256}  AiHub-T3-0.1.14-aihub.1-arm64.zip\n`);
+            return;
+          }
+          if (req.url === "/assets/release.zip") {
+            res.setHeader("content-length", String(archiveBytes.byteLength));
+            res.end(archiveBytes);
+            return;
+          }
+          res.statusCode = 404;
+          res.end("not found");
+        });
+
+        const updater = makeAiHubSelfUpdater({
+          currentVersion: "0.1.13",
+          platform: "darwin",
+          processArch: "arm64",
+          runningUnderArm64Translation: false,
+          execPath: "/Applications/AiHub-T3.app/Contents/MacOS/AiHub-T3",
+          appUpdateYmlPath,
+          updatesDir: NodePath.join(tempDir, "updates"),
+          fetch: (input, init) => {
+            const rawUrl = typeof input === "string" ? input : input.toString();
+            const rewritten = rawUrl.replace("https://api.github.com", baseUrl);
+            return globalThis.fetch(rewritten, init);
+          },
+          extractZip: async () => undefined,
+          spawnHelper: () => undefined,
+          exitApp: () => undefined,
+          errors: TEST_ERROR_FACTORIES,
+        });
+
+        const events: Array<string> = [];
+        let downloadedFile = "";
+        yield* updater.on("checking-for-update", () => events.push("checking"));
+        yield* updater.on("update-available", (info: unknown) =>
+          events.push(`available:${(info as { version: string }).version}`),
+        );
+        yield* updater.on("download-progress", (p: unknown) =>
+          events.push(`progress:${(p as { percent: number }).percent}`),
+        );
+        yield* updater.on("update-downloaded", (info: unknown) => {
+          const typed = info as { version: string; downloadedFile: string };
+          downloadedFile = typed.downloadedFile;
+          events.push(`downloaded:${typed.version}`);
+        });
+
+        yield* updater.checkForUpdates;
+        yield* updater.downloadUpdate;
+
+        assert.include(events, "checking");
+        assert.include(events, "available:0.1.14-aihub.1");
+        assert.include(events, "progress:100");
+        assert.include(events, "downloaded:0.1.14-aihub.1");
+        const saved = yield* Effect.promise(() => NodeFSP.readFile(downloadedFile));
+        assert.equal(saved.toString("utf8"), archiveBytes.toString("utf8"));
+      }),
+    ),
+  );
+
+  it.live("rejects corrupted downloads on SHA-256 mismatch and removes partial temp files", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tempDir = yield* acquireTempDir("aihub-updater-bad-");
+        const archiveBytes = Buffer.from("corrupted-zip-data");
+        const wrongSha256 = "0".repeat(64);
+        const appUpdateYmlPath = NodePath.join(tempDir, "app-update.yml");
+        const updatesDir = NodePath.join(tempDir, "updates");
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            appUpdateYmlPath,
+            "provider: github\nowner: RyderSoul\nrepo: AiHub-T3\n",
+            "utf-8",
+          ),
+        );
+
+        const baseUrl = yield* acquireHttpServer((req, res) => {
+          if (req.url === "/repos/RyderSoul/AiHub-T3/releases?per_page=20") {
+            res.setHeader("content-type", "application/json");
+            res.end(
+              JSON.stringify([
+                {
+                  tag_name: "v0.1.14-aihub.1",
+                  draft: false,
+                  prerelease: false,
+                  assets: [
+                    {
+                      name: "AiHub-T3-0.1.14-aihub.1-arm64.zip",
+                      browser_download_url: "https://api.github.com/assets/release.zip",
+                    },
+                    {
+                      name: "SHA256SUMS",
+                      browser_download_url: "https://api.github.com/assets/SHA256SUMS",
+                    },
+                  ],
+                },
+              ]),
+            );
+            return;
+          }
+          if (req.url === "/assets/SHA256SUMS") {
+            res.end(`${wrongSha256}  AiHub-T3-0.1.14-aihub.1-arm64.zip\n`);
+            return;
+          }
+          if (req.url === "/assets/release.zip") {
+            res.end(archiveBytes);
+            return;
+          }
+          res.statusCode = 404;
+          res.end();
+        });
+
+        const updater = makeAiHubSelfUpdater({
+          currentVersion: "0.1.13",
+          platform: "darwin",
+          processArch: "arm64",
+          runningUnderArm64Translation: false,
+          execPath: "/Applications/AiHub-T3.app/Contents/MacOS/AiHub-T3",
+          appUpdateYmlPath,
+          updatesDir,
+          fetch: (input, init) => {
+            const rawUrl = typeof input === "string" ? input : input.toString();
+            return globalThis.fetch(rawUrl.replace("https://api.github.com", baseUrl), init);
+          },
+          extractZip: async () => undefined,
+          spawnHelper: () => undefined,
+          exitApp: () => undefined,
+          errors: TEST_ERROR_FACTORIES,
+        });
+
+        yield* updater.checkForUpdates;
+        const failure = yield* Effect.flip(updater.downloadUpdate);
+
+        assert.equal(failure._tag, "ElectronUpdaterDownloadUpdateError");
+        const files = yield* Effect.promise(() =>
+          NodeFSP.readdir(NodePath.join(updatesDir, "0.1.14-aihub.1")),
+        );
+        assert.deepEqual(files, []);
+      }),
+    ),
+  );
+
+  it.live("supports generic latest-mac.yml feeds with SHA-512 verification", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tempDir = yield* acquireTempDir("aihub-updater-generic-");
+        const archiveBytes = Buffer.from("generic-feed-zip-payload");
+        const sha512 = NodeCrypto.createHash("sha512").update(archiveBytes).digest("base64");
+
+        const baseUrl = yield* acquireHttpServer((req, res) => {
+          if (req.url === "/latest-mac.yml") {
+            res.end(`version: 0.1.14-aihub.2
+files:
+  - url: AiHub-T3-0.1.14-aihub.2-arm64.zip
+    sha512: ${sha512}
+path: AiHub-T3-0.1.14-aihub.2-arm64.zip
+sha512: ${sha512}
+`);
+            return;
+          }
+          if (req.url === "/AiHub-T3-0.1.14-aihub.2-arm64.zip") {
+            res.end(archiveBytes);
+            return;
+          }
+          res.statusCode = 404;
+          res.end();
+        });
+
+        const updater = makeAiHubSelfUpdater({
+          currentVersion: "0.1.14-aihub.1",
+          platform: "darwin",
+          processArch: "arm64",
+          runningUnderArm64Translation: false,
+          execPath: "/Applications/AiHub-T3.app/Contents/MacOS/AiHub-T3",
+          appUpdateYmlPath: NodePath.join(tempDir, "missing-app-update.yml"),
+          updatesDir: NodePath.join(tempDir, "updates"),
+          fetch: globalThis.fetch,
+          extractZip: async () => undefined,
+          spawnHelper: () => undefined,
+          exitApp: () => undefined,
+          errors: TEST_ERROR_FACTORIES,
+        });
+
+        let capturedVersion = "";
+        yield* updater.on("update-downloaded", (info: unknown) => {
+          capturedVersion = (info as { version: string }).version;
+        });
+        yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
+        yield* updater.checkForUpdates;
+        yield* updater.downloadUpdate;
+
+        assert.equal(capturedVersion, "0.1.14-aihub.2");
+      }),
+    ),
+  );
+});
+
+describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+  "AiHubSelfUpdater macOS atomic bundle swap",
+  () => {
+    it.live("extracts zip with ditto, swaps app bundle atomically, and cleans staging", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tempDir = yield* acquireTempDir("aihub-swap-ok-");
+          const appsDir = NodePath.join(tempDir, "Applications");
+          const buildDir = NodePath.join(tempDir, "build");
+          const updatesDir = NodePath.join(tempDir, "updates");
+          yield* Effect.promise(() => NodeFSP.mkdir(appsDir, { recursive: true }));
+          yield* Effect.promise(() => NodeFSP.mkdir(buildDir, { recursive: true }));
+
+          const targetApp = yield* Effect.promise(() =>
+            createFakeAppBundle(appsDir, "AiHub-T3.app", "0.1.13"),
+          );
+          const v2App = yield* Effect.promise(() =>
+            createFakeAppBundle(buildDir, "AiHub-T3.app", "0.1.14-aihub.1"),
+          );
+          const zipPath = NodePath.join(buildDir, "AiHub-T3-0.1.14-aihub.1-arm64.zip");
+          const dittoRes = NodeChildProcess.spawnSync("ditto", [
+            "-ck",
+            "--keepParent",
+            v2App,
+            zipPath,
+          ]);
+          assert.equal(dittoRes.status, 0, dittoRes.stderr?.toString());
+
+          const launchedLog = NodePath.join(tempDir, "launched.txt");
+          const fakeOpenPath = NodePath.join(tempDir, "fake-open.sh");
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              fakeOpenPath,
+              `#!/bin/sh\ncat "$1/Contents/Info.plist" > '${launchedLog}'\n`,
+              { mode: 0o755 },
+            ),
+          );
+
+          const deadChild = NodeChildProcess.spawnSync("/usr/bin/true");
+          assert.isNumber(deadChild.pid);
+
+          const baseUrl = yield* acquireHttpServer((req, res) => {
+            if (req.url === "/latest-mac.yml") {
+              res.end("version: 0.1.14-aihub.1\npath: AiHub-T3-0.1.14-aihub.1-arm64.zip\n");
+              return;
+            }
+            if (req.url === "/AiHub-T3-0.1.14-aihub.1-arm64.zip") {
+              NodeFSP.readFile(zipPath).then(
+                (buf) => res.end(buf),
+                () => {
+                  res.statusCode = 500;
+                  res.end();
+                },
+              );
+              return;
+            }
+            res.statusCode = 404;
+            res.end();
+          });
+
+          let exitedWith: number | null = null;
+          const updater = makeAiHubSelfUpdater({
+            currentVersion: "0.1.13",
+            platform: "darwin",
+            processArch: "arm64",
+            runningUnderArm64Translation: false,
+            execPath: NodePath.join(targetApp, "Contents", "MacOS", "AiHub-T3"),
+            appUpdateYmlPath: NodePath.join(tempDir, "unused.yml"),
+            updatesDir,
+            fetch: globalThis.fetch,
+            extractZip: runDittoExtract,
+            spawnHelper: (scriptPath) => {
+              const res = NodeChildProcess.spawnSync("/bin/sh", [scriptPath]);
+              assert.equal(res.status, 0, res.stderr?.toString());
+            },
+            exitApp: (code) => {
+              exitedWith = code;
+            },
+            currentPid: deadChild.pid,
+            openCommand: [fakeOpenPath],
+            errors: TEST_ERROR_FACTORIES,
+          });
+
+          yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
+          yield* updater.checkForUpdates;
+          yield* updater.downloadUpdate;
+          yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+
+          assert.equal(exitedWith, 0);
+          const installedPlist = yield* Effect.promise(() =>
+            NodeFSP.readFile(NodePath.join(targetApp, "Contents", "Info.plist"), "utf-8"),
+          );
+          assert.include(installedPlist, "0.1.14-aihub.1");
+          const launchedPlist = yield* Effect.promise(() => NodeFSP.readFile(launchedLog, "utf-8"));
+          assert.include(launchedPlist, "0.1.14-aihub.1");
+          const appDirEntries = yield* Effect.promise(() => NodeFSP.readdir(appsDir));
+          assert.deepEqual(appDirEntries, ["AiHub-T3.app"]);
+          const stagingEntries = (yield* Effect.promise(() => NodeFSP.readdir(updatesDir))).filter(
+            (name) => name.startsWith("staging-"),
+          );
+          assert.deepEqual(stagingEntries, []);
+        }),
+      ),
+    );
+
+    it.live("rolls back to the backup app bundle if launching the replacement bundle fails", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tempDir = yield* acquireTempDir("aihub-swap-rb-");
+          const appsDir = NodePath.join(tempDir, "Applications");
+          const buildDir = NodePath.join(tempDir, "build");
+          const updatesDir = NodePath.join(tempDir, "updates");
+          yield* Effect.promise(() => NodeFSP.mkdir(appsDir, { recursive: true }));
+          yield* Effect.promise(() => NodeFSP.mkdir(buildDir, { recursive: true }));
+
+          const targetApp = yield* Effect.promise(() =>
+            createFakeAppBundle(appsDir, "AiHub-T3.app", "0.1.13"),
+          );
+          const v2App = yield* Effect.promise(() =>
+            createFakeAppBundle(buildDir, "AiHub-T3.app", "0.1.14-aihub.1"),
+          );
+          const zipPath = NodePath.join(buildDir, "AiHub-T3-0.1.14-aihub.1-arm64.zip");
+          const dittoRes = NodeChildProcess.spawnSync("ditto", [
+            "-ck",
+            "--keepParent",
+            v2App,
+            zipPath,
+          ]);
+          assert.equal(dittoRes.status, 0, dittoRes.stderr?.toString());
+
+          const fakeOpenPath = NodePath.join(tempDir, "fake-open-fail-v2.sh");
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              fakeOpenPath,
+              `#!/bin/sh
+if grep -q "0.1.14-aihub.1" "$1/Contents/Info.plist"; then
+  exit 1
+fi
+exit 0
+`,
+              { mode: 0o755 },
+            ),
+          );
+
+          const deadChild = NodeChildProcess.spawnSync("/usr/bin/true");
+          assert.isNumber(deadChild.pid);
+
+          const baseUrl = yield* acquireHttpServer((req, res) => {
+            if (req.url === "/latest-mac.yml") {
+              res.end("version: 0.1.14-aihub.1\npath: AiHub-T3-0.1.14-aihub.1-arm64.zip\n");
+              return;
+            }
+            if (req.url === "/AiHub-T3-0.1.14-aihub.1-arm64.zip") {
+              NodeFSP.readFile(zipPath).then(
+                (buf) => res.end(buf),
+                () => {
+                  res.statusCode = 500;
+                  res.end();
+                },
+              );
+              return;
+            }
+            res.statusCode = 404;
+            res.end();
+          });
+
+          const updater = makeAiHubSelfUpdater({
+            currentVersion: "0.1.13",
+            platform: "darwin",
+            processArch: "arm64",
+            runningUnderArm64Translation: false,
+            execPath: NodePath.join(targetApp, "Contents", "MacOS", "AiHub-T3"),
+            appUpdateYmlPath: NodePath.join(tempDir, "unused.yml"),
+            updatesDir,
+            fetch: globalThis.fetch,
+            extractZip: runDittoExtract,
+            spawnHelper: (scriptPath) => {
+              const res = NodeChildProcess.spawnSync("/bin/sh", [scriptPath]);
+              assert.equal(res.status, 1);
+            },
+            exitApp: () => undefined,
+            currentPid: deadChild.pid,
+            openCommand: [fakeOpenPath],
+            errors: TEST_ERROR_FACTORIES,
+          });
+
+          yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
+          yield* updater.checkForUpdates;
+          yield* updater.downloadUpdate;
+          yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+
+          const restoredPlist = yield* Effect.promise(() =>
+            NodeFSP.readFile(NodePath.join(targetApp, "Contents", "Info.plist"), "utf-8"),
+          );
+          assert.include(restoredPlist, "0.1.13");
+        }),
+      ),
+    );
+  },
+);

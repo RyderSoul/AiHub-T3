@@ -1,10 +1,21 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Resolves app-update.yml and pending-updates beside Electron paths.
+import * as NodePath from "node:path";
+
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
+import type * as Scope from "effect/Scope";
 
+import * as Electron from "electron";
 import type { autoUpdater } from "electron-updater";
+
+import {
+  makeAiHubSelfUpdater,
+  runDittoExtract,
+  spawnDetachedShellScript,
+} from "./AiHubSelfUpdater.ts";
 
 type AutoUpdater = typeof autoUpdater;
 
@@ -80,23 +91,37 @@ export class ElectronUpdater extends Context.Service<
   }
 >()("@t3tools/desktop/electron/ElectronUpdater") {}
 
-/** Automatic updates are permanently disabled in this fork; strict local no-op stub. */
-const make = ElectronUpdater.of({
-  setFeedURL: Effect.fn("ElectronUpdater.setFeedURL")(function* () {}),
-  setAutoDownload: Effect.fn("ElectronUpdater.setAutoDownload")(function* () {}),
-  setAutoInstallOnAppQuit: Effect.fn("ElectronUpdater.setAutoInstallOnAppQuit")(function* () {}),
-  setChannel: Effect.fn("ElectronUpdater.setChannel")(function* () {}),
-  setAllowPrerelease: Effect.fn("ElectronUpdater.setAllowPrerelease")(function* () {}),
-  allowDowngrade: Effect.succeed(false),
-  setAllowDowngrade: Effect.fn("ElectronUpdater.setAllowDowngrade")(function* () {}),
-  setFullChangelog: Effect.fn("ElectronUpdater.setFullChangelog")(function* () {}),
-  setDisableDifferentialDownload: Effect.fn("ElectronUpdater.setDisableDifferentialDownload")(
-    function* () {},
-  ),
-  checkForUpdates: Effect.void,
-  downloadUpdate: Effect.void,
-  quitAndInstall: Effect.fn("ElectronUpdater.quitAndInstall")(function* () {}),
-  on: Effect.fn("ElectronUpdater.on")(function* () {}),
-});
-
-export const layer = Layer.succeed(ElectronUpdater, make);
+export const layer = Layer.effect(
+  ElectronUpdater,
+  Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    const processArch = yield* HostProcess.Architecture;
+    const execPath = yield* HostProcess.ExecutablePath;
+    return makeAiHubSelfUpdater({
+      currentVersion: Electron.app.getVersion(),
+      platform,
+      processArch,
+      runningUnderArm64Translation: Boolean(
+        (Electron.app as { readonly runningUnderARM64Translation?: boolean })
+          .runningUnderARM64Translation,
+      ),
+      execPath,
+      appUpdateYmlPath: NodePath.join(process.resourcesPath, "app-update.yml"),
+      updatesDir: NodePath.join(Electron.app.getPath("userData"), "pending-updates"),
+      fetch: globalThis.fetch,
+      extractZip: runDittoExtract,
+      spawnHelper: spawnDetachedShellScript,
+      exitApp: (code) => {
+        Electron.app.exit(code);
+      },
+      errors: {
+        makeCheckError: (channel, cause) =>
+          new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
+        makeDownloadError: (channel, cause) =>
+          new ElectronUpdaterDownloadUpdateError({ channel, cause }),
+        makeQuitError: ({ channel, isSilent, isForceRunAfter, cause }) =>
+          new ElectronUpdaterQuitAndInstallError({ channel, isSilent, isForceRunAfter, cause }),
+      },
+    });
+  }),
+);

@@ -1,0 +1,887 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Self-updater spawns the detached macOS swap helper and streams release archives.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import {
+  desktopUpdateChannelOf,
+  parseChecksums,
+  updateFeedFileName,
+} from "@t3tools/shared/cliRelease";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
+import * as Effect from "effect/Effect";
+
+import type {
+  ElectronUpdater,
+  ElectronUpdaterCheckForUpdatesError,
+  ElectronUpdaterDownloadUpdateError,
+  ElectronUpdaterFeedUrl,
+  ElectronUpdaterQuitAndInstallError,
+} from "./ElectronUpdater.ts";
+
+export interface ParsedUpdateYamlFile {
+  readonly url?: string;
+  readonly sha512?: string;
+}
+
+export interface ParsedUpdateYaml {
+  readonly provider?: string;
+  readonly owner?: string;
+  readonly repo?: string;
+  readonly url?: string;
+  readonly channel?: string;
+  readonly version?: string;
+  readonly path?: string;
+  readonly sha512?: string;
+  readonly releaseDate?: string;
+  readonly files: ReadonlyArray<ParsedUpdateYamlFile>;
+}
+
+export interface GitHubReleaseAsset {
+  readonly name: string;
+  readonly browser_download_url: string;
+}
+
+export interface GitHubReleaseRecord {
+  readonly tag_name: string;
+  readonly name?: string | null;
+  readonly body?: string | null;
+  readonly draft?: boolean;
+  readonly prerelease?: boolean;
+  readonly published_at?: string | null;
+  readonly assets: ReadonlyArray<GitHubReleaseAsset>;
+}
+
+export interface SelectedGitHubReleaseAssets {
+  readonly zipAsset: GitHubReleaseAsset;
+  readonly feedYamlAsset?: GitHubReleaseAsset;
+  readonly checksumsAsset?: GitHubReleaseAsset;
+}
+
+export interface PickedGitHubRelease {
+  readonly version: string;
+  readonly releaseName: string;
+  readonly releaseNotes: unknown;
+  readonly releaseDate?: string;
+  readonly assets: SelectedGitHubReleaseAssets;
+}
+
+interface PendingRelease {
+  readonly version: string;
+  readonly fileName: string;
+  readonly downloadUrl: string;
+  readonly releaseName: string;
+  readonly releaseNotes: unknown;
+  readonly releaseDate?: string;
+  readonly expectedSha256?: string;
+  readonly expectedSha512?: string;
+}
+
+interface DownloadedArchive {
+  readonly version: string;
+  readonly archivePath: string;
+}
+
+export interface AiHubUpdaterErrorFactories {
+  readonly makeCheckError: (
+    channel: string | null,
+    cause: unknown,
+  ) => ElectronUpdaterCheckForUpdatesError;
+  readonly makeDownloadError: (
+    channel: string | null,
+    cause: unknown,
+  ) => ElectronUpdaterDownloadUpdateError;
+  readonly makeQuitError: (options: {
+    readonly channel: string | null;
+    readonly isSilent: boolean;
+    readonly isForceRunAfter: boolean;
+    readonly cause: unknown;
+  }) => ElectronUpdaterQuitAndInstallError;
+}
+
+export interface AiHubSelfUpdaterDeps {
+  readonly currentVersion: string;
+  readonly platform: NodeJS.Platform;
+  readonly processArch: string;
+  readonly runningUnderArm64Translation: boolean;
+  readonly execPath: string;
+  readonly appUpdateYmlPath: string;
+  readonly updatesDir: string;
+  readonly fetch: typeof globalThis.fetch;
+  readonly extractZip: (archivePath: string, destinationDir: string) => Promise<void>;
+  readonly spawnHelper: (scriptPath: string) => void;
+  readonly exitApp: (code: number) => void;
+  readonly errors: AiHubUpdaterErrorFactories;
+  readonly currentPid?: number;
+  readonly openCommand?: ReadonlyArray<string>;
+}
+
+function unquoteYamlScalar(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith("'") && trimmed.endsWith("'")) ||
+      (trimmed.startsWith('"') && trimmed.endsWith('"')))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+export function parseSimpleUpdateYaml(raw: string): ParsedUpdateYaml {
+  const scalars: Record<string, string> = {};
+  const files: Array<{ url?: string; sha512?: string }> = [];
+  let inFiles = false;
+  let currentFile: { url?: string; sha512?: string } | null = null;
+
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
+
+    const isIndented = /^\s/.test(rawLine);
+    if (inFiles && isIndented) {
+      const listMatch = /^-\s+([A-Za-z0-9_]+):\s*(.*)$/.exec(trimmed);
+      if (listMatch?.[1] !== undefined) {
+        currentFile = {};
+        files.push(currentFile);
+        const key = listMatch[1];
+        const value = unquoteYamlScalar(listMatch[2] ?? "");
+        if (key === "url" && value.length > 0) currentFile.url = value;
+        if (key === "sha512" && value.length > 0) currentFile.sha512 = value;
+        continue;
+      }
+      const propMatch = /^([A-Za-z0-9_]+):\s*(.*)$/.exec(trimmed);
+      if (propMatch?.[1] !== undefined && currentFile !== null) {
+        const key = propMatch[1];
+        const value = unquoteYamlScalar(propMatch[2] ?? "");
+        if (key === "url" && value.length > 0) currentFile.url = value;
+        if (key === "sha512" && value.length > 0) currentFile.sha512 = value;
+      }
+      continue;
+    }
+
+    inFiles = false;
+    currentFile = null;
+
+    if (!isIndented && trimmed === "files:") {
+      inFiles = true;
+      continue;
+    }
+
+    const topMatch = /^([A-Za-z0-9_]+):\s*(.*)$/.exec(trimmed);
+    if (topMatch?.[1] !== undefined) {
+      const value = unquoteYamlScalar(topMatch[2] ?? "");
+      if (value.length > 0) {
+        scalars[topMatch[1]] = value;
+      }
+    }
+  }
+
+  return {
+    ...(scalars["provider"] !== undefined ? { provider: scalars["provider"] } : {}),
+    ...(scalars["owner"] !== undefined ? { owner: scalars["owner"] } : {}),
+    ...(scalars["repo"] !== undefined ? { repo: scalars["repo"] } : {}),
+    ...(scalars["url"] !== undefined ? { url: scalars["url"] } : {}),
+    ...(scalars["channel"] !== undefined ? { channel: scalars["channel"] } : {}),
+    ...(scalars["version"] !== undefined ? { version: scalars["version"] } : {}),
+    ...(scalars["path"] !== undefined ? { path: scalars["path"] } : {}),
+    ...(scalars["sha512"] !== undefined ? { sha512: scalars["sha512"] } : {}),
+    ...(scalars["releaseDate"] !== undefined ? { releaseDate: scalars["releaseDate"] } : {}),
+    files,
+  };
+}
+
+export function resolveMacAppBundlePath(execPath: string): string | null {
+  let current = NodePath.posix.normalize(execPath);
+  let outermostApp: string | null = null;
+  while (current.length > 1) {
+    if (current.endsWith(".app")) {
+      outermostApp = current;
+    }
+    const parent = NodePath.posix.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return outermostApp;
+}
+
+function isWrongMacArchZip(nameLower: string, targetArch: string): boolean {
+  if (targetArch === "arm64") {
+    return nameLower.includes("-x64.") || nameLower.includes("-x86_64.");
+  }
+  if (targetArch === "x64") {
+    return nameLower.includes("-arm64.") || nameLower.includes("-aarch64.");
+  }
+  return false;
+}
+
+function selectGitHubReleaseAsset(
+  assets: ReadonlyArray<GitHubReleaseAsset>,
+  version: string,
+  targetArch: string,
+  channel: "latest" | "nightly" = desktopUpdateChannelOf(version),
+): SelectedGitHubReleaseAssets | null {
+  const zipAssets = assets.filter((asset) => asset.name.toLowerCase().endsWith(".zip"));
+  if (zipAssets.length === 0) return null;
+
+  const expectedExact = `aihub-t3-${version.toLowerCase()}-${targetArch.toLowerCase()}.zip`;
+  const archLower = targetArch.toLowerCase();
+  const zipAsset =
+    zipAssets.find((asset) => asset.name.toLowerCase() === expectedExact) ??
+    zipAssets.find((asset) => {
+      const lower = asset.name.toLowerCase();
+      return lower.endsWith(`-${archLower}.zip`) || lower.endsWith(`-${archLower}-mac.zip`);
+    }) ??
+    zipAssets.find((asset) => {
+      const lower = asset.name.toLowerCase();
+      return lower.includes(`-${archLower}`) || lower.includes("-universal");
+    }) ??
+    zipAssets.find((asset) => !isWrongMacArchZip(asset.name.toLowerCase(), archLower));
+
+  if (zipAsset === undefined) return null;
+
+  const expectedYamlName = `${channel}-mac.yml`.toLowerCase();
+  const feedYamlAsset = assets.find((asset) => asset.name.toLowerCase() === expectedYamlName);
+  const checksumsAsset = assets.find((asset) => asset.name === "SHA256SUMS");
+
+  return {
+    zipAsset,
+    ...(feedYamlAsset !== undefined ? { feedYamlAsset } : {}),
+    ...(checksumsAsset !== undefined ? { checksumsAsset } : {}),
+  };
+}
+
+export function pickLatestGitHubRelease(
+  releases: ReadonlyArray<GitHubReleaseRecord>,
+  options: {
+    readonly currentVersion: string;
+    readonly channel: "latest" | "nightly";
+    readonly allowPrerelease: boolean;
+    readonly allowDowngrade: boolean;
+    readonly targetArch: string;
+  },
+): PickedGitHubRelease | null {
+  const candidates: Array<PickedGitHubRelease> = [];
+
+  for (const release of releases) {
+    if (release.draft) continue;
+    if (!options.allowPrerelease && release.prerelease) continue;
+
+    const version = release.tag_name.trim().replace(/^v/i, "");
+    if (parseSemver(version) === null) continue;
+    if (desktopUpdateChannelOf(version) !== options.channel) continue;
+
+    const selectedAssets = selectGitHubReleaseAsset(
+      release.assets,
+      version,
+      options.targetArch,
+      options.channel,
+    );
+    if (selectedAssets === null) continue;
+
+    const trimmedBody = release.body?.trim();
+    const releaseName = release.name?.trim() || release.tag_name.trim();
+    candidates.push({
+      version,
+      releaseName,
+      releaseNotes:
+        trimmedBody && trimmedBody.length > 0 ? [{ version, note: trimmedBody }] : undefined,
+      ...(release.published_at ? { releaseDate: release.published_at } : {}),
+      assets: selectedAssets,
+    });
+  }
+
+  if (candidates.length === 0) return null;
+
+  candidates.sort((left, right) => compareSemverVersions(right.version, left.version));
+  const best = candidates[0];
+  if (best === undefined) return null;
+
+  const cmp = compareSemverVersions(best.version, options.currentVersion);
+  if (cmp > 0 || (options.allowDowngrade && best.version !== options.currentVersion)) {
+    return best;
+  }
+  return null;
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function buildMacSwapHelperScript(input: {
+  readonly oldPid: number;
+  readonly stagedAppPath: string;
+  readonly targetAppPath: string;
+  readonly backupAppPath: string;
+  readonly stagingRoot: string;
+  readonly openCommand?: ReadonlyArray<string>;
+}): string {
+  const launchCmd = (
+    input.openCommand && input.openCommand.length > 0 ? input.openCommand : ["open", "-n"]
+  )
+    .map(shellQuote)
+    .join(" ");
+
+  return [
+    "#!/bin/sh",
+    "set -u",
+    `OLD_PID=${Math.trunc(input.oldPid)}`,
+    `STAGED_APP=${shellQuote(input.stagedAppPath)}`,
+    `TARGET_APP=${shellQuote(input.targetAppPath)}`,
+    `BACKUP_APP=${shellQuote(input.backupAppPath)}`,
+    `STAGING_ROOT=${shellQuote(input.stagingRoot)}`,
+    "",
+    "i=0",
+    'while [ "$i" -lt 300 ]; do',
+    '  if ! kill -0 "$OLD_PID" 2>/dev/null; then',
+    "    break",
+    "  fi",
+    "  sleep 0.1",
+    "  i=$((i + 1))",
+    "done",
+    "",
+    'if kill -0 "$OLD_PID" 2>/dev/null; then',
+    "  exit 1",
+    "fi",
+    "",
+    'rm -rf "$BACKUP_APP"',
+    'if [ -e "$TARGET_APP" ]; then',
+    '  if ! mv "$TARGET_APP" "$BACKUP_APP"; then',
+    "    exit 1",
+    "  fi",
+    "fi",
+    "",
+    'if ! mv "$STAGED_APP" "$TARGET_APP"; then',
+    '  if [ -e "$BACKUP_APP" ]; then',
+    '    mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true',
+    "  fi",
+    "  exit 1",
+    "fi",
+    "",
+    'xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true',
+    "",
+    `if ! ${launchCmd} "$TARGET_APP"; then`,
+    '  rm -rf "$TARGET_APP"',
+    '  if [ -e "$BACKUP_APP" ]; then',
+    '    mv "$BACKUP_APP" "$TARGET_APP" 2>/dev/null || true',
+    `    ${launchCmd} "$TARGET_APP" 2>/dev/null || true`,
+    "  fi",
+    "  exit 1",
+    "fi",
+    "",
+    'rm -rf "$BACKUP_APP" "$STAGING_ROOT"',
+    "",
+  ].join("\n");
+}
+
+function selectZipEntryFromFeed(
+  feed: ParsedUpdateYaml,
+  targetArch: string,
+): { readonly url: string; readonly sha512?: string } | null {
+  const archLower = targetArch.toLowerCase();
+  const zipFiles = feed.files.filter(
+    (entry): entry is { readonly url: string; readonly sha512?: string } =>
+      typeof entry.url === "string" && entry.url.toLowerCase().endsWith(".zip"),
+  );
+  const matched =
+    zipFiles.find((entry) => {
+      const lower = entry.url.toLowerCase();
+      return lower.includes(`-${archLower}.zip`) || lower.includes(`-${archLower}-`);
+    }) ??
+    zipFiles.find((entry) => entry.url.toLowerCase().includes("-universal")) ??
+    zipFiles.find((entry) => !isWrongMacArchZip(entry.url.toLowerCase(), archLower));
+
+  if (matched !== undefined) return matched;
+  if (typeof feed.path === "string" && feed.path.toLowerCase().endsWith(".zip")) {
+    return {
+      url: feed.path,
+      ...(feed.sha512 !== undefined ? { sha512: feed.sha512 } : {}),
+    };
+  }
+  if (typeof feed.url === "string" && feed.url.toLowerCase().endsWith(".zip")) {
+    return {
+      url: feed.url,
+      ...(feed.sha512 !== undefined ? { sha512: feed.sha512 } : {}),
+    };
+  }
+  return null;
+}
+
+function resolveFeedTarget(
+  override: ElectronUpdaterFeedUrl | null,
+  appUpdateYaml: ParsedUpdateYaml | null,
+):
+  | { readonly kind: "github"; readonly owner: string; readonly repo: string }
+  | { readonly kind: "generic"; readonly url: string }
+  | null {
+  if (override !== null) {
+    if (typeof override === "string") {
+      return { kind: "generic", url: override };
+    }
+    if (typeof override === "object" && override !== null) {
+      const candidate = override as {
+        readonly provider?: unknown;
+        readonly owner?: unknown;
+        readonly repo?: unknown;
+        readonly url?: unknown;
+      };
+      if (
+        candidate.provider === "github" &&
+        typeof candidate.owner === "string" &&
+        typeof candidate.repo === "string"
+      ) {
+        return { kind: "github", owner: candidate.owner, repo: candidate.repo };
+      }
+      if (typeof candidate.url === "string") {
+        return { kind: "generic", url: candidate.url };
+      }
+    }
+  }
+
+  if (appUpdateYaml !== null) {
+    if (
+      appUpdateYaml.provider === "github" &&
+      appUpdateYaml.owner !== undefined &&
+      appUpdateYaml.repo !== undefined
+    ) {
+      return { kind: "github", owner: appUpdateYaml.owner, repo: appUpdateYaml.repo };
+    }
+    if (appUpdateYaml.url !== undefined) {
+      return { kind: "generic", url: appUpdateYaml.url };
+    }
+  }
+  return null;
+}
+
+function isGitHubReleaseArray(value: unknown): value is ReadonlyArray<GitHubReleaseRecord> {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        typeof item === "object" &&
+        item !== null &&
+        typeof (item as { readonly tag_name?: unknown }).tag_name === "string" &&
+        Array.isArray((item as { readonly assets?: unknown }).assets),
+    )
+  );
+}
+
+async function findSingleAppBundle(directory: string): Promise<string> {
+  const entries = await NodeFSP.readdir(directory, { withFileTypes: true });
+  const appBundles = entries.filter((entry) => entry.isDirectory() && entry.name.endsWith(".app"));
+  if (appBundles.length !== 1 || appBundles[0] === undefined) {
+    throw new Error(
+      `Expected exactly one .app bundle in extracted update, found ${appBundles.length}.`,
+    );
+  }
+  const appPath = NodePath.join(directory, appBundles[0].name);
+  await NodeFSP.access(NodePath.join(appPath, "Contents", "Info.plist"));
+  return appPath;
+}
+
+export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdater["Service"] {
+  let feedOverride: ElectronUpdaterFeedUrl | null = null;
+  let channel: "latest" | "nightly" = "latest";
+  let allowPrerelease = false;
+  let allowDowngradeState = false;
+  let pendingRelease: PendingRelease | null = null;
+  let downloadedArchive: DownloadedArchive | null = null;
+  const listeners = new Map<string, Set<(...args: Array<unknown>) => void>>();
+
+  const emit = (eventName: string, ...args: ReadonlyArray<unknown>) => {
+    const bucket = listeners.get(eventName);
+    if (bucket === undefined) return;
+    for (const listener of Array.from(bucket)) {
+      listener(...args);
+    }
+  };
+
+  const resolveArch = (): string =>
+    deps.platform === "darwin" &&
+    (deps.processArch === "arm64" || deps.runningUnderArm64Translation)
+      ? "arm64"
+      : deps.processArch;
+
+  const fetchText = async (url: string, accept = "text/plain"): Promise<string> => {
+    const response = await deps.fetch(url, {
+      headers: {
+        "User-Agent": `AiHub-T3/${deps.currentVersion}`,
+        Accept: accept,
+      },
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    }
+    return await response.text();
+  };
+
+  const performCheck = async (): Promise<void> => {
+    emit("checking-for-update");
+    pendingRelease = null;
+
+    let appUpdateYaml: ParsedUpdateYaml | null = null;
+    if (feedOverride === null) {
+      const raw = await NodeFSP.readFile(deps.appUpdateYmlPath, "utf-8").catch(() => null);
+      if (raw !== null) {
+        appUpdateYaml = parseSimpleUpdateYaml(raw);
+      }
+    }
+
+    const feedTarget = resolveFeedTarget(feedOverride, appUpdateYaml);
+    if (feedTarget === null) {
+      throw new Error("Automatic updates are not available because no update feed is configured.");
+    }
+
+    const targetArch = resolveArch();
+
+    if (feedTarget.kind === "github") {
+      const apiUrl = `https://api.github.com/repos/${encodeURIComponent(feedTarget.owner)}/${encodeURIComponent(feedTarget.repo)}/releases?per_page=20`;
+      const rawJson = await fetchText(apiUrl, "application/vnd.github+json");
+      const parsed: unknown = JSON.parse(rawJson);
+      if (!isGitHubReleaseArray(parsed)) {
+        throw new Error("Unexpected GitHub releases response shape.");
+      }
+
+      const picked = pickLatestGitHubRelease(parsed, {
+        currentVersion: deps.currentVersion,
+        channel,
+        allowPrerelease,
+        allowDowngrade: allowDowngradeState,
+        targetArch,
+      });
+      if (picked === null) {
+        emit("update-not-available");
+        return;
+      }
+
+      let expectedSha256: string | undefined;
+      let expectedSha512: string | undefined;
+
+      if (picked.assets.checksumsAsset !== undefined) {
+        const checksumsText = await fetchText(
+          picked.assets.checksumsAsset.browser_download_url,
+        ).catch(() => null);
+        if (checksumsText !== null) {
+          expectedSha256 = parseChecksums(checksumsText).get(picked.assets.zipAsset.name);
+        }
+      }
+      if (picked.assets.feedYamlAsset !== undefined) {
+        const feedText = await fetchText(picked.assets.feedYamlAsset.browser_download_url).catch(
+          () => null,
+        );
+        if (feedText !== null) {
+          const parsedFeed = parseSimpleUpdateYaml(feedText);
+          const matchedEntry = selectZipEntryFromFeed(parsedFeed, targetArch);
+          expectedSha512 = matchedEntry?.sha512 ?? parsedFeed.sha512;
+        }
+      }
+
+      pendingRelease = {
+        version: picked.version,
+        fileName: picked.assets.zipAsset.name,
+        downloadUrl: picked.assets.zipAsset.browser_download_url,
+        releaseName: picked.releaseName,
+        releaseNotes: picked.releaseNotes,
+        ...(picked.releaseDate !== undefined ? { releaseDate: picked.releaseDate } : {}),
+        ...(expectedSha256 !== undefined ? { expectedSha256 } : {}),
+        ...(expectedSha512 !== undefined ? { expectedSha512 } : {}),
+      };
+
+      emit("update-available", {
+        version: picked.version,
+        releaseName: picked.releaseName,
+        ...(picked.releaseNotes !== undefined ? { releaseNotes: picked.releaseNotes } : {}),
+        ...(picked.releaseDate !== undefined ? { releaseDate: picked.releaseDate } : {}),
+      });
+      return;
+    }
+
+    const baseUrl = feedTarget.url.replace(/\/+$/, "");
+    const feedFile = updateFeedFileName(channel, deps.platform, targetArch);
+    const feedText = await fetchText(`${baseUrl}/${feedFile}`);
+    const parsedFeed = parseSimpleUpdateYaml(feedText);
+    const offeredVersion = parsedFeed.version?.trim().replace(/^v/i, "");
+    if (!offeredVersion || parseSemver(offeredVersion) === null) {
+      throw new Error(`Update feed ${feedFile} did not declare a valid version.`);
+    }
+
+    const matchesChannel = desktopUpdateChannelOf(offeredVersion) === channel;
+    const cmp = compareSemverVersions(offeredVersion, deps.currentVersion);
+    const shouldOffer =
+      matchesChannel &&
+      (cmp > 0 || (allowDowngradeState && offeredVersion !== deps.currentVersion));
+    if (!shouldOffer) {
+      emit("update-not-available");
+      return;
+    }
+
+    const zipEntry = selectZipEntryFromFeed(parsedFeed, targetArch);
+    if (zipEntry === null) {
+      throw new Error(`Update feed ${feedFile} did not include a macOS .zip asset.`);
+    }
+
+    const downloadUrl = /^https?:\/\//i.test(zipEntry.url)
+      ? zipEntry.url
+      : `${baseUrl}/${zipEntry.url.replace(/^\/+/, "")}`;
+    const fileName = NodePath.posix.basename(new URL(downloadUrl).pathname) || zipEntry.url;
+
+    pendingRelease = {
+      version: offeredVersion,
+      fileName,
+      downloadUrl,
+      releaseName: `AiHub-T3 v${offeredVersion}`,
+      releaseNotes: undefined,
+      ...(parsedFeed.releaseDate !== undefined ? { releaseDate: parsedFeed.releaseDate } : {}),
+      ...(zipEntry.sha512 !== undefined ? { expectedSha512: zipEntry.sha512 } : {}),
+    };
+
+    emit("update-available", {
+      version: offeredVersion,
+      releaseName: pendingRelease.releaseName,
+      ...(parsedFeed.releaseDate !== undefined ? { releaseDate: parsedFeed.releaseDate } : {}),
+    });
+  };
+
+  const performDownload = async (): Promise<void> => {
+    const release = pendingRelease;
+    if (release === null) {
+      throw new Error("No pending update has been resolved. Check for updates first.");
+    }
+
+    const versionDir = NodePath.join(deps.updatesDir, release.version);
+    await NodeFSP.mkdir(versionDir, { recursive: true });
+    const archivePath = NodePath.join(versionDir, release.fileName);
+    const partPath = `${archivePath}.part-${NodeCrypto.randomUUID()}`;
+
+    try {
+      const response = await deps.fetch(release.downloadUrl, {
+        headers: {
+          "User-Agent": `AiHub-T3/${deps.currentVersion}`,
+        },
+      });
+      if (!response.ok) {
+        throw new Error(
+          `Failed to download update: HTTP ${response.status} ${response.statusText}`,
+        );
+      }
+
+      const contentLengthHeader = response.headers.get("content-length");
+      const totalBytes =
+        contentLengthHeader !== null && /^\d+$/.test(contentLengthHeader)
+          ? Number.parseInt(contentLengthHeader, 10)
+          : null;
+
+      const sha256Hash = NodeCrypto.createHash("sha256");
+      const sha512Hash = NodeCrypto.createHash("sha512");
+      let downloadedBytes = 0;
+      let lastReportedPercent = -1;
+
+      const emitProgress = (percent: number) => {
+        const rounded = Math.max(0, Math.min(100, Math.floor(percent)));
+        if (rounded !== lastReportedPercent) {
+          lastReportedPercent = rounded;
+          emit("download-progress", { percent: rounded });
+        }
+      };
+
+      const handle = await NodeFSP.open(partPath, "w");
+      try {
+        if (response.body !== null) {
+          const reader = response.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value.byteLength === 0) continue;
+            sha256Hash.update(value);
+            sha512Hash.update(value);
+            await handle.write(value);
+            downloadedBytes += value.byteLength;
+            if (totalBytes !== null && totalBytes > 0) {
+              emitProgress((downloadedBytes / totalBytes) * 100);
+            }
+          }
+        } else {
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          sha256Hash.update(bytes);
+          sha512Hash.update(bytes);
+          await handle.write(bytes);
+          emitProgress(100);
+        }
+      } finally {
+        await handle.close();
+      }
+
+      const actualSha256 = sha256Hash.digest("hex").toLowerCase();
+      const actualSha512 = sha512Hash.digest("base64");
+
+      if (release.expectedSha256 !== undefined && actualSha256 !== release.expectedSha256) {
+        throw new Error(
+          `SHA-256 mismatch for ${release.fileName}: expected ${release.expectedSha256}, got ${actualSha256}.`,
+        );
+      }
+      if (release.expectedSha512 !== undefined && actualSha512 !== release.expectedSha512) {
+        throw new Error(`SHA-512 checksum mismatch for ${release.fileName}.`);
+      }
+
+      await NodeFSP.rename(partPath, archivePath);
+      downloadedArchive = { version: release.version, archivePath };
+      emitProgress(100);
+      emit("update-downloaded", {
+        version: release.version,
+        downloadedFile: archivePath,
+        releaseName: release.releaseName,
+        ...(release.releaseNotes !== undefined ? { releaseNotes: release.releaseNotes } : {}),
+        ...(release.releaseDate !== undefined ? { releaseDate: release.releaseDate } : {}),
+      });
+    } catch (error) {
+      await NodeFSP.rm(partPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  };
+
+  const performQuitAndInstall = async (): Promise<void> => {
+    if (deps.platform !== "darwin") {
+      throw new Error(`Unsigned in-app swap is only supported on macOS (got ${deps.platform}).`);
+    }
+    const downloaded = downloadedArchive;
+    if (downloaded === null) {
+      throw new Error("No downloaded update archive is ready to install.");
+    }
+
+    const targetAppPath = resolveMacAppBundlePath(deps.execPath);
+    if (targetAppPath === null) {
+      throw new Error("Cannot locate the running .app bundle for in-place replacement.");
+    }
+    if (targetAppPath.startsWith("/Volumes/")) {
+      throw new Error(
+        "Move AiHub-T3.app out of the mounted disk image into Applications before installing updates.",
+      );
+    }
+
+    const targetParent = NodePath.dirname(targetAppPath);
+    await NodeFSP.access(targetParent, NodeFS.constants.W_OK);
+
+    const stagingRoot = NodePath.join(deps.updatesDir, `staging-${NodeCrypto.randomUUID()}`);
+    const extractDir = NodePath.join(stagingRoot, "extract");
+    await NodeFSP.mkdir(extractDir, { recursive: true });
+
+    try {
+      await deps.extractZip(downloaded.archivePath, extractDir);
+      const stagedAppPath = await findSingleAppBundle(extractDir);
+      const backupAppPath = `${targetAppPath}.bak`;
+      const scriptPath = NodePath.join(stagingRoot, "swap.sh");
+      const scriptContent = buildMacSwapHelperScript({
+        oldPid: deps.currentPid ?? process.pid,
+        stagedAppPath,
+        targetAppPath,
+        backupAppPath,
+        stagingRoot,
+        ...(deps.openCommand !== undefined ? { openCommand: deps.openCommand } : {}),
+      });
+      await NodeFSP.writeFile(scriptPath, scriptContent, { encoding: "utf-8", mode: 0o755 });
+      deps.spawnHelper(scriptPath);
+      deps.exitApp(0);
+    } catch (error) {
+      await NodeFSP.rm(stagingRoot, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    }
+  };
+
+  return {
+    setFeedURL: (options) =>
+      Effect.sync(() => {
+        feedOverride = options;
+      }),
+    setAutoDownload: () => Effect.void,
+    setAutoInstallOnAppQuit: () => Effect.void,
+    setChannel: (nextChannel) =>
+      Effect.sync(() => {
+        channel = nextChannel === "nightly" ? "nightly" : "latest";
+      }),
+    setAllowPrerelease: (value) =>
+      Effect.sync(() => {
+        allowPrerelease = value;
+      }),
+    allowDowngrade: Effect.sync(() => allowDowngradeState),
+    setAllowDowngrade: (value) =>
+      Effect.sync(() => {
+        allowDowngradeState = value;
+      }),
+    setFullChangelog: () => Effect.void,
+    setDisableDifferentialDownload: () => Effect.void,
+    checkForUpdates: Effect.tryPromise({
+      try: () => performCheck(),
+      catch: (cause) => deps.errors.makeCheckError(channel, cause),
+    }),
+    downloadUpdate: Effect.tryPromise({
+      try: () => performDownload(),
+      catch: (cause) => deps.errors.makeDownloadError(channel, cause),
+    }),
+    quitAndInstall: Effect.fn("AiHubSelfUpdater.quitAndInstall")(function* ({
+      isSilent,
+      isForceRunAfter,
+    }) {
+      return yield* Effect.tryPromise({
+        try: () => performQuitAndInstall(),
+        catch: (cause) =>
+          deps.errors.makeQuitError({
+            channel,
+            isSilent,
+            isForceRunAfter,
+            cause,
+          }),
+      });
+    }),
+    on: Effect.fn("AiHubSelfUpdater.on")(function* (eventName, listener) {
+      const untyped = listener as unknown as (...args: Array<unknown>) => void;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          let bucket = listeners.get(eventName);
+          if (bucket === undefined) {
+            bucket = new Set();
+            listeners.set(eventName, bucket);
+          }
+          bucket.add(untyped);
+        }),
+        () =>
+          Effect.sync(() => {
+            const bucket = listeners.get(eventName);
+            if (bucket !== undefined) {
+              bucket.delete(untyped);
+              if (bucket.size === 0) listeners.delete(eventName);
+            }
+          }),
+      );
+    }),
+  };
+}
+
+export function runDittoExtract(archivePath: string, destinationDir: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn("ditto", ["-xk", archivePath, destinationDir], {
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`ditto exited with code ${code}: ${stderr.trim()}`));
+      }
+    });
+  });
+}
+
+export function spawnDetachedShellScript(scriptPath: string): void {
+  const child = NodeChildProcess.spawn("/bin/sh", [scriptPath], {
+    detached: true,
+    stdio: "ignore",
+  });
+  child.unref();
+}
