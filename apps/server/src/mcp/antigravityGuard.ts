@@ -17,7 +17,7 @@ export const ANTIGRAVITY_PERSONAL_DELEGATION_WARNING =
   "Running a single delegated task on a personal OAuth Antigravity instance. Concurrent fan-out is blocked to protect account safety; switch to Codex, Claude, or a Gemini API Key / Vertex AI / Gemini Enterprise instance, or enable 'Allow personal OAuth multi-agent fan-out' in Settings > Providers > Antigravity.";
 
 export const ANTIGRAVITY_PERSONAL_SWARM_ERROR =
-  "Personal Google OAuth Antigravity instances (oauth-personal) are isolated from automated /swarm worker fan-out to protect account safety. Target Codex, Claude, a dedicated Antigravity instance configured with gemini-api-key (GEMINI_API_KEY), agent-platform (Vertex AI), or oauth-business (Gemini Enterprise), or enable 'Allow personal OAuth multi-agent fan-out' in Settings > Providers > Antigravity.";
+  "Personal Google OAuth Antigravity instances (oauth-personal) are isolated from automated /xswarm worker fan-out to protect account safety. Target Codex, Claude, a dedicated Antigravity instance configured with gemini-api-key (GEMINI_API_KEY), agent-platform (Vertex AI), or oauth-business (Gemini Enterprise), or enable 'Allow personal OAuth multi-agent fan-out' in Settings > Providers > Antigravity.";
 
 const decodeAntigravitySettings = Schema.decodeUnknownOption(AntigravitySettings);
 const isAntigravityAuthMethod = Schema.is(AntigravityAuthMethod);

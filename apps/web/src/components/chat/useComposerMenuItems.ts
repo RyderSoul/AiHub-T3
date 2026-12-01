@@ -288,10 +288,10 @@ export function useComposerMenuItems({
           description: gt("Open built-in browser preview ([url])"),
         },
         {
-          id: "slash:swarm",
+          id: "slash:xswarm",
           type: "slash-command",
-          command: "swarm",
-          label: "/swarm",
+          command: "xswarm",
+          label: "/xswarm",
           description: gt("Open swarm board or run cross-model workers ([goal])"),
         },
         ...(freshSessionAvailable

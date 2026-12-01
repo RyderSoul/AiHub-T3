@@ -77,6 +77,7 @@ import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
 import { ComposerContextCapsule } from "./chat/ComposerContextCapsule";
+import { ComposerUsageLimitsCapsule } from "./chat/ComposerUsageLimitsCapsule";
 import { TurnThroughputTrigger } from "./chat/TurnThroughputStatus";
 import { hasEnabledPersonalAntigravity } from "./swarm/SwarmBoardPanel.logic";
 import * as Schema from "effect/Schema";
@@ -484,6 +485,7 @@ type ChatViewProps =
     };
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
+const bootstrappedAntigravityUsageInstances = new Set<string>();
 
 const ignoreComposerFocus = () => {};
 
@@ -1556,6 +1558,68 @@ export default function ChatView(props: ChatViewProps) {
     providers: providerStatuses,
     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
   });
+  const targetProviderEnvironmentId = providerEnvironmentId ?? environmentId;
+  const canRefreshProviders = useAtomValue(
+    serverEnvironment.refreshProviders.permissionAtom(targetProviderEnvironmentId),
+  );
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    label: "refresh-usage-limits",
+  });
+  const bootstrapRefreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    label: "bootstrap-antigravity-usage-limits",
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const [refreshingUsageLimits, setRefreshingUsageLimits] = useState(false);
+  const onRefreshUsageLimitsStable = useStableCallback(() => {
+    if (!canRefreshProviders || activeProviderInstanceId === null || refreshingUsageLimits) return;
+    setRefreshingUsageLimits(true);
+    void refreshProviders({
+      environmentId: targetProviderEnvironmentId,
+      input: { instanceId: activeProviderInstanceId },
+    }).finally(() => {
+      setRefreshingUsageLimits(false);
+    });
+  });
+  const onOpenUsagePageStable = useStableCallback(() => {
+    void navigate({ to: "/usage" });
+  });
+  const triggerAntigravityUsageBootstrap = useStableCallback(
+    (targetEnvironmentId: EnvironmentId, instanceId: ServerProvider["instanceId"]) => {
+      void bootstrapRefreshProviders({
+        environmentId: targetEnvironmentId,
+        input: { instanceId },
+      });
+    },
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- triggers a one-shot quota fetch when an Antigravity provider boots before a client lease exists
+  useEffect(() => {
+    if (
+      embedded ||
+      !canRefreshProviders ||
+      activeProviderStatus?.driver !== "antigravity" ||
+      !activeProviderStatus.enabled ||
+      !activeProviderStatus.installed ||
+      activeProviderStatus.status === "error" ||
+      activeProviderStatus.auth.status === "unauthenticated" ||
+      activeProviderStatus.usageLimits !== undefined
+    ) {
+      return;
+    }
+    const bootstrapKey = `${targetProviderEnvironmentId}:${activeProviderStatus.instanceId}`;
+    if (bootstrappedAntigravityUsageInstances.has(bootstrapKey)) {
+      return;
+    }
+    bootstrappedAntigravityUsageInstances.add(bootstrapKey);
+    triggerAntigravityUsageBootstrap(targetProviderEnvironmentId, activeProviderStatus.instanceId);
+  }, [
+    activeProviderStatus,
+    canRefreshProviders,
+    embedded,
+    targetProviderEnvironmentId,
+    triggerAntigravityUsageBootstrap,
+  ]);
+  const usageLimitsNow = Date.parse(`${nowMinute}:00Z`);
   const {
     beginLocalDispatch,
     resetLocalDispatch,
@@ -4143,20 +4207,39 @@ export default function ChatView(props: ChatViewProps) {
                             )}
                           </div>
                         </ComposerSurface.Host>
-                        {isServerThread && !embedded && serverProjection ? (
+                        {!embedded ? (
                           <div className="pointer-events-auto flex items-center justify-end gap-1.5 px-2 pt-1 empty:hidden">
-                            <ComposerContextCapsule
-                              contextWindow={activeContextWindow}
-                              liveTokenUsage={activeThreadLiveTokenUsage}
-                              projection={serverProjection}
-                              reportsContextWindow={Boolean(
-                                activeProviderStatus?.reportsContextWindow,
-                              )}
-                              compactAvailable={manualCompactionProviderAvailable}
-                              compactDisabled={compactDisabled}
-                              onCompactContext={onComposerCompactContextStable}
+                            {isServerThread && serverProjection ? (
+                              <ComposerContextCapsule
+                                contextWindow={activeContextWindow}
+                                liveTokenUsage={activeThreadLiveTokenUsage}
+                                projection={serverProjection}
+                                reportsContextWindow={Boolean(
+                                  activeProviderStatus?.reportsContextWindow,
+                                )}
+                                compactAvailable={manualCompactionProviderAvailable}
+                                compactDisabled={compactDisabled}
+                                onCompactContext={onComposerCompactContextStable}
+                              />
+                            ) : null}
+                            <ComposerUsageLimitsCapsule
+                              providerInstanceId={activeProviderInstanceId}
+                              model={activeUsageModel}
+                              providers={providerStatuses}
+                              sources={serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES}
+                              now={usageLimitsNow}
+                              timestampFormat={timestampFormat}
+                              refreshing={refreshingUsageLimits}
+                              onRefresh={
+                                canRefreshProviders && activeProviderInstanceId !== null
+                                  ? onRefreshUsageLimitsStable
+                                  : undefined
+                              }
+                              onOpenUsage={onOpenUsagePageStable}
                             />
-                            {settings.turnThroughputEnabled ? (
+                            {isServerThread &&
+                            serverProjection &&
+                            settings.turnThroughputEnabled ? (
                               <TurnThroughputTrigger
                                 environmentId={environmentId}
                                 threadId={threadId}

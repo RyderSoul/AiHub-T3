@@ -34,18 +34,19 @@ export function AntigravityAccountSafetyNotice({
       <AlertDescription className="block">
         {isRestricted ? (
           <T>
-            Personal Google accounts (<code>oauth-personal</code>) are best reserved for
-            single-session interactive chat or the native <code>agy</code> CLI in the built-in
-            terminal. Automated multi-agent fan-out is blocked on personal OAuth to protect account
-            safety; enable &quot;Allow personal OAuth multi-agent fan-out&quot; below to lift this
-            restriction, or configure an instance with <code>GEMINI_API_KEY</code> (
-            <code>gemini-api-key</code>), Vertex AI / Agent Platform (<code>agent-platform</code>),
-            or Gemini Enterprise (<code>oauth-business</code>).
+            Personal Google accounts (<code>oauth-personal</code>) work well for single-session
+            interactive chat and Antigravity&apos;s native <code>/swarm</code> directly inside T3
+            Code. Automated cross-model fan-out (<code>delegate_task</code> and cross-model{" "}
+            <code>/xswarm</code>) is blocked on personal OAuth to protect account safety; enable
+            &quot;Allow personal OAuth multi-agent fan-out&quot; below to lift this restriction, or
+            configure an instance with <code>GEMINI_API_KEY</code> (<code>gemini-api-key</code>),
+            Vertex AI / Agent Platform (<code>agent-platform</code>), or Gemini Enterprise (
+            <code>oauth-business</code>).
           </T>
         ) : isPersonalOAuth ? (
           <T>
             Concurrent multi-agent fan-out (<code>delegate_task</code> and cross-model{" "}
-            <code>/swarm</code>) is enabled for this personal Google OAuth instance by your
+            <code>/xswarm</code>) is enabled for this personal Google OAuth instance by your
             configuration. Turn off &quot;Allow personal OAuth multi-agent fan-out&quot; below
             anytime to restore the safety guard.
           </T>
@@ -56,9 +57,10 @@ export function AntigravityAccountSafetyNotice({
               <Var>{authMethod}</Var>
             </code>
             , which supports automated multi-agent fan-out (<code>delegate_task</code> and
-            cross-model <code>/swarm</code>). Keep personal Google accounts (
-            <code>oauth-personal</code>) reserved for single-session interactive chat or the native{" "}
-            <code>agy</code> CLI in the built-in terminal unless unlocked.
+            cross-model <code>/xswarm</code>). Personal Google accounts (<code>oauth-personal</code>
+            ) work well for single-session interactive chat and Antigravity&apos;s native{" "}
+            <code>/swarm</code> directly inside T3 Code, while automated cross-model fan-out stays
+            restricted unless unlocked.
           </T>
         )}
       </AlertDescription>

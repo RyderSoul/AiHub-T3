@@ -1,0 +1,231 @@
+import type {
+  ProviderInstanceId,
+  ServerProvider,
+  ServerProviderUsageWindow,
+  UsageLimitSourceSnapshots,
+} from "@t3tools/contracts";
+import {
+  type LimitPace,
+  type LimitPoolWindow,
+  paceOf,
+  paceRemainingPercent,
+  remainingPercent,
+} from "@t3tools/shared/usageLimits";
+import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+
+import {
+  nextPoolReset,
+  poolSources,
+  resolveThreadDetailsLimits,
+  resolveThreadHttpQuotas,
+} from "./ThreadDetailsUsage.logic";
+
+export type ComposerUsageLimitsTone = "error" | "warning" | null;
+
+export interface ComposerUsageLimitItem {
+  readonly id: string;
+  readonly label: string;
+  readonly remainingPercent: number;
+  readonly tone: ComposerUsageLimitsTone;
+  readonly windowDurationMins?: number | undefined;
+  readonly pace: LimitPace | null;
+  readonly timeLeft: number | null;
+  readonly resetsAt: string | null;
+  readonly restoresPercent: number | null;
+  readonly accountCount: number;
+  readonly accountLabel?: string | undefined;
+  readonly sourceLabels?: readonly string[] | undefined;
+  readonly modelIds?: readonly string[] | undefined;
+  readonly providerIds?: readonly string[] | undefined;
+}
+
+export interface ComposerUsageLimitsCapsuleState {
+  readonly primary: ComposerUsageLimitItem;
+  readonly items: readonly ComposerUsageLimitItem[];
+  readonly tone: ComposerUsageLimitsTone;
+  readonly checkedAt: string | null;
+}
+
+export interface ComposerUsageLimitsCapsuleInput {
+  readonly providerInstanceId: ProviderInstanceId | null;
+  readonly model: string | null;
+  readonly providers: readonly ServerProvider[];
+  readonly sources: UsageLimitSourceSnapshots;
+  readonly now: number;
+}
+
+export function usageLimitsCapsuleTone(remaining: number): ComposerUsageLimitsTone {
+  if (remaining <= 10) return "error";
+  if (remaining <= 20) return "warning";
+  return null;
+}
+
+function windowToItem(
+  window: ServerProviderUsageWindow,
+  now: number,
+  overrides?: {
+    readonly id?: string | undefined;
+    readonly accountLabel?: string | undefined;
+  },
+): ComposerUsageLimitItem {
+  const remaining = remainingPercent(window);
+  return {
+    id: overrides?.id ?? window.id,
+    label: window.label,
+    remainingPercent: remaining,
+    tone: usageLimitsCapsuleTone(remaining),
+    ...(window.windowDurationMins !== undefined
+      ? { windowDurationMins: window.windowDurationMins }
+      : {}),
+    pace: paceOf(window, now),
+    timeLeft: paceRemainingPercent(window, now),
+    resetsAt: window.resetsAt ?? null,
+    restoresPercent: null,
+    accountCount: 1,
+    ...(overrides?.accountLabel !== undefined ? { accountLabel: overrides.accountLabel } : {}),
+    ...(window.modelIds !== undefined ? { modelIds: window.modelIds } : {}),
+    ...(window.providerIds !== undefined ? { providerIds: window.providerIds } : {}),
+  };
+}
+
+function poolWindowToItem(window: LimitPoolWindow, now: number): ComposerUsageLimitItem {
+  const firstWindow = window.members[0]?.window;
+  const next = nextPoolReset(window, now);
+  const from = poolSources(window);
+  return {
+    id: window.id,
+    label: window.label,
+    remainingPercent: window.remainingPercent,
+    tone: usageLimitsCapsuleTone(window.remainingPercent),
+    ...(firstWindow?.windowDurationMins !== undefined
+      ? { windowDurationMins: firstWindow.windowDurationMins }
+      : {}),
+    pace: window.pace,
+    timeLeft: firstWindow ? paceRemainingPercent(firstWindow, now) : null,
+    resetsAt: next?.member.window.resetsAt ?? null,
+    restoresPercent: window.members.length > 1 && next ? next.restoresPercent : null,
+    accountCount: window.members.length,
+    ...(from.hubs.length > 0 ? { sourceLabels: from.hubs } : {}),
+  };
+}
+
+function filterRelevantItems(
+  items: readonly ComposerUsageLimitItem[],
+  driver: ServerProvider["driver"] | null,
+  model: string | null,
+): readonly ComposerUsageLimitItem[] {
+  if (model === null) return items;
+  const providerPrefix = model.split("/")[0] ?? "";
+  let filtered = items.filter(
+    (item) =>
+      (item.modelIds === undefined || item.modelIds.includes(model)) &&
+      (item.providerIds === undefined || item.providerIds.includes(providerPrefix)),
+  );
+  switch (driver) {
+    case "antigravity": {
+      const isGemini = /^gemini/i.test(model);
+      filtered = filtered.filter((item) =>
+        item.id.startsWith("gemini_")
+          ? isGemini
+          : item.id.startsWith("third_party_")
+            ? !isGemini
+            : true,
+      );
+      break;
+    }
+    case "cursor": {
+      const isAuto = /^(auto|default|grok|composer)/i.test(model);
+      filtered = filtered.filter((item) =>
+        isAuto
+          ? item.id === "autoPercentUsed" ||
+            item.id === "apiPercentUsed" ||
+            item.id === "totalPercentUsed"
+          : item.id === "apiPercentUsed" || item.id === "totalPercentUsed",
+      );
+      break;
+    }
+    case "codex": {
+      if (filtered.some((item) => item.id === "primary" || item.id === "secondary")) {
+        filtered = filtered.filter((item) => item.id !== "individual");
+      }
+      break;
+    }
+    case "opencode": {
+      filtered = filtered.filter(
+        (item) => !item.id.startsWith("go_") || model.startsWith("opencode-go/"),
+      );
+      break;
+    }
+    default:
+      break;
+  }
+  return filtered.length > 0 ? filtered : items;
+}
+
+function isWindowActive(resetsAt: string | null, now: number): boolean {
+  if (resetsAt === null) return true;
+  const parsed = Date.parse(resetsAt);
+  return !Number.isFinite(parsed) || parsed > now;
+}
+
+function pickPrimaryItem(
+  candidates: readonly ComposerUsageLimitItem[],
+  now: number,
+): ComposerUsageLimitItem {
+  const active = candidates.filter((item) => isWindowActive(item.resetsAt, now));
+  const pool = active.length > 0 ? active : candidates;
+  let best = pool[0]!;
+  for (const candidate of pool.slice(1)) {
+    if (candidate.remainingPercent < best.remainingPercent) {
+      best = candidate;
+      continue;
+    }
+    if (candidate.remainingPercent === best.remainingPercent) {
+      const candidateDuration = candidate.windowDurationMins ?? Number.POSITIVE_INFINITY;
+      const bestDuration = best.windowDurationMins ?? Number.POSITIVE_INFINITY;
+      if (candidateDuration < bestDuration) {
+        best = candidate;
+      }
+    }
+  }
+  return best;
+}
+
+export function selectComposerUsageLimitsCapsule(
+  input: ComposerUsageLimitsCapsuleInput,
+): ComposerUsageLimitsCapsuleState | null {
+  const { providerInstanceId, model, providers, sources, now } = input;
+  const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
+  const quotas = resolveThreadHttpQuotas(providerInstanceId, sources);
+
+  const items: ComposerUsageLimitItem[] = [];
+  if (resolved?.kind === "pool") {
+    for (const window of resolved.windows) {
+      items.push(poolWindowToItem(window, now));
+    }
+  } else if (resolved?.kind === "instance" && limitsNotice(resolved.limits) === null) {
+    for (const window of resolved.limits.windows) {
+      items.push(windowToItem(window, now));
+    }
+  }
+  for (const { key, accountLabel, window } of quotas) {
+    items.push(windowToItem(window, now, { id: key, accountLabel }));
+  }
+
+  if (items.length === 0) {
+    return null;
+  }
+
+  const relevant = filterRelevantItems(items, provider?.driver ?? null, model);
+  const primary = pickPrimaryItem(relevant, now);
+  return {
+    primary,
+    items,
+    tone: usageLimitsCapsuleTone(primary.remainingPercent),
+    checkedAt:
+      resolved?.kind === "instance" && limitsNotice(resolved.limits) === null
+        ? resolved.limits.checkedAt
+        : null,
+  };
+}

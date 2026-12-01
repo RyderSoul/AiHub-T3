@@ -2362,6 +2362,38 @@ it.layer(
         );
       });
 
+      it("preserves usageLimits through restart health checks when restartProbe has unknown auth and no usageLimits", () => {
+        const signedInWithLimits = {
+          ...signedIn,
+          usageLimits: {
+            checkedAt: "2026-09-05T00:00:00.000Z",
+            windows: [
+              {
+                id: "gemini_5h",
+                kind: "session",
+                label: "Gemini · 5h",
+                usedPercent: 25,
+                windowDurationMins: 300,
+                resetsAt: "2026-09-05T05:00:00.000Z",
+              },
+              {
+                id: "gemini_weekly",
+                kind: "weekly",
+                label: "Gemini · Weekly",
+                usedPercent: 40,
+                windowDurationMins: 10080,
+                resetsAt: "2026-09-12T00:00:00.000Z",
+              },
+            ],
+          },
+        } as const satisfies ServerProvider;
+
+        const merged = ProviderRegistry.mergeProviderSnapshot(signedInWithLimits, restartProbe);
+        assert.strictEqual(merged.auth.status, "authenticated");
+        assert.strictEqual(merged.status, "ready");
+        assert.deepStrictEqual(merged.usageLimits, signedInWithLimits.usageLimits);
+      });
+
       it("does not invent an account after sign-out, disable, uninstall, or for other providers", () => {
         const untouched = [
           { ...restartProbe, auth: { status: "unauthenticated" } },

@@ -170,9 +170,9 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
     ),
   ],
   [
-    "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
+    "Lift the local safety guard so delegate_task and /xswarm can schedule concurrent workers on a personal Google OAuth account.",
     msg(
-      "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
+      "Lift the local safety guard so delegate_task and /xswarm can schedule concurrent workers on a personal Google OAuth account.",
     ),
   ],
   [

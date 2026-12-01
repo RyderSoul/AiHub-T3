@@ -3792,6 +3792,12 @@
   "3623415b5324335d": "点击显示账户",
   "198ebc7ab395b090": "点击隐藏账户",
   "6df4c22a9ae17336": "管理用量",
+  "df130193fd8be551": "剩余 {percent}%",
+  "ba03873d5356238b": "{duration}后 +{percent}% · {time}",
+  "728c6cc1431e76c8": "{duration} 后重置 · {time}",
+  "eaa6c91a05d95ce7": "刷新",
+  "c27510f2e9d273a0": "额度 {percent}%",
+  "b0cd69337b9938fa": "用量限制：{label} 剩余 {percent}%",
   "0469747f4bb9caac": "{additions} 处新增，{deletions} 处删除",
   "a0e0e2640219f1b0": "选择项目",
   "074db680e148e829": "添加项目",
@@ -4232,7 +4238,6 @@
   "4d2ce7340c3903f0": "提供方 {provider} 状态",
   "6e796ec1045abb1a": "刷新提供方 {provider} 的状态",
   "af3785d7e40b2523": "正在刷新…",
-  "eaa6c91a05d95ce7": "刷新",
   "655eb66ba1cdea66": "关闭 {provider} 提供方错误",
   "706f9bfffaab8fda": "关闭 {provider} 提供方警告",
   "65b5018ac22b546c": "关闭 {provider} 提供方就绪通知",
@@ -4466,10 +4471,8 @@
   "ee3ae58c8b38a425": "剩余 {left}%",
   "ebb26f93fb83a71b": "{label}：剩余 {left}%",
   "1b16346722b65812": "窗口剩余 {timeLeft}%",
-  "728c6cc1431e76c8": "{duration} 后重置 · {time}",
   "23622878aeee86d9": "已登录的账号",
   "d28c53157c8c0f5f": "{label}：{accounts} 个账号共剩余 {left}%",
-  "ba03873d5356238b": "{duration}后 +{percent}% · {time}",
   "78c1d280f021a28f": "来自 {sources}",
   "e16b0b9b490c8bc7": "{label}：{value}",
   "ba67d0a9ff5dabf0": "复制管理员请求时剪贴板 API 不可用。",
@@ -7742,46 +7745,58 @@
   "56c002b9f277f794": "个人 Google 账号安全隔离提示",
   "98d8b1eead544153": "已启用个人 OAuth 多智能体并发",
   "81350b136a03b5b9": "多智能体协同已就绪",
-  "0ca25cf21510b229": [
+  "4f2b3b39309aeadf": [
     "个人 Google 账号（",
     {
       "t": "code",
       "i": 1,
       "c": "oauth-personal"
     },
-    "）建议仅用于单会话交互聊天或内置终端中的原生 ",
+    "）适合直接在 T3 Code 中进行单会话交互聊天以及运行 Antigravity 原生 ",
     {
       "t": "code",
       "i": 2,
-      "c": "agy"
+      "c": "/swarm"
     },
-    " CLI。默认拦截自动化多智能体扇出以保护账号安全；你可开启下方的「允许个人 OAuth 多智能体并发」解除此限制，或配置使用 ",
+    "。为保护账号安全，个人 OAuth 默认拦截自动化跨模型扇出（",
     {
       "t": "code",
       "i": 3,
+      "c": "delegate_task"
+    },
+    " 与跨模型 ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": "/xswarm"
+    },
+    "）；你可开启下方的「允许个人 OAuth 多智能体并发」解除此限制，或配置使用 ",
+    {
+      "t": "code",
+      "i": 5,
       "c": "GEMINI_API_KEY"
     },
     "（",
     {
       "t": "code",
-      "i": 4,
+      "i": 6,
       "c": "gemini-api-key"
     },
     "）、Vertex AI / Agent Platform（",
     {
       "t": "code",
-      "i": 5,
+      "i": 7,
       "c": "agent-platform"
     },
     "）或 Gemini Enterprise（",
     {
       "t": "code",
-      "i": 6,
+      "i": 8,
       "c": "oauth-business"
     },
     "）的独立实例。"
   ],
-  "aeb91aaa40508968": [
+  "da73fa0e115a77d4": [
     "已根据你的配置放行此个人 Google OAuth 实例的并发多智能体扇出（",
     {
       "t": "code",
@@ -7792,11 +7807,11 @@
     {
       "t": "code",
       "i": 2,
-      "c": "/swarm"
+      "c": "/xswarm"
     },
     "）。随时关闭下方的「允许个人 OAuth 多智能体并发」即可恢复安全限制。"
   ],
-  "71677ae19c3fe200": [
+  "f0f87b471c3b52bc": [
     "此实例使用 ",
     {
       "t": "code",
@@ -7817,21 +7832,21 @@
     {
       "t": "code",
       "i": 4,
-      "c": "/swarm"
+      "c": "/xswarm"
     },
-    "）。未手动放开前，个人 Google 账号（",
+    "）。个人 Google 账号（",
     {
       "t": "code",
       "i": 5,
       "c": "oauth-personal"
     },
-    "）默认仅保留单会话交互或内置终端的原生 ",
+    "）适合直接在 T3 Code 中进行单会话交互聊天以及运行 Antigravity 原生 ",
     {
       "t": "code",
       "i": 6,
-      "c": "agy"
+      "c": "/swarm"
     },
-    " CLI。"
+    "，而自动化跨模型扇出在未手动放开前仍保持受限。"
   ],
   "584595dfcadab699": "背景图",
   "7df1a31c9019f5ff": "Nightly 背景图",
@@ -9793,7 +9808,7 @@
   "abdee70d90cb26a3": "达到 100,000 至 1,000,000 token 时压缩。留空则使用 Claude 的默认值。",
   "f907b2466603538e": "空闲且超过 200,000 token 的会话何时压缩：在你回来后、提示缓存即将过期前，或从不压缩。覆盖“智能体提供方 > 高级”中的默认设置。",
   "a02035ea70fb5b08": "个人 Google 账号（OAuth）默认适合单会话交互聊天；多智能体委派与并发扇出默认受限，可在下方手动开关放行。如需独立多智能体工作流，也可使用 Gemini API 密钥、Agent Platform（Vertex AI）或 Gemini Enterprise。",
-  "11e1332eccfb76a7": "解除本地安全限制，允许 delegate_task 与 /swarm 在个人 Google OAuth 账号上并发调度工作节点。",
+  "b01ac191bebcd678": "解除本地安全限制，允许 delegate_task 与 /xswarm 在个人 Google OAuth 账号上并发调度工作节点。",
   "f3718aae22657245": "启动 agy acp 时传入 --disable-telemetry 参数。",
   "931df01584748bf9": "Gemini 或 Vertex AI express 密钥，单独存储在主机上。",
   "8bf0f6ed8dd4b77e": "Gemini Enterprise 必填。未设置 API 密钥时，Agent Platform 使用此项目。",
@@ -12600,10 +12615,10 @@
   "04cfc0a0f896cfa6": "完成",
   "182049c015041be2": "重新打开",
   "ba6d54c7cff7ea79": "已启用个人 Google OAuth 安全隔离",
-  "e3b5e2482992d8ea": "跨模型 /swarm 会调度 Codex、Claude 及 API 密钥 / Vertex / Enterprise Gemini 工作节点，并将个人 Antigravity OAuth 账号隔离在自动扇出之外。如需使用个人 AGY 运行 /swarm，请启动原生 agy CLI。",
+  "9f392344dad87cb5": "跨模型 /xswarm 会调度 Codex、Claude 及 API 密钥 / Vertex / Enterprise Gemini 工作节点，并将个人 Antigravity OAuth 账号隔离在自动扇出之外。个人 Antigravity 账号无需切换到终端 agy CLI，即可直接在 T3 Code 中运行 Antigravity 原生 /swarm。",
   "66fcd82aa334a4b5": "启动原生 agy CLI",
   "7524898054895026": "当前会话暂无 Swarm 协作",
-  "f91d884e246b2f7e": "在输入框中输入 /swarm <目标> 以启动隔离的多模型协同任务，或在下方手动初始化共享看板。",
+  "ec4d826ef49a71f0": "在输入框中输入 /xswarm <目标> 以启动隔离的多模型协同任务，或在下方手动初始化共享看板。",
   "3030a0ed5b9348dc": "初始化 Swarm 看板",
   "db2fec7c6c08a6b4": "工作节点",
   "cabdc9cbbd37c386": "暂无已注册的工作节点。通过 swarm_spawn_worker 启动的节点会在此显示隔离模式与运行状态。",
@@ -12633,7 +12648,6 @@
   "c6cf1b06e0433ca3": "设置进度",
   "e0167c02ca493094": "{step}，第 {number} 步，{summary}",
   "6389dee75a7cb536": "{step}，第 {number} 步",
-  "df130193fd8be551": "剩余 {percent}%",
   "060b77448f13f63a": "已使用 {percent}%",
   "5b16367cbda0e38f": "额度窗口",
   "f57b8ca0775db4c6": "全部时间 · {calls} 次调用 · {tokens} token",

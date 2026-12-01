@@ -916,7 +916,7 @@ export const AntigravitySettings = makeProviderSettingsSchema(
       Schema.annotateKey({
         title: "Allow personal OAuth multi-agent fan-out",
         description:
-          "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
+          "Lift the local safety guard so delegate_task and /xswarm can schedule concurrent workers on a personal Google OAuth account.",
         providerSettingsForm: {
           control: "switch",
           clearWhenEmpty: "omit",

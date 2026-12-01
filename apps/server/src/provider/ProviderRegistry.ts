@@ -335,7 +335,9 @@ const mergeProviderModels = (
 const carrySavedAntigravityAccount = (
   previousProvider: ServerProvider,
   nextProvider: ServerProvider,
-): Pick<ServerProvider, "auth" | "status"> | undefined => {
+):
+  | (Pick<ServerProvider, "auth" | "status"> & Partial<Pick<ServerProvider, "usageLimits">>)
+  | undefined => {
   const antigravity = ProviderDriverKind.make("antigravity");
   if (
     nextProvider.driver !== antigravity ||
@@ -351,7 +353,11 @@ const carrySavedAntigravityAccount = (
   }
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
-  return { auth: previousProvider.auth, status };
+  const usageLimits =
+    nextProvider.usageLimits === undefined ? previousProvider.usageLimits : undefined;
+  return usageLimits !== undefined
+    ? { auth: previousProvider.auth, status, usageLimits }
+    : { auth: previousProvider.auth, status };
 };
 
 /** One failed check after a ready one is often transient, so its retained catalog stays offered. */

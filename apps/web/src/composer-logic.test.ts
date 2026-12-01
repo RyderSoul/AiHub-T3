@@ -616,7 +616,7 @@ describe("extendReplacementRangeForTrailingSpace", () => {
 
 describe("side chat slash commands", () => {
   it("are not offered after the start of a message", () => {
-    const items = (["side", "btw", "clear", "browser", "swarm", "model"] as const).map(
+    const items = (["side", "btw", "clear", "browser", "xswarm", "model"] as const).map(
       (command) => ({
         id: `slash:${command}`,
         type: "slash-command" as const,
@@ -630,7 +630,7 @@ describe("side chat slash commands", () => {
       "slash:btw",
       "slash:clear",
       "slash:browser",
-      "slash:swarm",
+      "slash:xswarm",
       "slash:model",
     ]);
     expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
@@ -703,25 +703,29 @@ describe("parseBrowserSlashCommand", () => {
 });
 
 describe("parseSwarmSlashCommand", () => {
-  it("parses bare /swarm as opening the Swarm Board", () => {
-    expect(parseSwarmSlashCommand("/swarm")).toEqual({ kind: "open" });
-    expect(parseSwarmSlashCommand("  /SWARM  ")).toEqual({ kind: "open" });
+  it("parses bare /xswarm as opening the Swarm Board", () => {
+    expect(parseSwarmSlashCommand("/xswarm")).toEqual({ kind: "open" });
+    expect(parseSwarmSlashCommand("  /XSWARM  ")).toEqual({ kind: "open" });
   });
 
-  it("parses /swarm <goal> preserving multiline task text", () => {
-    expect(parseSwarmSlashCommand("/swarm audit auth and run tests")).toEqual({
+  it("parses /xswarm <goal> preserving multiline task text", () => {
+    expect(parseSwarmSlashCommand("/xswarm audit auth and run tests")).toEqual({
       kind: "start",
       goal: "audit auth and run tests",
     });
-    expect(parseSwarmSlashCommand("/swarm   line 1\nline 2  ")).toEqual({
+    expect(parseSwarmSlashCommand("/xswarm   line 1\nline 2  ")).toEqual({
       kind: "start",
       goal: "line 1\nline 2",
     });
   });
 
-  it("ignores non-matching commands", () => {
+  it("ignores /swarm and non-matching commands so native /swarm passes through untouched", () => {
+    expect(parseSwarmSlashCommand("/swarm")).toBeNull();
+    expect(parseSwarmSlashCommand("  /SWARM  ")).toBeNull();
+    expect(parseSwarmSlashCommand("/swarm audit auth and run tests")).toBeNull();
     expect(parseSwarmSlashCommand("/swarms")).toBeNull();
-    expect(parseSwarmSlashCommand("run /swarm later")).toBeNull();
+    expect(parseSwarmSlashCommand("/xswarms")).toBeNull();
+    expect(parseSwarmSlashCommand("run /xswarm later")).toBeNull();
   });
 });
 

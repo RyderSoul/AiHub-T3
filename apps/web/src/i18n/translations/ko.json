@@ -3783,6 +3783,12 @@
   "3623415b5324335d": "클릭하여 계정 표시",
   "198ebc7ab395b090": "클릭하여 계정 숨기기",
   "6df4c22a9ae17336": "사용량 관리",
+  "df130193fd8be551": "{percent}% left",
+  "ba03873d5356238b": "{duration} 후 +{percent}% · {time}",
+  "728c6cc1431e76c8": "{duration} 후 초기화 · {time}",
+  "eaa6c91a05d95ce7": "새로 고침",
+  "c27510f2e9d273a0": "할당량 {percent}%",
+  "b0cd69337b9938fa": "사용량 한도: {label} {percent}% 남음",
   "0469747f4bb9caac": "추가 {additions}개, 삭제 {deletions}개",
   "a0e0e2640219f1b0": "프로젝트 선택",
   "074db680e148e829": "프로젝트 추가",
@@ -4215,7 +4221,6 @@
   "4d2ce7340c3903f0": "{provider} 제공자 상태",
   "6e796ec1045abb1a": "{provider} 제공자 상태 새로 고침",
   "af3785d7e40b2523": "새로 고치는 중...",
-  "eaa6c91a05d95ce7": "새로 고침",
   "655eb66ba1cdea66": "{provider} 제공자 오류 닫기",
   "706f9bfffaab8fda": "{provider} 제공자 경고 닫기",
   "65b5018ac22b546c": "{provider} 제공자 준비 알림 닫기",
@@ -4447,10 +4452,8 @@
   "ee3ae58c8b38a425": "{left}% 남음",
   "ebb26f93fb83a71b": "{label}: {left}% 남음",
   "1b16346722b65812": "기간 {timeLeft}% 남음",
-  "728c6cc1431e76c8": "{duration} 후 초기화 · {time}",
   "23622878aeee86d9": "로그인된 계정",
   "d28c53157c8c0f5f": "{label}: 계정 {accounts}개에서 {left}% 남음",
-  "ba03873d5356238b": "{duration} 후 +{percent}% · {time}",
   "78c1d280f021a28f": "출처: {sources}",
   "e16b0b9b490c8bc7": "{label}: {value}",
   "ba67d0a9ff5dabf0": "관리자 요청을 복사하는 중 클립보드 API를 사용할 수 없습니다.",
@@ -7696,64 +7699,74 @@
   "56c002b9f277f794": "Personal Google account usage notice",
   "98d8b1eead544153": "Personal OAuth multi-agent fan-out enabled",
   "81350b136a03b5b9": "Multi-agent delegation ready",
-  "0ca25cf21510b229": [
-    "Personal Google accounts (",
+  "4f2b3b39309aeadf": [
+    "개인 Google 계정(",
     {
       "t": "code",
       "i": 1,
       "c": "oauth-personal"
     },
-    ") are best reserved for single-session interactive chat or the native ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "agy"
-    },
-    " CLI in the built-in terminal. Automated multi-agent fan-out is blocked on personal OAuth to protect account safety; enable \"Allow personal OAuth multi-agent fan-out\" below to lift this restriction, or configure an instance with ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "GEMINI_API_KEY"
-    },
-    " (",
-    {
-      "t": "code",
-      "i": 4,
-      "c": "gemini-api-key"
-    },
-    "), Vertex AI / Agent Platform (",
-    {
-      "t": "code",
-      "i": 5,
-      "c": "agent-platform"
-    },
-    "), or Gemini Enterprise (",
-    {
-      "t": "code",
-      "i": 6,
-      "c": "oauth-business"
-    },
-    ")."
-  ],
-  "aeb91aaa40508968": [
-    "Concurrent multi-agent fan-out (",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "delegate_task"
-    },
-    " and cross-model",
-    " ",
+    ")은 T3 Code 내부에서 직접 단일 세션 대화형 채팅 및 Antigravity 기본 ",
     {
       "t": "code",
       "i": 2,
       "c": "/swarm"
     },
-    ") is enabled for this personal Google OAuth instance by your configuration. Turn off \"Allow personal OAuth multi-agent fan-out\" below anytime to restore the safety guard."
+    " 실행에 적합합니다. 계정 안전 보호를 위해 개인 OAuth에서는 자동 크로스 모델 팬아웃(",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "delegate_task"
+    },
+    " 및 크로스 모델 ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": "/xswarm"
+    },
+    ")이 차단됩니다. 이 제한을 해제하려면 아래의 “Allow personal OAuth multi-agent fan-out”을 활성화하거나 ",
+    {
+      "t": "code",
+      "i": 5,
+      "c": "GEMINI_API_KEY"
+    },
+    "(",
+    {
+      "t": "code",
+      "i": 6,
+      "c": "gemini-api-key"
+    },
+    "), Vertex AI / Agent Platform(",
+    {
+      "t": "code",
+      "i": 7,
+      "c": "agent-platform"
+    },
+    ") 또는 Gemini Enterprise(",
+    {
+      "t": "code",
+      "i": 8,
+      "c": "oauth-business"
+    },
+    ")로 인스턴스를 구성하세요."
   ],
-  "71677ae19c3fe200": [
-    "This instance uses",
-    " ",
+  "da73fa0e115a77d4": [
+    "설정에 의해 이 개인 Google OAuth 인스턴스에서 동시 멀티 에이전트 팬아웃(",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "delegate_task"
+    },
+    " 및 크로스 모델 ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "/xswarm"
+    },
+    ")이 활성화되어 있습니다. 안전 가드를 복원하려면 언제든 아래의 “Allow personal OAuth multi-agent fan-out”을 끄세요."
+  ],
+  "f0f87b471c3b52bc": [
+    "이 인스턴스는 ",
     {
       "t": "code",
       "i": 1,
@@ -7763,32 +7776,31 @@
         "v": "v"
       }
     },
-    ", which supports automated multi-agent fan-out (",
+    " 을(를) 사용하며 자동 멀티 에이전트 팬아웃(",
     {
       "t": "code",
       "i": 3,
       "c": "delegate_task"
     },
-    " and cross-model ",
+    " 및 크로스 모델 ",
     {
       "t": "code",
       "i": 4,
-      "c": "/swarm"
+      "c": "/xswarm"
     },
-    "). Keep personal Google accounts (",
+    ")을 지원합니다. 개인 Google 계정(",
     {
       "t": "code",
       "i": 5,
       "c": "oauth-personal"
     },
-    ") reserved for single-session interactive chat or the native",
-    " ",
+    ")은 T3 Code 내부에서 단일 세션 대화형 채팅과 Antigravity 기본 ",
     {
       "t": "code",
       "i": 6,
-      "c": "agy"
+      "c": "/swarm"
     },
-    " CLI in the built-in terminal unless unlocked."
+    " 에 적합하며, 자동 크로스 모델 팬아웃은 잠금 해제 전까지 제한됩니다."
   ],
   "584595dfcadab699": "아트워크",
   "7df1a31c9019f5ff": "Nightly 아트워크",
@@ -9739,7 +9751,7 @@
   "abdee70d90cb26a3": "100,000~1,000,000 토큰 후 압축합니다. 비워 두면 Claude 기본값을 사용합니다.",
   "f907b2466603538e": "200,000 토큰을 넘는 유휴 스레드를 압축할 시점입니다. 돌아왔을 때, 프롬프트 캐시가 만료되기 직전, 또는 안 함 중에서 고릅니다. 제공자 > 고급의 기본값을 재정의합니다.",
   "a02035ea70fb5b08": "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted by default unless unlocked below. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for dedicated multi-agent workflows.",
-  "11e1332eccfb76a7": "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
+  "b01ac191bebcd678": "로컬 안전 가드를 해제하여 delegate_task 및 /xswarm이 개인 Google OAuth 계정에서 동시 워커를 예약할 수 있도록 합니다.",
   "f3718aae22657245": "Pass --disable-telemetry when launching agy acp.",
   "931df01584748bf9": "Gemini 또는 Vertex AI 익스프레스 키입니다. 호스트에 따로 저장됩니다.",
   "8bf0f6ed8dd4b77e": "Gemini Enterprise에 필요합니다. API 키가 설정되지 않으면 Agent Platform에서 사용합니다.",
@@ -12527,10 +12539,10 @@
   "04cfc0a0f896cfa6": "Complete",
   "182049c015041be2": "Reopen",
   "ba6d54c7cff7ea79": "Personal Google OAuth isolation active",
-  "e3b5e2482992d8ea": "Cross-model /swarm schedules Codex, Claude, and API-key/Vertex/Enterprise Gemini workers while isolating personal Antigravity OAuth accounts from automated fan-out. Use native agy CLI for personal AGY /swarm runs.",
+  "9f392344dad87cb5": "크로스 모델 /xswarm은 개인 Antigravity OAuth 계정을 자동 팬아웃에서 격리하면서 Codex, Claude 및 API 키/Vertex/Enterprise Gemini 워커를 예약합니다. 개인 Antigravity 계정은 터미널 agy CLI로 전환하지 않고 T3 Code에서 직접 Antigravity 기본 /swarm을 실행할 수 있습니다.",
   "66fcd82aa334a4b5": "Launch agy CLI",
   "7524898054895026": "No swarm session on this thread",
-  "f91d884e246b2f7e": "Type /swarm <goal> in the composer to launch an isolated multi-model orchestration run, or initialize the shared board below.",
+  "ec4d826ef49a71f0": "격리된 멀티 모델 오케스트레이션 실행을 시작하려면 입력창에 /xswarm <목표>를 입력하거나 아래에서 공유 보드를 초기화하세요.",
   "3030a0ed5b9348dc": "Initialize Swarm Board",
   "db2fec7c6c08a6b4": "Workers",
   "cabdc9cbbd37c386": "No workers registered yet. Workers spawned via swarm_spawn_worker appear here with their isolation mode and status.",
@@ -12560,7 +12572,6 @@
   "c6cf1b06e0433ca3": "설정 진행률",
   "e0167c02ca493094": "{step}, {number}단계, {summary}",
   "6389dee75a7cb536": "{step}, {number}단계",
-  "df130193fd8be551": "{percent}% left",
   "060b77448f13f63a": "{percent}% used",
   "5b16367cbda0e38f": "Window",
   "f57b8ca0775db4c6": "All time · {calls} calls · {tokens} tokens",

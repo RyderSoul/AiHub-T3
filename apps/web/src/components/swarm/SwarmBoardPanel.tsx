@@ -300,9 +300,10 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
             </AlertTitle>
             <AlertDescription>
               <T>
-                Cross-model /swarm schedules Codex, Claude, and API-key/Vertex/Enterprise Gemini
+                Cross-model /xswarm schedules Codex, Claude, and API-key/Vertex/Enterprise Gemini
                 workers while isolating personal Antigravity OAuth accounts from automated fan-out.
-                Use native agy CLI for personal AGY /swarm runs.
+                Personal Antigravity accounts can run Antigravity&apos;s native /swarm directly in
+                T3 Code without switching to the terminal agy CLI.
               </T>
             </AlertDescription>
             {props.onLaunchAgyCli && (
@@ -332,7 +333,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
               </div>
               <p className="text-muted-foreground text-xs leading-relaxed">
                 <T>
-                  Type /swarm &lt;goal&gt; in the composer to launch an isolated multi-model
+                  Type /xswarm &lt;goal&gt; in the composer to launch an isolated multi-model
                   orchestration run, or initialize the shared board below.
                 </T>
               </p>

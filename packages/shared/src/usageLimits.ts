@@ -59,6 +59,16 @@ export function exhaustedUsageWindow(
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
+    case "antigravity": {
+      const isGeminiModel = /^gemini/i.test(model);
+      return exhausted.find((window) =>
+        window.id.startsWith("gemini_")
+          ? isGeminiModel
+          : window.id.startsWith("third_party_")
+            ? !isGeminiModel
+            : true,
+      );
+    }
     default:
       return exhausted[0];
   }

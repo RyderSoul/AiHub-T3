@@ -3787,6 +3787,12 @@
   "3623415b5324335d": "Clic para mostrar la cuenta",
   "198ebc7ab395b090": "Clic para ocultar la cuenta",
   "6df4c22a9ae17336": "Gestionar uso",
+  "df130193fd8be551": "{percent}% left",
+  "ba03873d5356238b": "+{percent} % en {duration} · {time}",
+  "728c6cc1431e76c8": "Se restablece en {duration} · {time}",
+  "eaa6c91a05d95ce7": "Actualizar",
+  "c27510f2e9d273a0": "Cuota {percent} %",
+  "b0cd69337b9938fa": "Límites de uso: {label} {percent} % restante",
   "0469747f4bb9caac": "{additions} adiciones, {deletions} eliminaciones",
   "a0e0e2640219f1b0": "Elige un proyecto",
   "074db680e148e829": "Añade un proyecto",
@@ -4227,7 +4233,6 @@
   "4d2ce7340c3903f0": "Estado del proveedor {provider}",
   "6e796ec1045abb1a": "Actualizar el estado del proveedor {provider}",
   "af3785d7e40b2523": "Actualizando...",
-  "eaa6c91a05d95ce7": "Actualizar",
   "655eb66ba1cdea66": "Descartar el error del proveedor {provider}",
   "706f9bfffaab8fda": "Descartar la advertencia del proveedor {provider}",
   "65b5018ac22b546c": "Descartar el aviso de {provider} listo",
@@ -4460,10 +4465,8 @@
   "ee3ae58c8b38a425": "{left} % restante",
   "ebb26f93fb83a71b": "{label}: {left} % restante",
   "1b16346722b65812": "Queda un {timeLeft}% de la ventana",
-  "728c6cc1431e76c8": "Se restablece en {duration} · {time}",
   "23622878aeee86d9": "Cuentas con sesión iniciada",
   "d28c53157c8c0f5f": "{label}: queda un {left} % entre {accounts} cuentas",
-  "ba03873d5356238b": "+{percent} % en {duration} · {time}",
   "78c1d280f021a28f": "De {sources}",
   "e16b0b9b490c8bc7": "{label}: {value}",
   "ba67d0a9ff5dabf0": "La API del portapapeles no está disponible al copiar la solicitud de administrador.",
@@ -7728,64 +7731,74 @@
   "56c002b9f277f794": "Personal Google account usage notice",
   "98d8b1eead544153": "Personal OAuth multi-agent fan-out enabled",
   "81350b136a03b5b9": "Multi-agent delegation ready",
-  "0ca25cf21510b229": [
-    "Personal Google accounts (",
+  "4f2b3b39309aeadf": [
+    "Las cuentas personales de Google (",
     {
       "t": "code",
       "i": 1,
       "c": "oauth-personal"
     },
-    ") are best reserved for single-session interactive chat or the native ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": "agy"
-    },
-    " CLI in the built-in terminal. Automated multi-agent fan-out is blocked on personal OAuth to protect account safety; enable \"Allow personal OAuth multi-agent fan-out\" below to lift this restriction, or configure an instance with ",
-    {
-      "t": "code",
-      "i": 3,
-      "c": "GEMINI_API_KEY"
-    },
-    " (",
-    {
-      "t": "code",
-      "i": 4,
-      "c": "gemini-api-key"
-    },
-    "), Vertex AI / Agent Platform (",
-    {
-      "t": "code",
-      "i": 5,
-      "c": "agent-platform"
-    },
-    "), or Gemini Enterprise (",
-    {
-      "t": "code",
-      "i": 6,
-      "c": "oauth-business"
-    },
-    ")."
-  ],
-  "aeb91aaa40508968": [
-    "Concurrent multi-agent fan-out (",
-    {
-      "t": "code",
-      "i": 1,
-      "c": "delegate_task"
-    },
-    " and cross-model",
-    " ",
+    ") funcionan bien para chats interactivos de una sola sesión y el comando nativo ",
     {
       "t": "code",
       "i": 2,
       "c": "/swarm"
     },
-    ") is enabled for this personal Google OAuth instance by your configuration. Turn off \"Allow personal OAuth multi-agent fan-out\" below anytime to restore the safety guard."
+    " de Antigravity directamente dentro de T3 Code. El fan-out automatizado entre modelos (",
+    {
+      "t": "code",
+      "i": 3,
+      "c": "delegate_task"
+    },
+    " y el ",
+    {
+      "t": "code",
+      "i": 4,
+      "c": "/xswarm"
+    },
+    " entre modelos) está bloqueado en OAuth personal para proteger la seguridad de la cuenta; activa «Allow personal OAuth multi-agent fan-out» abajo para levantar esta restricción, o configura una instancia con ",
+    {
+      "t": "code",
+      "i": 5,
+      "c": "GEMINI_API_KEY"
+    },
+    " (",
+    {
+      "t": "code",
+      "i": 6,
+      "c": "gemini-api-key"
+    },
+    "), Vertex AI / Agent Platform (",
+    {
+      "t": "code",
+      "i": 7,
+      "c": "agent-platform"
+    },
+    ") o Gemini Enterprise (",
+    {
+      "t": "code",
+      "i": 8,
+      "c": "oauth-business"
+    },
+    ")."
   ],
-  "71677ae19c3fe200": [
-    "This instance uses",
-    " ",
+  "da73fa0e115a77d4": [
+    "El fan-out multiagente simultáneo (",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "delegate_task"
+    },
+    " y el ",
+    {
+      "t": "code",
+      "i": 2,
+      "c": "/xswarm"
+    },
+    " entre modelos) está habilitado para esta instancia personal de Google OAuth según tu configuración. Desactiva «Allow personal OAuth multi-agent fan-out» abajo en cualquier momento para restaurar la protección de seguridad."
+  ],
+  "f0f87b471c3b52bc": [
+    "Esta instancia usa ",
     {
       "t": "code",
       "i": 1,
@@ -7795,32 +7808,31 @@
         "v": "v"
       }
     },
-    ", which supports automated multi-agent fan-out (",
+    ", que admite fan-out multiagente automatizado (",
     {
       "t": "code",
       "i": 3,
       "c": "delegate_task"
     },
-    " and cross-model ",
+    " y ",
     {
       "t": "code",
       "i": 4,
-      "c": "/swarm"
+      "c": "/xswarm"
     },
-    "). Keep personal Google accounts (",
+    " entre modelos). Las cuentas personales de Google (",
     {
       "t": "code",
       "i": 5,
       "c": "oauth-personal"
     },
-    ") reserved for single-session interactive chat or the native",
-    " ",
+    ") funcionan bien para chats interactivos de una sola sesión y el ",
     {
       "t": "code",
       "i": 6,
-      "c": "agy"
+      "c": "/swarm"
     },
-    " CLI in the built-in terminal unless unlocked."
+    " nativo de Antigravity directamente dentro de T3 Code, mientras que el fan-out automatizado entre modelos permanece restringido a menos que se desbloquee."
   ],
   "584595dfcadab699": "Ilustración",
   "7df1a31c9019f5ff": "Ilustración de Nightly",
@@ -9778,7 +9790,7 @@
   "abdee70d90cb26a3": "Compacta tras 100 000 a 1 000 000 de tokens. Déjalo vacío para usar el valor predeterminado de Claude.",
   "f907b2466603538e": "Cuándo compactar un hilo inactivo de más de 200 000 tokens: cuando vuelvas, justo antes de que caduque su caché de prompts, o nunca. Sustituye el valor predeterminado de Proveedores > Avanzado.",
   "a02035ea70fb5b08": "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted by default unless unlocked below. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for dedicated multi-agent workflows.",
-  "11e1332eccfb76a7": "Lift the local safety guard so delegate_task and /swarm can schedule concurrent workers on a personal Google OAuth account.",
+  "b01ac191bebcd678": "Levanta la protección de seguridad local para que delegate_task y /xswarm puedan programar workers simultáneos en una cuenta personal de Google OAuth.",
   "f3718aae22657245": "Pass --disable-telemetry when launching agy acp.",
   "931df01584748bf9": "Clave exprés de Gemini o Vertex AI. Se guarda por separado en el host.",
   "8bf0f6ed8dd4b77e": "Obligatorio para Gemini Enterprise. Agent Platform lo usa cuando no hay ninguna clave de API.",
@@ -12573,10 +12585,10 @@
   "04cfc0a0f896cfa6": "Complete",
   "182049c015041be2": "Reopen",
   "ba6d54c7cff7ea79": "Personal Google OAuth isolation active",
-  "e3b5e2482992d8ea": "Cross-model /swarm schedules Codex, Claude, and API-key/Vertex/Enterprise Gemini workers while isolating personal Antigravity OAuth accounts from automated fan-out. Use native agy CLI for personal AGY /swarm runs.",
+  "9f392344dad87cb5": "El comando /xswarm entre modelos programa workers de Codex, Claude y Gemini con clave de API/Vertex/Enterprise mientras aísla las cuentas personales de Antigravity OAuth del fan-out automatizado. Las cuentas personales de Antigravity pueden ejecutar el /swarm nativo de Antigravity directamente en T3 Code sin cambiar a la CLI agy en la terminal.",
   "66fcd82aa334a4b5": "Launch agy CLI",
   "7524898054895026": "No swarm session on this thread",
-  "f91d884e246b2f7e": "Type /swarm <goal> in the composer to launch an isolated multi-model orchestration run, or initialize the shared board below.",
+  "ec4d826ef49a71f0": "Escribe /xswarm <objetivo> en el cuadro de mensaje para iniciar una ejecución aislada de orquestación multimodelo, o inicializa el tablero compartido abajo.",
   "3030a0ed5b9348dc": "Initialize Swarm Board",
   "db2fec7c6c08a6b4": "Workers",
   "cabdc9cbbd37c386": "No workers registered yet. Workers spawned via swarm_spawn_worker appear here with their isolation mode and status.",
@@ -12606,7 +12618,6 @@
   "c6cf1b06e0433ca3": "Progreso de la configuración",
   "e0167c02ca493094": "{step}, paso {number}, {summary}",
   "6389dee75a7cb536": "{step}, paso {number}",
-  "df130193fd8be551": "{percent}% left",
   "060b77448f13f63a": "{percent}% used",
   "5b16367cbda0e38f": "Window",
   "f57b8ca0775db4c6": "All time · {calls} calls · {tokens} tokens",

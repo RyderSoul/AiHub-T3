@@ -207,6 +207,51 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+
+  it("scopes Antigravity exhausted windows by Gemini vs third-party models", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const geminiExhausted = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [
+          {
+            id: "gemini_weekly",
+            kind: "weekly",
+            label: "Gemini · Weekly",
+            usedPercent: 100,
+            windowDurationMins: 10080,
+            resetsAt: "2026-09-06T12:00:00.000Z",
+          },
+        ],
+      },
+    });
+    expect(exhaustedUsageWindow(geminiExhausted, now, "gemini-3.1-pro")?.id).toBe("gemini_weekly");
+    expect(exhaustedUsageWindow(geminiExhausted, now, "claude-opus-4-6")).toBeUndefined();
+
+    const thirdPartyExhausted = provider({
+      driver: antigravity,
+      instanceId: ProviderInstanceId.make("antigravity"),
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [
+          {
+            id: "third_party_weekly",
+            kind: "weekly",
+            label: "Claude & GPT · Weekly",
+            usedPercent: 100,
+            windowDurationMins: 10080,
+            resetsAt: "2026-09-06T12:00:00.000Z",
+          },
+        ],
+      },
+    });
+    expect(exhaustedUsageWindow(thirdPartyExhausted, now, "claude-opus-4-6")?.id).toBe(
+      "third_party_weekly",
+    );
+    expect(exhaustedUsageWindow(thirdPartyExhausted, now, "gemini-3.1-pro")).toBeUndefined();
+  });
 });
 
 describe("pace", () => {
@@ -1398,6 +1443,127 @@ describe("pooled account columns", () => {
       now,
     );
     expect(keys(pool!)).toEqual([["b", "a"]]);
+  });
+
+  it("pools all four Antigravity quota windows by window id", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const checkedAt = "2026-09-03T11:00:00.000Z";
+    const makeAntigravityProvider = (
+      id: string,
+      email: string,
+      usage: {
+        readonly gemini5h: number;
+        readonly geminiWeekly: number;
+        readonly thirdParty5h: number;
+        readonly thirdPartyWeekly: number;
+      },
+    ) =>
+      provider({
+        driver: antigravity,
+        instanceId: ProviderInstanceId.make(id),
+        auth: { status: "authenticated", email },
+        usageLimits: {
+          checkedAt,
+          windows: [
+            {
+              id: "gemini_5h",
+              kind: "session",
+              label: "Gemini · 5h",
+              usedPercent: usage.gemini5h,
+              windowDurationMins: 300,
+              resetsAt: "2026-09-03T15:00:00.000Z",
+            },
+            {
+              id: "third_party_5h",
+              kind: "session",
+              label: "Claude & GPT · 5h",
+              usedPercent: usage.thirdParty5h,
+              windowDurationMins: 300,
+              resetsAt: "2026-09-03T16:00:00.000Z",
+            },
+            {
+              id: "gemini_weekly",
+              kind: "weekly",
+              label: "Gemini · Weekly",
+              usedPercent: usage.geminiWeekly,
+              windowDurationMins: 10080,
+              resetsAt: "2026-09-08T12:00:00.000Z",
+            },
+            {
+              id: "third_party_weekly",
+              kind: "weekly",
+              label: "Claude & GPT · Weekly",
+              usedPercent: usage.thirdPartyWeekly,
+              windowDurationMins: 10080,
+              resetsAt: "2026-09-09T12:00:00.000Z",
+            },
+          ],
+        },
+      });
+
+    const singleInput = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: {
+            providers: [
+              makeAntigravityProvider("ag-1", "one@example.com", {
+                gemini5h: 10,
+                thirdParty5h: 30,
+                geminiWeekly: 20,
+                thirdPartyWeekly: 60,
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+    const [singlePool] = collectLimitPools(collectLimitAccounts(singleInput), now);
+    expect(singlePool?.driver).toBe("antigravity");
+    expect(singlePool?.accounts).toHaveLength(1);
+    expect(singlePool?.windows.map((row) => [row.id, row.remainingPercent])).toEqual([
+      ["gemini_5h", 90],
+      ["third_party_5h", 70],
+      ["gemini_weekly", 80],
+      ["third_party_weekly", 40],
+    ]);
+
+    const multiInput = new Map([
+      [
+        EnvironmentId.make("env-a"),
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: {
+            providers: [
+              makeAntigravityProvider("ag-1", "one@example.com", {
+                gemini5h: 10,
+                thirdParty5h: 30,
+                geminiWeekly: 20,
+                thirdPartyWeekly: 60,
+              }),
+              makeAntigravityProvider("ag-2", "two@example.com", {
+                gemini5h: 30,
+                thirdParty5h: 50,
+                geminiWeekly: 60,
+                thirdPartyWeekly: 80,
+              }),
+            ],
+          },
+        },
+      ],
+    ]);
+    const [multiPool] = collectLimitPools(collectLimitAccounts(multiInput), now);
+    expect(multiPool?.driver).toBe("antigravity");
+    expect(multiPool?.accounts).toHaveLength(2);
+    expect(
+      multiPool?.windows.map((row) => [row.id, row.members.length, row.remainingPercent]),
+    ).toEqual([
+      ["gemini_5h", 2, 80],
+      ["third_party_5h", 2, 60],
+      ["gemini_weekly", 2, 60],
+      ["third_party_weekly", 2, 30],
+    ]);
   });
 });
 

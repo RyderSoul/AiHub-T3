@@ -265,6 +265,9 @@ describe("SwarmBoardPanel", () => {
 
     expect(html).toContain("Swarm Board");
     expect(html).toContain("Personal Google OAuth isolation active");
+    expect(html).toContain("Cross-model /xswarm");
+    expect(html).toContain("native /swarm directly in T3 Code");
+    expect(html).toContain("Type /xswarm &lt;goal&gt;");
     expect(html).toContain("Launch agy CLI");
     expect(html).toContain("Initialize Swarm Board");
   });

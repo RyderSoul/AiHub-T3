@@ -26,14 +26,14 @@ import {
 } from "./keybindings";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "browser" | "swarm";
+export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "browser" | "xswarm";
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
 
 export type ParsedSwarmSlashCommand =
   | { readonly kind: "open" }
   | { readonly kind: "start"; readonly goal: string };
 
-const SWARM_COMMAND_PATTERN = /^\/swarm(?:\s+([\s\S]*))?$/i;
+const SWARM_COMMAND_PATTERN = /^\/xswarm(?:\s+([\s\S]*))?$/i;
 
 export function parseSwarmSlashCommand(text: string): ParsedSwarmSlashCommand | null {
   const match = SWARM_COMMAND_PATTERN.exec(text.trim());

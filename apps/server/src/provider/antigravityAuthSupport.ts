@@ -199,17 +199,57 @@ function quoteBrowserArgument(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
+function copySanitizedEnvironment(
+  baseEnv: NodeJS.ProcessEnv,
+  extraRemovedKeys?: ReadonlySet<string>,
+): NodeJS.ProcessEnv {
+  const environment: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    // Windows treats environment keys as case-insensitive. Remove aliases too.
+    const upper = key.toUpperCase();
+    if (!removedEnvironmentKeys.has(upper) && !extraRemovedKeys?.has(upper)) {
+      environment[key] = value;
+    }
+  }
+  return environment;
+}
+
+const quotaRemovedEnvironmentKeys = new Set(["DISPLAY", "WAYLAND_DISPLAY", "JETSKI_APP_DATA_DIR"]);
+
+/** Build the isolated environment for probing `antigravity -p "/quota"` without launching a browser. */
+export function buildAntigravityQuotaEnvironment(input: {
+  readonly profileDirectory: string;
+  readonly baseEnv?: NodeJS.ProcessEnv;
+  readonly auth: AntigravityAuthConfig;
+  readonly runtimeTempDirectory: string;
+  readonly platform: NodeJS.Platform;
+}): NodeJS.ProcessEnv {
+  const baseEnv = input.baseEnv ?? {};
+  const environment = copySanitizedEnvironment(baseEnv, quotaRemovedEnvironmentKeys);
+  return {
+    ...environment,
+    ...(input.auth.authMethod === "oauth-personal"
+      ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
+      : {}),
+    GEMINI_HOME: input.profileDirectory,
+    JETSKI_APP_DATA_DIR: "antigravity-acp",
+    AGY_ACP_FORCE_FILE_STORAGE: "1",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    PYTHONUNBUFFERED: "1",
+    ELECTRON_RUN_AS_NODE: "1",
+    ...(input.platform === "win32"
+      ? { TEMP: input.runtimeTempDirectory, TMP: input.runtimeTempDirectory }
+      : { TMPDIR: input.runtimeTempDirectory }),
+  };
+}
+
 function antigravityEnvironment(
   profile: AntigravityProfile,
   baseEnv: NodeJS.ProcessEnv,
   auth: AntigravityAuthConfig,
   runtimeTempDirectory?: string,
 ) {
-  const environment: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(baseEnv)) {
-    // Windows treats environment keys as case-insensitive. Remove aliases too.
-    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
-  }
+  const environment = copySanitizedEnvironment(baseEnv);
   // Put the GCP pair in settings.json because GOOGLE_API_KEY takes precedence in the environment.
   const credential =
     auth.authMethod === "gemini-api-key" && auth.apiKey
