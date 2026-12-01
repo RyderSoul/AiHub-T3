@@ -164,15 +164,15 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
     ),
   ],
   [
-    "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted by default unless unlocked below. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for dedicated multi-agent workflows.",
+    "Google account (personal OAuth) runs the official Antigravity CLI/ACP harness and supports interactive chat, native /swarm, and subagent delegation. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for separate billing or enterprise quotas.",
     msg(
-      "Google account (personal OAuth) is best for single-session interactive chat; multi-agent delegation and automated fan-out are restricted by default unless unlocked below. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for dedicated multi-agent workflows.",
+      "Google account (personal OAuth) runs the official Antigravity CLI/ACP harness and supports interactive chat, native /swarm, and subagent delegation. Use Gemini API key, Agent Platform (Vertex AI), or Gemini Enterprise for separate billing or enterprise quotas.",
     ),
   ],
   [
-    "Lift the local safety guard so delegate_task and /xswarm can schedule concurrent workers on a personal Google OAuth account.",
+    "Allow delegate_task, /xswarm, and fallback to schedule concurrent workers on this personal Google OAuth account (turn off to cap concurrency and preserve 5h/weekly quota).",
     msg(
-      "Lift the local safety guard so delegate_task and /xswarm can schedule concurrent workers on a personal Google OAuth account.",
+      "Allow delegate_task, /xswarm, and fallback to schedule concurrent workers on this personal Google OAuth account (turn off to cap concurrency and preserve 5h/weekly quota).",
     ),
   ],
   [

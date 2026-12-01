@@ -51,6 +51,8 @@ const COORD_THREAD_ID = ThreadId.make("thread-coord-1");
 const CHILD_THREAD_1 = ThreadId.make("thread-worker-codex");
 const CHILD_THREAD_2 = ThreadId.make("thread-worker-claude");
 const CHILD_THREAD_3 = ThreadId.make("thread-worker-gemini-apikey");
+const CHILD_THREAD_4 = ThreadId.make("thread-worker-gemini-personal");
+const CHILD_THREAD_5 = ThreadId.make("thread-worker-gemini-inherited");
 
 const storeAndServiceLayer = SwarmService.layer.pipe(
   Layer.provideMerge(SwarmBoardStore.layer),
@@ -333,7 +335,7 @@ describe("Cross-Model Swarm backend", () => {
   );
 
   it.effect(
-    "rejects oauth-personal Antigravity workers while dispatching worktree Codex, Claude, and API-key Gemini workers",
+    "allows default oauth-personal Antigravity workers while blocking capped allowPersonalOAuthFanout=false workers",
     () =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -380,6 +382,15 @@ describe("Cross-Model Swarm backend", () => {
             },
           };
 
+          const cappedInvocation: McpInvocationContext.McpInvocationScope = {
+            ...coordInvocation,
+            thread: {
+              threadId: ThreadId.make("thread-capped-coord"),
+              providerSessionId: "capped-session",
+              providerInstanceId: ProviderInstanceId.make("antigravity-capped"),
+            },
+          };
+
           const shells = new Map<ThreadId, ReturnType<typeof makeThreadShell>>([
             [
               COORD_THREAD_ID,
@@ -393,6 +404,13 @@ describe("Cross-Model Swarm backend", () => {
               makeThreadShell({
                 id: ThreadId.make("thread-personal-coord"),
                 instanceId: ProviderInstanceId.make("antigravity"),
+              }),
+            ],
+            [
+              ThreadId.make("thread-capped-coord"),
+              makeThreadShell({
+                id: ThreadId.make("thread-capped-coord"),
+                instanceId: ProviderInstanceId.make("antigravity-capped"),
               }),
             ],
             [
@@ -419,6 +437,22 @@ describe("Cross-Model Swarm backend", () => {
                 worktreePath: "/repo/.worktrees/swarm-gemini",
               }),
             ],
+            [
+              CHILD_THREAD_4,
+              makeThreadShell({
+                id: CHILD_THREAD_4,
+                instanceId: ProviderInstanceId.make("antigravity"),
+                worktreePath: "/repo/.worktrees/swarm-gemini-personal",
+              }),
+            ],
+            [
+              CHILD_THREAD_5,
+              makeThreadShell({
+                id: CHILD_THREAD_5,
+                instanceId: ProviderInstanceId.make("antigravity"),
+                worktreePath: "/repo/.worktrees/swarm-gemini-inherited",
+              }),
+            ],
           ]);
 
           const mockLayer = Layer.mergeAll(
@@ -437,10 +471,10 @@ describe("Cross-Model Swarm backend", () => {
                   enabled: true,
                   config: { authMethod: "gemini-api-key" },
                 },
-                "antigravity-unlocked": {
+                "antigravity-capped": {
                   driver: "antigravity",
                   enabled: true,
-                  config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: true },
+                  config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: false },
                 },
               },
             } as never),
@@ -455,7 +489,7 @@ describe("Cross-Model Swarm backend", () => {
                   model: "gemini-3-pro",
                 }),
                 makeProvider({
-                  id: "antigravity-unlocked",
+                  id: "antigravity-capped",
                   driver: "antigravity",
                   model: "gemini-3-pro",
                 }),
@@ -468,10 +502,16 @@ describe("Cross-Model Swarm backend", () => {
               delegateTask: (_scope, input) =>
                 Effect.sync(() => {
                   workerIndex += 1;
-                  const childIds = [CHILD_THREAD_1, CHILD_THREAD_2, CHILD_THREAD_3] as const;
+                  const childIds = [
+                    CHILD_THREAD_1,
+                    CHILD_THREAD_2,
+                    CHILD_THREAD_3,
+                    CHILD_THREAD_4,
+                    CHILD_THREAD_5,
+                  ] as const;
                   const childThreadId = childIds[workerIndex - 1] ?? CHILD_THREAD_1;
                   const instanceId =
-                    input.target?.providerInstanceId ?? ProviderInstanceId.make("codex");
+                    input.target?.providerInstanceId ?? ProviderInstanceId.make("antigravity");
                   const model = input.target?.model ?? null;
                   delegatedCalls.push({
                     task: input.task,
@@ -523,19 +563,22 @@ describe("Cross-Model Swarm backend", () => {
                   Effect.provideService(McpSchema.McpServerClient, mockClient),
                 );
 
-            // 1. Targeting oauth-personal explicitly must fail before delegateTask is called.
+            // 1. Targeting capped oauth-personal (allowPersonalOAuthFanout: false) explicitly must fail before delegateTask is called.
             const blockedExplicit = yield* call(coordInvocation, "swarm_spawn_worker", {
               roleName: "blocked-personal",
               task: "Should fail",
-              target: { providerInstanceId: "antigravity" },
+              target: { providerInstanceId: "antigravity-capped" },
             });
             expect(blockedExplicit.isError).toBe(true);
             expect(JSON.stringify(blockedExplicit)).toContain("oauth-personal");
-            expect(JSON.stringify(blockedExplicit)).toContain("GEMINI_API_KEY");
+            expect(JSON.stringify(blockedExplicit)).toContain("quota-preservation setting");
+            expect(JSON.stringify(blockedExplicit)).toContain(
+              "Allow personal OAuth multi-agent fan-out",
+            );
             expect(delegatedCalls).toHaveLength(0);
 
-            // 2. Inheriting oauth-personal when target is omitted must also fail safely.
-            const blockedInherited = yield* call(personalInvocation, "swarm_spawn_worker", {
+            // 2. Inheriting capped oauth-personal when target is omitted must also fail safely.
+            const blockedInherited = yield* call(cappedInvocation, "swarm_spawn_worker", {
               roleName: "blocked-inherited",
               task: "Should fail",
             });
@@ -543,7 +586,7 @@ describe("Cross-Model Swarm backend", () => {
             expect(JSON.stringify(blockedInherited)).toContain("oauth-personal");
             expect(delegatedCalls).toHaveLength(0);
 
-            // 3. Codex, Claude, and API-key Antigravity succeed with default worktree isolation.
+            // 3. Codex, Claude, API-key Antigravity, and default oauth-personal Antigravity succeed.
             const codexSpawn = yield* call(coordInvocation, "swarm_spawn_worker", {
               roleName: "codex-impl",
               task: "Implement migration 121.",
@@ -565,7 +608,14 @@ describe("Cross-Model Swarm backend", () => {
             });
             expect(geminiSpawn.isError).toBe(false);
 
-            expect(delegatedCalls).toHaveLength(3);
+            const defaultPersonalSpawn = yield* call(coordInvocation, "swarm_spawn_worker", {
+              roleName: "gemini-personal-default",
+              task: "Run default oauth-personal worker.",
+              target: { providerInstanceId: "antigravity", model: "gemini-3-pro" },
+            });
+            expect(defaultPersonalSpawn.isError).toBe(false);
+
+            expect(delegatedCalls).toHaveLength(4);
             expect(delegatedCalls.every((entry) => entry.isolation === "worktree")).toBe(true);
             expect(delegatedCalls[0]?.task).toContain("[Swarm Worker Instructions]");
             expect(delegatedCalls[0]?.task).toContain("roleName: codex-impl");
@@ -582,31 +632,42 @@ describe("Cross-Model Swarm backend", () => {
             const posted = yield* call(childInvocation, "swarm_board_post", {
               kind: "finding",
               targetRole: "coordinator",
-              body: "No oauth-personal leakage detected.",
+              body: "Default oauth-personal workers dispatched alongside Codex and Claude.",
             });
             expect(posted.isError).toBe(false);
 
             const board = yield* call(childInvocation, "swarm_board_read", {});
             expect(board.isError).toBe(false);
             const snap = board.structuredContent as SwarmSnapshot;
-            expect(snap.members).toHaveLength(3);
+            expect(snap.members).toHaveLength(4);
             expect(snap.members.map((m) => m.worktreePath)).toEqual([
               "/repo/.worktrees/swarm-codex",
               "/repo/.worktrees/swarm-claude",
               "/repo/.worktrees/swarm-gemini",
+              "/repo/.worktrees/swarm-gemini-personal",
             ]);
             expect(snap.members[2]?.authMethod).toBe("gemini-api-key");
+            expect(snap.members[3]?.authMethod).toBe("oauth-personal");
             expect(snap.messages).toHaveLength(1);
             expect(snap.messages[0]?.authorRole).toBe("claude-review");
 
-            // 5. Personal OAuth instance explicitly unlocked via allowPersonalOAuthFanout is allowed.
-            const unlockedSpawn = yield* call(coordInvocation, "swarm_spawn_worker", {
-              roleName: "gemini-personal-unlocked",
-              task: "User explicitly enabled personal OAuth fan-out.",
-              target: { providerInstanceId: "antigravity-unlocked", model: "gemini-3-pro" },
+            // 5. Inheriting default oauth-personal when target is omitted also succeeds.
+            const inheritedPersonalSpawn = yield* call(personalInvocation, "swarm_spawn_worker", {
+              roleName: "gemini-personal-inherited",
+              task: "Run inherited default oauth-personal worker.",
             });
-            expect(unlockedSpawn.isError).toBe(false);
-            expect(delegatedCalls).toHaveLength(4);
+            expect(inheritedPersonalSpawn.isError).toBe(false);
+            expect(delegatedCalls).toHaveLength(5);
+
+            const personalBoard = yield* call(personalInvocation, "swarm_board_read", {});
+            expect(personalBoard.isError).toBe(false);
+            const personalSnap = personalBoard.structuredContent as SwarmSnapshot;
+            expect(personalSnap.members).toHaveLength(1);
+            expect(personalSnap.members[0]?.roleName).toBe("gemini-personal-inherited");
+            expect(personalSnap.members[0]?.authMethod).toBe("oauth-personal");
+            expect(personalSnap.members[0]?.worktreePath).toBe(
+              "/repo/.worktrees/swarm-gemini-inherited",
+            );
           }).pipe(Effect.provide(mcpLayer));
         }),
       ),

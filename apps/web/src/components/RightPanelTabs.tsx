@@ -189,6 +189,7 @@ export interface RightPanelTabsProps {
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
   swarmAvailable?: boolean;
+  swarmActive?: boolean | undefined;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
@@ -377,6 +378,7 @@ function RightPanelEmptyState(props: {
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
   swarmAvailable: boolean;
+  swarmActive?: boolean | undefined;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
 }) {
@@ -450,6 +452,7 @@ function RightPanelEmptyState(props: {
             icon: Network,
             shortcut: "W",
             available: props.swarmAvailable,
+            active: props.swarmActive === true,
             disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.swarm),
             onClick: props.onAddSwarm,
           },
@@ -525,9 +528,16 @@ function RightPanelEmptyState(props: {
 
   const actionIcon = (action: SurfaceAction, iconClassName = "size-4") => {
     const Icon = action.icon;
+    const isActive = action.available && "active" in action && action.active;
     return (
       <span className="relative inline-flex shrink-0">
         <Icon className={iconClassName} />
+        {isActive ? (
+          <span
+            aria-hidden
+            className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-info"
+          />
+        ) : null}
       </span>
     );
   };
@@ -723,6 +733,7 @@ function SurfaceIcon({
   theme,
   environmentId,
   pullRequestStatusSeed,
+  swarmActive,
 }: {
   surface: RightPanelSurface;
   previewUrl: string | null;
@@ -730,6 +741,7 @@ function SurfaceIcon({
   theme: "light" | "dark";
   environmentId: EnvironmentId | null;
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
+  swarmActive?: boolean | undefined;
 }) {
   switch (surface.kind) {
     case "preview":
@@ -760,7 +772,17 @@ function SurfaceIcon({
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "swarm":
-      return <Network className="size-3 shrink-0" />;
+      return (
+        <>
+          <Network className="size-3 shrink-0" />
+          {swarmActive ? (
+            <span
+              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-info"
+              aria-hidden
+            />
+          ) : null}
+        </>
+      );
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1035,6 +1057,7 @@ function RightPanelTab(
     theme: "light" | "dark";
     environmentId: EnvironmentId | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
+    swarmActive?: boolean | undefined;
     renaming: boolean;
     canRename: boolean;
     ownsDesktopTitleBar: boolean;
@@ -1094,6 +1117,7 @@ function RightPanelTab(
           theme={props.theme}
           environmentId={props.environmentId}
           pullRequestStatusSeed={props.pullRequestStatusSeed}
+          swarmActive={props.swarmActive}
         />
         {props.pending ? (
           <span
@@ -1361,6 +1385,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             icon: Network,
             shortcut: "W",
             available: props.swarmAvailable === true,
+            active: props.swarmActive === true,
             disabledReason: messages(SURFACE_DISABLED_REASONS.swarm),
             onClick: props.onAddSwarm,
           },
@@ -1711,6 +1736,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     theme={resolvedTheme}
                     environmentId={props.environmentId}
                     pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
+                    swarmActive={surface.kind === "swarm" && props.swarmActive === true}
                     renaming={renamingDevice === surface.id}
                     canRename={props.onRenameDevice !== undefined}
                     ownsDesktopTitleBar={ownsDesktopTitleBar}
@@ -1782,6 +1808,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </MenuSub>
                       );
                     }
+                    const isActive = action.available && "active" in action && action.active;
                     return (
                       <SurfaceMenuItem
                         key={action.label}
@@ -1790,7 +1817,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         shortcut={action.shortcut}
                         onClick={action.onClick}
                       >
-                        <Icon />
+                        {isActive ? (
+                          <span className="relative -mx-0.5 inline-flex shrink-0 text-muted-foreground">
+                            <Icon className="size-4.5 opacity-80 sm:size-4" />
+                            <span
+                              aria-hidden
+                              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-info"
+                            />
+                          </span>
+                        ) : (
+                          <Icon />
+                        )}
                         {messages(action.label)}
                       </SurfaceMenuItem>
                     );
@@ -1923,6 +1960,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}
             swarmAvailable={props.swarmAvailable === true}
+            swarmActive={props.swarmActive === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />

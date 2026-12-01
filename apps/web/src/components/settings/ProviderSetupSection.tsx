@@ -49,11 +49,11 @@ export function readAntigravityAuthMethod(config: unknown): AntigravityAuthMetho
 }
 
 export function readAntigravityAllowPersonalFanout(config: unknown): boolean {
-  return (
+  return !(
     config !== null &&
     typeof config === "object" &&
     "allowPersonalOAuthFanout" in config &&
-    config.allowPersonalOAuthFanout === true
+    config.allowPersonalOAuthFanout === false
   );
 }
 

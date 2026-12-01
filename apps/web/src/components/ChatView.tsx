@@ -79,7 +79,10 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import { ComposerContextCapsule } from "./chat/ComposerContextCapsule";
 import { ComposerUsageLimitsCapsule } from "./chat/ComposerUsageLimitsCapsule";
 import { TurnThroughputTrigger } from "./chat/TurnThroughputStatus";
-import { hasEnabledPersonalAntigravity } from "./swarm/SwarmBoardPanel.logic";
+import {
+  hasActiveNativeAntigravitySwarm,
+  hasEnabledPersonalAntigravity,
+} from "./swarm/SwarmBoardPanel.logic";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
@@ -3657,6 +3660,17 @@ export default function ChatView(props: ChatViewProps) {
     providerInstances: settings.providerInstances,
     providerStatuses,
   });
+  const isAntigravityThread =
+    selectedProvider === "antigravity" ||
+    conversationProviderStatus?.driver === "antigravity" ||
+    activeProviderThread?.driver === "antigravity";
+  const swarmActive = hasActiveNativeAntigravitySwarm({
+    isAntigravityThread,
+    isWorking,
+    activeRunId: activeRuntime?.activeRunId ?? null,
+    subagents: serverProjection?.subagents,
+    visibleTurnItems: serverVisibleTurnItems,
+  });
   const rightPanelContent = activeThreadRef ? (
     <RightPanelSurfaceContent
       surface={renderedRightPanelSurface}
@@ -4604,6 +4618,7 @@ export default function ChatView(props: ChatViewProps) {
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
           deviceAvailable={activeThreadRef !== null}
           swarmAvailable={activeThreadRef !== null}
+          swarmActive={swarmActive}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >

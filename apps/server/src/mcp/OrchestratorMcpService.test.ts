@@ -5447,9 +5447,10 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   it.effect(
-    "annotates personal OAuth Antigravity instances with riskNotice in capabilities while omitting it for API-key, Vertex, Enterprise, and other providers",
+    "omits riskNotice in capabilities for default personal OAuth Antigravity and non-personal providers, and annotates only when allowPersonalOAuthFanout is false",
     () =>
       Effect.gen(function* () {
+        const cappedPersonalId = ProviderInstanceId.make("antigravity_personal_capped");
         const apiKeyId = ProviderInstanceId.make("antigravity_apikey");
         const vertexId = ProviderInstanceId.make("antigravity_vertex");
         const businessId = ProviderInstanceId.make("antigravity_business");
@@ -5462,6 +5463,14 @@ describe("OrchestratorMcpService provider resolution", () => {
           {
             ...providerSnapshot({
               instanceId: antigravityInstanceId,
+              driver: ProviderDriverKind.make("antigravity"),
+              model: "gemini-4-neon",
+            }),
+            auth: { status: "authenticated", type: "oauth-personal" },
+          },
+          {
+            ...providerSnapshot({
+              instanceId: cappedPersonalId,
               driver: ProviderDriverKind.make("antigravity"),
               model: "gemini-4-neon",
             }),
@@ -5505,6 +5514,11 @@ describe("OrchestratorMcpService provider resolution", () => {
                 enabled: true,
                 config: { authMethod: "oauth-personal" },
               },
+              [cappedPersonalId]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+                config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: false },
+              },
               [apiKeyId]: {
                 driver: ProviderDriverKind.make("antigravity"),
                 enabled: true,
@@ -5526,6 +5540,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           adapterRegistryLayer([
             codexInstanceId,
             antigravityInstanceId,
+            cappedPersonalId,
             apiKeyId,
             vertexId,
             businessId,
@@ -5542,20 +5557,26 @@ describe("OrchestratorMcpService provider resolution", () => {
           const byId = new Map(
             capabilities.providers.map((entry) => [entry.providerInstanceId, entry]),
           );
-          const personal = byId.get(antigravityInstanceId);
-          assert.isDefined(personal?.riskNotice);
-          assert.include(personal!.riskNotice!, "Personal OAuth Antigravity instance");
-          assert.include(personal!.riskNotice!, "codex");
+          const cappedPersonal = byId.get(cappedPersonalId);
+          assert.isDefined(cappedPersonal?.riskNotice);
+          assert.include(cappedPersonal!.riskNotice!, "quota-preservation setting");
+          assert.include(cappedPersonal!.riskNotice!, "Allow personal OAuth multi-agent fan-out");
 
-          for (const safeId of [codexInstanceId, apiKeyId, vertexId, businessId]) {
-            assert.isUndefined(byId.get(safeId)?.riskNotice);
+          for (const unrestrictedId of [
+            codexInstanceId,
+            antigravityInstanceId,
+            apiKeyId,
+            vertexId,
+            businessId,
+          ]) {
+            assert.isUndefined(byId.get(unrestrictedId)?.riskNotice);
           }
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
       }),
   );
 
   it.effect(
-    "guards concurrent delegated fan-out on personal OAuth Antigravity instances while permitting single tasks and non-personal Antigravity instances",
+    "guards concurrent delegated fan-out on personal OAuth Antigravity instances when allowPersonalOAuthFanout is false while permitting single tasks and non-personal Antigravity instances",
     () =>
       Effect.gen(function* () {
         const apiKeyId = ProviderInstanceId.make("antigravity_apikey");
@@ -5652,7 +5673,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               [antigravityInstanceId]: {
                 driver: ProviderDriverKind.make("antigravity"),
                 enabled: true,
-                config: { authMethod: "oauth-personal" },
+                config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: false },
               },
               [apiKeyId]: {
                 driver: ProviderDriverKind.make("antigravity"),
@@ -5694,7 +5715,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
 
-          // Single task on oauth-personal succeeds with a non-fatal warning.
+          // Single task on capped oauth-personal succeeds with a non-fatal warning.
           const first = yield* service.delegateTask(scope, {
             task: "Inspect one module.",
             target: { providerInstanceId: antigravityInstanceId, model: "gemini-4-neon" },
@@ -5702,7 +5723,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             clientRequestId: "personal-1",
           });
           assert.isDefined(first.warning);
-          assert.include(first.warning!, "Concurrent fan-out is blocked");
+          assert.include(first.warning!, "quota-preservation setting");
 
           // Retrying the same accepted delegation replays cleanly instead of blocking itself.
           const retry = yield* service.delegateTask(scope, {
@@ -5714,7 +5735,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(retry.taskId, first.taskId);
           assert.equal(dispatched.length, 1);
 
-          // A second concurrent task on oauth-personal is rejected.
+          // A second concurrent task on capped oauth-personal is rejected.
           const concurrentError = yield* service
             .delegateTask(scope, {
               task: "Inspect another module in parallel.",
@@ -5724,13 +5745,13 @@ describe("OrchestratorMcpService provider resolution", () => {
             })
             .pipe(Effect.flip);
           assert.equal(concurrentError.code, "invalid_request");
-          assert.include(concurrentError.message, "Multi-agent fan-out is disabled");
+          assert.include(concurrentError.message, "quota-preservation setting");
           assert.include(concurrentError.message, "Allow personal OAuth multi-agent fan-out");
           assert.equal(dispatched.length, 1);
 
           // Once the first task settles, a new sequential task is allowed again.
           currentSubagents = [completedPersonalTask];
-          // Even if another thread has a live personal Antigravity subagent shell, block concurrency.
+          // Even if another thread has a live capped personal Antigravity subagent shell, block concurrency.
           activeShells = [
             {
               ...liveThreadShell(ThreadId.make("thread:other-personal-subagent")),
@@ -5752,7 +5773,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             })
             .pipe(Effect.flip);
           assert.equal(crossThreadError.code, "invalid_request");
-          assert.include(crossThreadError.message, "Multi-agent fan-out is disabled");
+          assert.include(crossThreadError.message, "quota-preservation setting");
 
           activeShells = [];
           const sequential = yield* service.delegateTask(scope, {
@@ -5764,7 +5785,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.isDefined(sequential.warning);
 
           // Concurrent delegations on a gemini-api-key Antigravity instance are unrestricted,
-          // even while a personal OAuth Antigravity task is active.
+          // even while a capped personal OAuth Antigravity task is active.
           currentSubagents = [activePersonalTask];
           const apiKeyTask = yield* service.delegateTask(scope, {
             task: "Parallel task on API key instance.",
@@ -5778,7 +5799,7 @@ describe("OrchestratorMcpService provider resolution", () => {
   );
 
   it.effect(
-    "allows concurrent delegate_task and omits riskNotice when allowPersonalOAuthFanout is enabled",
+    "allows concurrent delegate_task and omits riskNotice on default oauth-personal Antigravity when allowPersonalOAuthFanout is omitted",
     () =>
       Effect.gen(function* () {
         const activePersonalTask = {
@@ -5840,7 +5861,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               [antigravityInstanceId]: {
                 driver: ProviderDriverKind.make("antigravity"),
                 enabled: true,
-                config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: true },
+                config: { authMethod: "oauth-personal" },
               },
             },
           }),
@@ -5870,10 +5891,10 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.isUndefined(antigravityCap?.riskNotice);
 
           const task = yield* service.delegateTask(scope, {
-            task: "Run unlocked parallel subtask.",
+            task: "Run default personal OAuth parallel subtask.",
             target: { providerInstanceId: antigravityInstanceId, model: "gemini-4-neon" },
             mode: "async",
-            clientRequestId: "unlocked-1",
+            clientRequestId: "default-personal-parallel-1",
           });
           assert.isUndefined(task.warning);
           assert.equal(dispatched.length, 1);

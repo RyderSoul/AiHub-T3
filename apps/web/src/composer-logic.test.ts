@@ -736,7 +736,8 @@ describe("buildSwarmCoordinatorPrompt", () => {
     expect(prompt).toContain("Goal: Verify payments module");
     expect(prompt).toContain("orchestrator_capabilities");
     expect(prompt).toContain("swarm_spawn_worker");
-    expect(prompt).toContain("oauth-personal");
+    expect(prompt).toContain("Codex, Claude, or Antigravity");
+    expect(prompt).not.toContain("oauth-personal");
     expect(prompt).toContain("swarm_board_read");
     expect(prompt).toContain("swarm_board_post");
   });

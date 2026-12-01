@@ -1,10 +1,14 @@
-import type {
-  ServerProvider,
-  SwarmBoardMessageKind,
-  SwarmMember,
-  SwarmMemberStatus,
-  SwarmSessionStatus,
+import {
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
+  type RunId,
+  type ServerProvider,
+  type SwarmBoardMessageKind,
+  type SwarmMember,
+  type SwarmMemberStatus,
+  type SwarmSessionStatus,
 } from "@t3tools/contracts";
+import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/models";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-react";
 
@@ -28,9 +32,9 @@ export const SWARM_BOARD_COMPOSER_KINDS: ReadonlyArray<SwarmBoardMessageKind> = 
 ];
 
 /**
- * Detect whether at least one enabled Antigravity instance relies on personal
- * Google OAuth (`oauth-personal`), so the UI can surface the risk-isolation notice
- * and native `agy CLI` quick-launch control.
+ * Detect whether at least one enabled personal Google OAuth (`oauth-personal`)
+ * Antigravity instance explicitly has `allowPersonalOAuthFanout === false`,
+ * so the UI can surface the local quota-cap notice and native `agy CLI` quick-launch control.
  */
 export function hasEnabledPersonalAntigravity(input: {
   readonly providerInstances?: UnifiedSettings["providerInstances"] | undefined;
@@ -53,9 +57,78 @@ export function hasEnabledPersonalAntigravity(input: {
     if (status.driver !== "antigravity" || !status.enabled) continue;
     const configured = input.providerInstances?.[status.instanceId];
     if (
-      !configured ||
-      (readAntigravityAuthMethod(configured.config) === "oauth-personal" &&
-        !readAntigravityAllowPersonalFanout(configured.config))
+      configured !== undefined &&
+      configured.enabled !== false &&
+      readAntigravityAuthMethod(configured.config) === "oauth-personal" &&
+      !readAntigravityAllowPersonalFanout(configured.config)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+const NATIVE_ANTIGRAVITY_SWARM_TOOL_PATTERN =
+  /^(?:(?:run(?:ning)?\s+)?(?:swarm|post_message|read_board|swarm_wait)\??$|add\s+(?:\d+\s+)?swarm\s+workers?(?:\s|$)|stop\s+swarm\s+worker(?:\s|$)|(?:check|read)\s+swarm\s+status$|list\s+swarm\s+models$|switch\s+(?:@\S+|swarm)\s+model(?:\s|$)|set\s+swarm\s+title(?:\s|$)|swarm\s+channel\b|manage\s+swarm\s+channels$|(?:join|run)\s+swarm(?:\s|$)|(?:post\s+to|read|wait\s+for)\s+swarm\s+board$)/i;
+
+const NATIVE_SWARM_SLASH_COMMAND_PATTERN = /^\/swarm(?:\s|$)/i;
+
+function isNativeAntigravitySwarmToolItem(item: ThreadStructureTurnItem): boolean {
+  if (item.type !== "dynamic_tool") return false;
+  return [item.toolName, item.title].some(
+    (value) =>
+      typeof value === "string" && NATIVE_ANTIGRAVITY_SWARM_TOOL_PATTERN.test(value.trim()),
+  );
+}
+
+export function hasActiveNativeAntigravitySwarm(input: {
+  readonly isAntigravityThread: boolean;
+  readonly isWorking?: boolean | undefined;
+  readonly activeRunId?: RunId | null | undefined;
+  readonly subagents?:
+    | ReadonlyArray<Pick<OrchestrationV2Subagent, "origin" | "driver" | "status">>
+    | undefined;
+  readonly visibleTurnItems?: ReadonlyArray<{ readonly item: ThreadStructureTurnItem }> | undefined;
+}): boolean {
+  if (!input.isAntigravityThread) return false;
+
+  if (
+    input.subagents?.some(
+      (subagent) =>
+        subagent.origin === "provider_native" &&
+        subagent.driver === "antigravity" &&
+        isOrchestrationV2WorkActive(subagent.status),
+    )
+  ) {
+    return true;
+  }
+
+  const items = input.visibleTurnItems;
+  if (!items || items.length === 0) return false;
+
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]?.item;
+    if (!item || !isNativeAntigravitySwarmToolItem(item)) continue;
+    if (isOrchestrationV2WorkActive(item.status)) {
+      return true;
+    }
+    if (
+      input.isWorking === true &&
+      input.activeRunId !== null &&
+      input.activeRunId !== undefined &&
+      item.runId === input.activeRunId
+    ) {
+      return true;
+    }
+  }
+
+  if (input.isWorking === true) {
+    const latestUserItem = items.findLast(({ item }) => item.type === "user_message")?.item;
+    if (
+      latestUserItem?.type === "user_message" &&
+      NATIVE_SWARM_SLASH_COMMAND_PATTERN.test(latestUserItem.text.trim()) &&
+      (input.activeRunId == null || latestUserItem.runId === input.activeRunId)
     ) {
       return true;
     }

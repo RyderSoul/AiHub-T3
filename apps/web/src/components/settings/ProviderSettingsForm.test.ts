@@ -115,14 +115,14 @@ describe("ProviderSettingsForm helpers", () => {
     expect(allowFanout).toMatchObject({
       key: "allowPersonalOAuthFanout",
       control: "switch",
-      defaultBooleanValue: false,
+      defaultBooleanValue: true,
       clearWhenEmpty: "omit",
     });
-    expect(nextProviderConfigWithFieldValue({}, allowFanout!, true)).toEqual({
-      allowPersonalOAuthFanout: true,
+    expect(nextProviderConfigWithFieldValue({}, allowFanout!, false)).toEqual({
+      allowPersonalOAuthFanout: false,
     });
     expect(
-      nextProviderConfigWithFieldValue({ allowPersonalOAuthFanout: true }, allowFanout!, false),
+      nextProviderConfigWithFieldValue({ allowPersonalOAuthFanout: false }, allowFanout!, true),
     ).toBeUndefined();
 
     const disableTelemetry = deriveProviderSettingsFields(antigravity!, {}).find(

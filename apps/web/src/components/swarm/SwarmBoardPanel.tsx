@@ -9,11 +9,11 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckCircle2,
   GitBranch,
+  Info,
   MessageSquarePlus,
   Network,
   RefreshCw,
   Send,
-  ShieldAlert,
   TerminalSquare,
   XCircle,
 } from "lucide-react";
@@ -340,17 +340,17 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
 
       <div className="flex-1 space-y-3 overflow-y-auto p-3">
         {props.hasPersonalAntigravity && (
-          <Alert controlAlignment="first-line" variant="warning">
-            <ShieldAlert />
+          <Alert controlAlignment="first-line" variant="info">
+            <Info />
             <AlertTitle>
-              <T>Personal Google OAuth isolation active</T>
+              <T>Personal OAuth fan-out limit active</T>
             </AlertTitle>
             <AlertDescription>
               <T>
-                Cross-model /xswarm schedules Codex, Claude, and API-key/Vertex/Enterprise Gemini
-                workers while isolating personal Antigravity OAuth accounts from automated fan-out.
-                Personal Antigravity accounts can run Antigravity&apos;s native /swarm directly in
-                T3 Code without switching to the terminal agy CLI.
+                Multi-agent fan-out is turned off locally on your personal Antigravity OAuth account
+                to preserve 5h/weekly quota, so cross-model /xswarm skips personal OAuth workers.
+                Antigravity&apos;s native /swarm remains available directly in T3 Code, or you can
+                re-enable multi-agent fan-out in Provider Settings.
               </T>
             </AlertDescription>
             {props.onLaunchAgyCli && (

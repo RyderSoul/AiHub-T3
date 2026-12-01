@@ -1,12 +1,19 @@
 import {
   EnvironmentId,
+  MessageId,
+  NodeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
+  TurnItemId,
   type NativeSwarmSnapshot,
+  type OrchestrationV2Subagent,
   type ServerProvider,
   type SwarmSnapshot,
 } from "@t3tools/contracts";
+import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/models";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { GTProvider, initializeGT } from "gt-react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -17,6 +24,7 @@ import { SwarmBoardPanel } from "./SwarmBoardPanel";
 import {
   basenameWorktreePath,
   formatSwarmMemberTarget,
+  hasActiveNativeAntigravitySwarm,
   hasEnabledPersonalAntigravity,
   swarmBoardMessageKindMeta,
   swarmMemberStatusMeta,
@@ -190,35 +198,44 @@ function makeXswarmSnapshot(): SwarmSnapshot {
 }
 
 describe("SwarmBoardPanel.logic", () => {
-  it("detects enabled oauth-personal Antigravity instances and ignores disabled or API-key instances", () => {
-    const personalConfigured = {
+  it("detects enabled oauth-personal Antigravity instances only when allowPersonalOAuthFanout is explicitly false", () => {
+    const personalDefault = {
       antigravity: {
         driver: "antigravity",
         enabled: true,
         config: { authMethod: "oauth-personal" },
       },
     } as unknown as UnifiedSettings["providerInstances"];
-    expect(hasEnabledPersonalAntigravity({ providerInstances: personalConfigured })).toBe(true);
+    expect(hasEnabledPersonalAntigravity({ providerInstances: personalDefault })).toBe(false);
 
-    const apiKeyConfigured = {
+    const personalCapped = {
+      antigravity: {
+        driver: "antigravity",
+        enabled: true,
+        config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: false },
+      },
+    } as unknown as UnifiedSettings["providerInstances"];
+    expect(hasEnabledPersonalAntigravity({ providerInstances: personalCapped })).toBe(true);
+
+    const apiKeyCapped = {
       "antigravity-api": {
         driver: "antigravity",
         enabled: true,
-        config: { authMethod: "gemini-api-key" },
+        config: { authMethod: "gemini-api-key", allowPersonalOAuthFanout: false },
       },
     } as unknown as UnifiedSettings["providerInstances"];
-    expect(hasEnabledPersonalAntigravity({ providerInstances: apiKeyConfigured })).toBe(false);
+    expect(hasEnabledPersonalAntigravity({ providerInstances: apiKeyCapped })).toBe(false);
 
-    const disabledPersonal = {
+    const disabledPersonalCapped = {
       antigravity: {
         driver: "antigravity",
         enabled: false,
-        config: { authMethod: "oauth-personal" },
+        config: { authMethod: "oauth-personal", allowPersonalOAuthFanout: false },
       },
     } as unknown as UnifiedSettings["providerInstances"];
     expect(
       hasEnabledPersonalAntigravity({
-        providerInstances: disabledPersonal,
+        providerInstances: disabledPersonalCapped,
         providerStatuses: [makeAntigravityProvider(false)],
       }),
     ).toBe(false);
@@ -228,7 +245,7 @@ describe("SwarmBoardPanel.logic", () => {
         providerInstances: {},
         providerStatuses: [makeAntigravityProvider(true)],
       }),
-    ).toBe(true);
+    ).toBe(false);
 
     const unlockedPersonal = {
       antigravity: {
@@ -243,6 +260,180 @@ describe("SwarmBoardPanel.logic", () => {
         providerStatuses: [makeAntigravityProvider(true)],
       }),
     ).toBe(false);
+  });
+
+  it("detects active native Antigravity swarm work while ignoring non-Antigravity or settled threads", () => {
+    const activeRunId = RunId.make("run-active");
+    const olderRunId = RunId.make("run-older");
+    const antigravityDriver = ProviderDriverKind.make("antigravity");
+    const activeSubagent: Pick<OrchestrationV2Subagent, "origin" | "driver" | "status"> = {
+      origin: "provider_native",
+      driver: antigravityDriver,
+      status: "running",
+    };
+    const settledSubagent: Pick<OrchestrationV2Subagent, "origin" | "driver" | "status"> = {
+      origin: "provider_native",
+      driver: antigravityDriver,
+      status: "completed",
+    };
+    const appOwnedSubagent: Pick<OrchestrationV2Subagent, "origin" | "driver" | "status"> = {
+      origin: "app_owned",
+      driver: antigravityDriver,
+      status: "running",
+    };
+
+    const makeDynamicToolItem = (overrides: {
+      readonly status: ThreadStructureTurnItem["status"];
+      readonly toolName: string | null;
+      readonly title: string | null;
+      readonly runId?: RunId | null;
+    }): { readonly item: ThreadStructureTurnItem } => ({
+      item: {
+        id: TurnItemId.make("item-1"),
+        threadId: TEST_THREAD_ID,
+        runId: overrides.runId ?? activeRunId,
+        nodeId: NodeId.make("node-1"),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: overrides.status,
+        title: overrides.title,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: "2026-12-01T00:00:00.000Z" as never,
+        type: "dynamic_tool",
+        toolName: overrides.toolName,
+        input: {},
+      },
+    });
+
+    const makeUserMessageItem = (
+      text: string,
+      runId: RunId | null = activeRunId,
+    ): { readonly item: ThreadStructureTurnItem } => ({
+      item: {
+        id: TurnItemId.make("item-user"),
+        threadId: TEST_THREAD_ID,
+        runId,
+        nodeId: NodeId.make("node-1"),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: "2026-12-01T00:00:00.000Z" as never,
+        creationSource: "web",
+        createdBy: { kind: "user" } as never,
+        type: "user_message",
+        messageId: MessageId.make("msg-1"),
+        inputIntent: "turn_start",
+        text,
+        textOmitted: false as never,
+        attachments: [],
+      },
+    });
+
+    expect(
+      hasActiveNativeAntigravitySwarm({
+        isAntigravityThread: false,
+        subagents: [activeSubagent],
+      }),
+    ).toBe(false);
+
+    expect(
+      hasActiveNativeAntigravitySwarm({
+        isAntigravityThread: true,
+        subagents: [activeSubagent],
+      }),
+    ).toBe(true);
+
+    expect(
+      hasActiveNativeAntigravitySwarm({
+        isAntigravityThread: true,
+        subagents: [settledSubagent, appOwnedSubagent],
+      }),
+    ).toBe(false);
+
+    expect(
+      hasActiveNativeAntigravitySwarm({
+        isAntigravityThread: true,
+        visibleTurnItems: [
+          makeDynamicToolItem({
+            status: "waiting",
+            toolName: "Wait for swarm board",
+            title: "Wait for swarm board",
+          }),
+        ],
+      }),
+    ).toBe(true);
+
+    expect(
+      hasActiveNativeAntigravitySwarm({
+        isAntigravityThread: true,
+        isWorking: true,
+        activeRunId,
+        visibleTurnItems: [
+          makeDynamicToolItem({
+            status: "completed",
+            toolName: "Add swarm worker @ui",
+            title: "Add swarm worker @ui",
+            runId: activeRunId,
+          }),
+        ],
+      }),
+    ).toBe(true);
+
+    // Completed native swarm items from an older run do not keep the dot active on follow-ups.
+    expect(
+      hasActiveNativeAntigravitySwarm({
+        isAntigravityThread: true,
+        isWorking: true,
+        activeRunId,
+        visibleTurnItems: [
+          makeDynamicToolItem({
+            status: "completed",
+            toolName: "Add swarm worker @ui",
+            title: "Add swarm worker @ui",
+            runId: olderRunId,
+          }),
+          makeUserMessageItem("follow up question", activeRunId),
+        ],
+      }),
+    ).toBe(false);
+
+    // Cross-model /xswarm MCP tools do not activate the native /swarm indicator.
+    expect(
+      hasActiveNativeAntigravitySwarm({
+        isAntigravityThread: true,
+        isWorking: true,
+        activeRunId,
+        visibleTurnItems: [
+          makeDynamicToolItem({
+            status: "running",
+            toolName: "swarm_spawn_worker",
+            title: "swarm_spawn_worker",
+            runId: activeRunId,
+          }),
+          makeUserMessageItem("/xswarm build feature", activeRunId),
+        ],
+      }),
+    ).toBe(false);
+
+    // Initial /swarm command during an active turn activates the indicator immediately.
+    expect(
+      hasActiveNativeAntigravitySwarm({
+        isAntigravityThread: true,
+        isWorking: true,
+        activeRunId,
+        visibleTurnItems: [makeUserMessageItem("/swarm build feature", activeRunId)],
+      }),
+    ).toBe(true);
   });
 
   it("formats member targets, worktree basenames, and badge metadata", () => {
@@ -411,9 +602,10 @@ describe("SwarmBoardPanel", () => {
     );
 
     expect(html).toContain("Swarm Board");
-    expect(html).toContain("Personal Google OAuth isolation active");
-    expect(html).toContain("Cross-model /xswarm");
-    expect(html).toContain("native /swarm directly in T3 Code");
+    expect(html).toContain("Personal OAuth fan-out limit active");
+    expect(html).toContain("5h/weekly quota");
+    expect(html).toContain("cross-model /xswarm");
+    expect(html).toContain("native /swarm remains available directly in T3 Code");
     expect(html).toContain("Type /xswarm &lt;goal&gt;");
     expect(html).toContain("run native /swarm in Antigravity");
     expect(html).toContain("Launch agy CLI");
@@ -434,7 +626,7 @@ describe("SwarmBoardPanel", () => {
       </GTProvider>,
     );
 
-    expect(html).not.toContain("Personal Google OAuth isolation active");
+    expect(html).not.toContain("Personal OAuth fan-out limit active");
     expect(html).not.toContain("swarm-mode-switcher");
     expect(html).toContain("Cross-model audit");
     expect(html).toContain("Audit server routes and MCP tools");

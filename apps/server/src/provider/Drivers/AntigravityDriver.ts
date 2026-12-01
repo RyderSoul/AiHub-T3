@@ -73,6 +73,7 @@ import {
   retireAntigravityRuntimeTempDirs,
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   makeAntigravityAdapterV2,
@@ -161,6 +162,7 @@ export const AntigravityDriver: ProviderDriver<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
+    const driverScope = yield* Effect.scope;
     const selfInvocation = yield* resolveSelfInvocation();
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
@@ -690,13 +692,19 @@ export const AntigravityDriver: ProviderDriver<
             if (refused) {
               return undefined;
             }
-          } else if (executable.source === "path") {
-            const explicitUsageRefresh = yield* ExplicitUsageLimitsRefresh;
-            if (
-              rejectedExternalRuntime !== undefined ||
-              (!explicitUsageRefresh && completedExternalAttempt === 0)
-            ) {
+          } else {
+            if (rejectedExternalRuntime !== undefined) {
               return undefined;
+            }
+            const explicitUsageRefresh = yield* ExplicitUsageLimitsRefresh;
+            if (!explicitUsageRefresh) {
+              const [genericDemand, instanceDemand] = yield* Effect.all([
+                host.shouldRunBackgroundWork({ type: "provider-status" }),
+                host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
+              ]);
+              if (!genericDemand && !instanceDemand) {
+                return undefined;
+              }
             }
           }
           const limits = yield* probeAntigravityUsageLimits({
@@ -755,7 +763,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const defaultModel = currentCatalog.pipe(Effect.map((catalog) => catalog?.defaultChatModel));
-    const orchestrationAdapter = yield* makeAntigravityAdapterV2({
+    const baseOrchestrationAdapter = yield* makeAntigravityAdapterV2({
       instanceId,
       selfInvocation,
       makeRuntime,
@@ -786,6 +794,40 @@ export const AntigravityDriver: ProviderDriver<
           provider: DRIVER,
           threadId,
         }),
+    });
+    const wrapTurnCompletionEvents = (
+      events: ProviderAdapter.ProviderAdapterV2SessionRuntime["events"],
+    ) =>
+      events.pipe(
+        Stream.tap((event) =>
+          event.type === "turn.terminal"
+            ? provider.onTurnCompleted.pipe(
+                Effect.ignoreCause({ log: true }),
+                Effect.forkIn(driverScope),
+                Effect.asVoid,
+              )
+            : Effect.void,
+        ),
+      );
+    const orchestrationAdapter = ProviderAdapter.ProviderAdapterV2.of({
+      ...baseOrchestrationAdapter,
+      openSession: Effect.fn("AntigravityDriver.openSession")(function* (sessionInput) {
+        const session = yield* baseOrchestrationAdapter.openSession(sessionInput);
+        return {
+          ...session,
+          events: wrapTurnCompletionEvents(session.events),
+          ...(session.subscribeEvents === undefined
+            ? {}
+            : {
+                subscribeEvents: session.subscribeEvents.pipe(
+                  Effect.map((subscription) => ({
+                    ...subscription,
+                    events: wrapTurnCompletionEvents(subscription.events),
+                  })),
+                ),
+              }),
+        };
+      }),
     });
     const textGeneration = yield* makeAntigravityTextGeneration({
       profileDirectory,

@@ -49,7 +49,7 @@ export function buildSwarmCoordinatorPrompt(goal: string, swarmId?: string): str
     "",
     "Coordinate this task as a cross-model swarm:",
     "1. Call `orchestrator_capabilities` to inspect available providers, models, and any `riskNotice`.",
-    '2. Split the goal into independent workstreams and spawn isolated worktree workers with `swarm_spawn_worker` (`isolation: "worktree"`, targeting Codex, Claude, or API-key / Vertex / Enterprise Gemini while keeping personal `oauth-personal` accounts isolated).',
+    '2. Split the goal into independent workstreams and spawn isolated worktree workers with `swarm_spawn_worker` (`isolation: "worktree"`, targeting available providers such as Codex, Claude, or Antigravity).',
     '3. Post your plan and track progress/findings/blockers via `swarm_board_read` and `swarm_board_post` (load them via `tool_search` with query `"swarm"` if deferred).',
     "4. Review worker outputs, run verification checks, and deliver the final summary.",
   ].join("\n");

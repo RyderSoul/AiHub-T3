@@ -1214,6 +1214,27 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect(yield* Ref.get(invalidateCalls)).toBe(2);
     }),
   );
+
+  it.effect("skips checkUsageLimits on onTurnCompleted when runBackgroundWork is false", () =>
+    Effect.gen(function* () {
+      const checkCalls = yield* Ref.make(0);
+      const invalidateCalls = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        checkUsageLimits: Ref.update(checkCalls, (count) => count + 1).pipe(Effect.as(undefined)),
+        invalidateUsageCache: Ref.update(invalidateCalls, (count) => count + 1),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted(started);
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(checkCalls)).toBe(0);
+
+      yield* harness.provider.onTurnCompleted;
+      yield* Effect.yieldNow;
+
+      expect(yield* Ref.get(checkCalls)).toBe(0);
+      expect(yield* Ref.get(invalidateCalls)).toBe(0);
+    }),
+  );
 });
 
 it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
@@ -1311,6 +1332,63 @@ it.layer(makeLayerTest(true))("Antigravity periodic health checks", (it) => {
         yield* TestClock.adjust("5 minutes");
         expect((yield* publishedPeriodic)?.usageLimits).toEqual(periodicLimits);
         expect(yield* Ref.get(checkCalls)).toBeGreaterThanOrEqual(2);
+      }),
+  );
+
+  it.effect(
+    "triggers checkUsageLimits without invalidating cache on onTurnCompleted when runBackgroundWork is true",
+    () =>
+      Effect.gen(function* () {
+        const initialLimits: NonNullable<ServerProvider["usageLimits"]> = {
+          checkedAt: "2026-12-01T10:00:00.000Z",
+          windows: [
+            {
+              id: "gemini_5h",
+              kind: "session",
+              label: "Gemini · 5h",
+              usedPercent: 15,
+              windowDurationMins: 300,
+            },
+          ],
+        };
+        const postTurnLimits: NonNullable<ServerProvider["usageLimits"]> = {
+          checkedAt: "2026-12-01T10:06:00.000Z",
+          windows: [
+            {
+              id: "gemini_5h",
+              kind: "session",
+              label: "Gemini · 5h",
+              usedPercent: 42,
+              windowDurationMins: 300,
+            },
+          ],
+        };
+        const checkCalls = yield* Ref.make(0);
+        const invalidateCalls = yield* Ref.make(0);
+        const currentLimits = yield* Ref.make<ServerProvider["usageLimits"]>(initialLimits);
+        const harness = yield* makeHarness({
+          checkUsageLimits: Ref.update(checkCalls, (count) => count + 1).pipe(
+            Effect.andThen(Ref.get(currentLimits)),
+          ),
+          invalidateUsageCache: Ref.update(invalidateCalls, (count) => count + 1),
+        });
+
+        const publishedInitial = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 15,
+        );
+        yield* harness.initialize;
+        expect((yield* publishedInitial)?.usageLimits).toEqual(initialLimits);
+        expect(yield* Ref.get(checkCalls)).toBe(1);
+        expect(yield* Ref.get(invalidateCalls)).toBe(0);
+
+        yield* Ref.set(currentLimits, postTurnLimits);
+        const publishedAfterTurn = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 42,
+        );
+        yield* harness.provider.onTurnCompleted;
+        expect((yield* publishedAfterTurn)?.usageLimits).toEqual(postTurnLimits);
+        expect(yield* Ref.get(checkCalls)).toBe(2);
+        expect(yield* Ref.get(invalidateCalls)).toBe(0);
       }),
   );
 });

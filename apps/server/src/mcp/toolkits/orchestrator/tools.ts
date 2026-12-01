@@ -81,7 +81,7 @@ const OrchestratorMcpProviderCapabilityWithNotice = OrchestratorMcpProviderCapab
     riskNotice: Schema.optional(
       Schema.String.annotate({
         description:
-          "Account safety or concurrency advisory. Prefer providers without a risk notice for parallel multi-agent fan-out.",
+          "Quota or concurrency advisory. Prefer providers without a risk notice for parallel multi-agent fan-out.",
       }),
     ),
   }),
@@ -104,7 +104,7 @@ const OrchestratorMcpDelegateTaskResultWithWarning = OrchestratorMcpDelegateTask
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works. Avoid parallel fan-out on providers carrying a `riskNotice` (such as personal OAuth Antigravity).",
+    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works. Avoid parallel fan-out on providers carrying a `riskNotice`.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResultWithNotice,
   failure: OrchestratorMcpFailure,
@@ -118,7 +118,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`. Concurrent fan-out on `oauth-personal` Antigravity instances is rejected to protect account safety.",
+    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`. Providers with a `riskNotice` may enforce an optional concurrency cap.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResultWithWarning,
   failure: OrchestratorMcpFailure,

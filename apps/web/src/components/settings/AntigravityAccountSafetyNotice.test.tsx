@@ -8,7 +8,7 @@ initializeGT({ defaultLocale: "en", locales: ["en"] });
 
 function renderNotice(
   authMethod: Parameters<typeof AntigravityAccountSafetyNotice>[0]["authMethod"],
-  allowPersonalOAuthFanout = false,
+  allowPersonalOAuthFanout?: boolean,
 ) {
   return renderToStaticMarkup(
     <GTProvider locale="en" translations={{}}>
@@ -21,30 +21,33 @@ function renderNotice(
 }
 
 describe("AntigravityAccountSafetyNotice", () => {
-  it("highlights personal OAuth account safety guidance when authMethod is oauth-personal", () => {
+  it("renders a calm official-CLI info notice by default for oauth-personal", () => {
     const html = renderNotice("oauth-personal");
 
-    expect(html).toContain('data-variant="warning"');
-    expect(html).toContain("Personal Google account usage notice");
+    expect(html).toContain('data-variant="info"');
+    expect(html).not.toContain('data-variant="warning"');
+    expect(html).toContain("Official Antigravity OAuth session");
     expect(html).toContain("oauth-personal");
+    expect(html).toContain("<code>agy acp</code>");
     expect(html).toContain("<code>/swarm</code>");
+    expect(html).toContain("<code>delegate_task</code>");
     expect(html).toContain("<code>/xswarm</code>");
-    expect(html).toContain("T3 Code");
-    expect(html).toContain("Allow personal OAuth multi-agent fan-out");
-    expect(html).toContain("GEMINI_API_KEY");
-    expect(html).toContain("gemini-api-key");
-    expect(html).toContain("agent-platform");
-    expect(html).toContain("oauth-business");
-    expect(html).not.toContain("agy");
+    expect(html).toContain("third-party proxies");
+    expect(html).toContain("share/pool accounts");
+    expect(html).toContain("5h/weekly quota");
   });
 
-  it("renders a calm unlocked notice when allowPersonalOAuthFanout is enabled", () => {
-    const html = renderNotice("oauth-personal", true);
+  it("renders a calm local concurrency limit notice when allowPersonalOAuthFanout is turned off", () => {
+    const html = renderNotice("oauth-personal", false);
 
     expect(html).toContain('data-variant="info"');
-    expect(html).toContain("Personal OAuth multi-agent fan-out enabled");
-    expect(html).toContain("<code>/xswarm</code>");
+    expect(html).toContain("Local concurrency limit active");
+    expect(html).toContain("oauth-personal");
+    expect(html).toContain("5h/weekly quota");
+    expect(html).toContain("<code>/swarm</code>");
     expect(html).toContain("Allow personal OAuth multi-agent fan-out");
+    expect(html).toContain("<code>delegate_task</code>");
+    expect(html).toContain("<code>/xswarm</code>");
   });
 
   it.each(["gemini-api-key", "agent-platform", "oauth-business"] as const)(
@@ -55,10 +58,8 @@ describe("AntigravityAccountSafetyNotice", () => {
       expect(html).toContain('data-variant="info"');
       expect(html).toContain("Multi-agent delegation ready");
       expect(html).toContain(authMethod);
-      expect(html).toContain("oauth-personal");
+      expect(html).toContain("<code>delegate_task</code>");
       expect(html).toContain("<code>/xswarm</code>");
-      expect(html).toContain("<code>/swarm</code>");
-      expect(html).not.toContain("agy");
     },
   );
 });

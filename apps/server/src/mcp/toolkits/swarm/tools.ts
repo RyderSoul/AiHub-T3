@@ -103,7 +103,7 @@ const SwarmBoardPostTool = Tool.make("swarm_board_post", {
 
 const SwarmSpawnWorkerTool = Tool.make("swarm_spawn_worker", {
   description:
-    "Spawn an isolated cross-model `/xswarm` worker (`isolation: 'worktree'` by default) in its own checkout and register it on the swarm board. Rejects `oauth-personal` Antigravity instances to protect personal Google accounts; use Codex, Claude, or Gemini API key / Vertex AI / Enterprise instances.",
+    "Spawn an isolated cross-model `/xswarm` worker (`isolation: 'worktree'` by default) in its own checkout and register it on the swarm board. Supports Codex, Claude, and Antigravity (including `oauth-personal` unless capped by the user's quota-preservation setting).",
   parameters: SwarmSpawnWorkerInput,
   success: SwarmSpawnWorkerResult,
   failure: OrchestratorMcpFailure,
