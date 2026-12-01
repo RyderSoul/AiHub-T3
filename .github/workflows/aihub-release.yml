@@ -1,0 +1,69 @@
+name: AiHub-T3 macOS Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_version:
+        description: "Optional SemVer version (leave blank to auto-increment X.Y.(Z+1)-aihub.N)"
+        required: false
+        default: ""
+        type: string
+      arch:
+        description: "macOS architecture"
+        required: false
+        default: "arm64"
+        type: choice
+        options:
+          - arm64
+          - x64
+  push:
+    tags:
+      - "v*-aihub.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aihub-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-macos:
+    name: Build & Publish macOS (${{ inputs.arch || 'arm64' }})
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      # Avoid actions/checkout's submodule cleanup failing on orphaned gitlinks in .repos/.
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...
+
+      - name: Build and publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_BUILD_VERSION: ${{ inputs.build_version }}
+          INPUT_ARCH: ${{ inputs.arch || 'arm64' }}
+        run: |
+          set -euo pipefail
+          args=(--repo "${GITHUB_REPOSITORY}" --arch "${INPUT_ARCH}")
+          if [[ -n "${INPUT_BUILD_VERSION}" ]]; then
+            args+=(--build-version "${INPUT_BUILD_VERSION}")
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            args+=(--build-version "${GITHUB_REF_NAME#v}")
+          fi
+          node scripts/publish-aihub-release.ts "${args[@]}"
