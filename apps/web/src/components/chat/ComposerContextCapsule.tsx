@@ -28,6 +28,7 @@ export interface ComposerContextCapsuleProps {
   readonly compactDisabled?: boolean | undefined;
   readonly onCompactContext?: (() => void) | undefined;
   readonly popoverSide?: "top" | "bottom" | undefined;
+  readonly popoverAlign?: "start" | "center" | "end" | undefined;
 }
 
 function toneBarClass(tone: ComposerContextTone): string {
@@ -268,6 +269,7 @@ export function ComposerContextCapsule({
   compactDisabled = true,
   onCompactContext,
   popoverSide = "top",
+  popoverAlign = "end",
 }: ComposerContextCapsuleProps) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -328,7 +330,7 @@ export function ComposerContextCapsule({
           {summaryLabel}
         </span>
       </PopoverTrigger>
-      <PopoverPopup side={popoverSide} align="end" sideOffset={8} className="w-80">
+      <PopoverPopup side={popoverSide} align={popoverAlign} sideOffset={8} className="w-80">
         <ComposerContextCapsuleDetails
           state={state}
           compactAvailable={compactAvailable}

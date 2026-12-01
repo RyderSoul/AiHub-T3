@@ -323,7 +323,7 @@ describe("ComposerUsageLimitsCapsule", () => {
     expect(html).toContain("5% left");
   });
 
-  it("renders cleanly when popoverSide is set to bottom for top header placement", () => {
+  it("renders cleanly when popoverSide and popoverAlign are customized", () => {
     const html = renderWithGT(
       <ComposerUsageLimitsCapsule
         providerInstanceId={claudeInstanceId}
@@ -345,7 +345,8 @@ describe("ComposerUsageLimitsCapsule", () => {
         sources={[]}
         now={now}
         timestampFormat="24-hour"
-        popoverSide="bottom"
+        popoverSide="top"
+        popoverAlign="start"
       />,
     );
     expect(html).toContain("data-composer-usage-limits-capsule");

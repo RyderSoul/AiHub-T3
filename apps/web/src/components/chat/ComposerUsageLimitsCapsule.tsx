@@ -34,6 +34,7 @@ export interface ComposerUsageLimitsCapsuleProps {
   readonly onRefresh?: (() => void) | undefined;
   readonly onOpenUsage?: (() => void) | undefined;
   readonly popoverSide?: "top" | "bottom" | undefined;
+  readonly popoverAlign?: "start" | "center" | "end" | undefined;
 }
 
 function toneBarClass(tone: ComposerUsageLimitsTone): string {
@@ -246,6 +247,7 @@ export function ComposerUsageLimitsCapsule({
   onRefresh,
   onOpenUsage,
   popoverSide = "top",
+  popoverAlign = "end",
 }: ComposerUsageLimitsCapsuleProps) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -282,7 +284,7 @@ export function ComposerUsageLimitsCapsule({
         <QuotaProgressRing remainingPercent={state.primary.remainingPercent} tone={state.tone} />
         <span className={cn("tabular-nums", toneTextClass(state.tone))}>{summaryLabel}</span>
       </PopoverTrigger>
-      <PopoverPopup side={popoverSide} align="end" sideOffset={8} className="w-80">
+      <PopoverPopup side={popoverSide} align={popoverAlign} sideOffset={8} className="w-80">
         <ComposerUsageLimitsCapsuleDetails
           state={state}
           now={now}

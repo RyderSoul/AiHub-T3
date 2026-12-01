@@ -226,14 +226,15 @@ describe("ComposerContextCapsule", () => {
     expect(disabledHtml).toMatch(/disabled/);
   });
 
-  it("renders cleanly when popoverSide is set to bottom for top header placement", () => {
+  it("renders cleanly when popoverSide and popoverAlign are customized", () => {
     const html = renderWithGT(
       <ComposerContextCapsule
         contextWindow={snapshot()}
         liveTokenUsage={null}
         projection={null}
         reportsContextWindow
-        popoverSide="bottom"
+        popoverSide="top"
+        popoverAlign="start"
       />,
     );
     expect(html).toContain("data-composer-context-capsule");
