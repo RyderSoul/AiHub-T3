@@ -322,4 +322,33 @@ describe("ComposerUsageLimitsCapsule", () => {
     expect(html).toContain("Work plan");
     expect(html).toContain("5% left");
   });
+
+  it("renders cleanly when popoverSide is set to bottom for top header placement", () => {
+    const html = renderWithGT(
+      <ComposerUsageLimitsCapsule
+        providerInstanceId={claudeInstanceId}
+        model={null}
+        providers={[
+          makeProvider(
+            makeLimits([
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 11,
+                windowDurationMins: 300,
+                resetsAt: resetSameDay,
+              },
+            ]),
+          ),
+        ]}
+        sources={[]}
+        now={now}
+        timestampFormat="24-hour"
+        popoverSide="bottom"
+      />,
+    );
+    expect(html).toContain("data-composer-usage-limits-capsule");
+    expect(html).toContain("Quota 89%");
+  });
 });

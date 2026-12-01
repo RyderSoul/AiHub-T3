@@ -3849,6 +3849,38 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              trailingSlot={
+                <>
+                  {isServerThread && serverProjection ? (
+                    <ComposerContextCapsule
+                      contextWindow={activeContextWindow}
+                      liveTokenUsage={activeThreadLiveTokenUsage}
+                      projection={serverProjection}
+                      reportsContextWindow={Boolean(activeProviderStatus?.reportsContextWindow)}
+                      compactAvailable={manualCompactionProviderAvailable}
+                      compactDisabled={compactDisabled}
+                      onCompactContext={onComposerCompactContextStable}
+                      popoverSide="bottom"
+                    />
+                  ) : null}
+                  <ComposerUsageLimitsCapsule
+                    providerInstanceId={activeProviderInstanceId}
+                    model={activeUsageModel}
+                    providers={providerStatuses}
+                    sources={serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES}
+                    now={usageLimitsNow}
+                    timestampFormat={timestampFormat}
+                    refreshing={refreshingUsageLimits}
+                    onRefresh={
+                      canRefreshProviders && activeProviderInstanceId !== null
+                        ? onRefreshUsageLimitsStable
+                        : undefined
+                    }
+                    onOpenUsage={onOpenUsagePageStable}
+                    popoverSide="bottom"
+                  />
+                </>
+              }
             />
           </header>
         )}
@@ -4271,34 +4303,6 @@ export default function ChatView(props: ChatViewProps) {
                         </ComposerSurface.Host>
                         {!embedded ? (
                           <div className="pointer-events-auto flex items-center justify-end gap-1.5 px-2 pt-1 empty:hidden">
-                            {isServerThread && serverProjection ? (
-                              <ComposerContextCapsule
-                                contextWindow={activeContextWindow}
-                                liveTokenUsage={activeThreadLiveTokenUsage}
-                                projection={serverProjection}
-                                reportsContextWindow={Boolean(
-                                  activeProviderStatus?.reportsContextWindow,
-                                )}
-                                compactAvailable={manualCompactionProviderAvailable}
-                                compactDisabled={compactDisabled}
-                                onCompactContext={onComposerCompactContextStable}
-                              />
-                            ) : null}
-                            <ComposerUsageLimitsCapsule
-                              providerInstanceId={activeProviderInstanceId}
-                              model={activeUsageModel}
-                              providers={providerStatuses}
-                              sources={serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES}
-                              now={usageLimitsNow}
-                              timestampFormat={timestampFormat}
-                              refreshing={refreshingUsageLimits}
-                              onRefresh={
-                                canRefreshProviders && activeProviderInstanceId !== null
-                                  ? onRefreshUsageLimitsStable
-                                  : undefined
-                              }
-                              onOpenUsage={onOpenUsagePageStable}
-                            />
                             {isServerThread &&
                             serverProjection &&
                             settings.turnThroughputEnabled ? (

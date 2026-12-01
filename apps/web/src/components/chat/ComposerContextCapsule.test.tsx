@@ -225,4 +225,18 @@ describe("ComposerContextCapsule", () => {
     );
     expect(disabledHtml).toMatch(/disabled/);
   });
+
+  it("renders cleanly when popoverSide is set to bottom for top header placement", () => {
+    const html = renderWithGT(
+      <ComposerContextCapsule
+        contextWindow={snapshot()}
+        liveTokenUsage={null}
+        projection={null}
+        reportsContextWindow
+        popoverSide="bottom"
+      />,
+    );
+    expect(html).toContain("data-composer-context-capsule");
+    expect(html).toContain("19k / 1m · 2%");
+  });
 });
