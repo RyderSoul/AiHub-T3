@@ -13,6 +13,7 @@ import {
 export {
   MIN_THROUGHPUT_MODEL_MS,
   TURN_TOOL_ITEM_TYPES,
+  computeTurnModelDuration,
   evaluateThroughputTurn,
   type ThroughputTurnCandidate,
   type TurnModelDuration,

@@ -12,7 +12,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { selectTurnThroughput, throughputReading } from "./turnThroughput";
 
 /** Local one-second clock only; no polling requests or updates to the chat timeline. */
-function useVisibleTurnClock(ticking: boolean) {
+export function useVisibleTurnClock(ticking: boolean) {
   const [now, setNow] = useState(() => Date.now());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the elapsed-time clock running only while the document is visible and the turn is active.
   useEffect(() => {

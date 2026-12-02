@@ -131,6 +131,10 @@ it("opens details popover from compact trigger pill", async () => {
   await expect.element(trigger).toHaveTextContent("10.0 tok/s");
   await trigger.click();
   await expect
-    .element(page.getByText("Includes thinking, tool calls, and network waits."))
+    .element(
+      page.getByText(
+        "Includes thinking, tool calls, and network waits. Main task only. Usage reports may be delayed.",
+      ),
+    )
     .toBeVisible();
 });

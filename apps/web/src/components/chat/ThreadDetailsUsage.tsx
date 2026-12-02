@@ -193,6 +193,13 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   const m = useMessages();
   const locale = useLocale();
   const usedTokens = formatContextWindowTokens(usage.usedTokens);
+  const cacheHitPercent =
+    usage.inputTokens != null &&
+    usage.inputTokens > 0 &&
+    usage.cachedInputTokens != null &&
+    usage.cachedInputTokens > 0
+      ? Math.round(Math.min(1, usage.cachedInputTokens / usage.inputTokens) * 100)
+      : null;
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -229,6 +236,18 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
                     used: usage.usedTokens.toLocaleString(locale),
                     max: maxTokens.toLocaleString(locale),
                   })}
+                </span>
+              ) : null}
+              {usage.remainingTokens !== null ? (
+                <span className="text-muted-foreground">
+                  {gt("{remaining} left", {
+                    remaining: formatContextWindowTokens(usage.remainingTokens),
+                  })}
+                </span>
+              ) : null}
+              {cacheHitPercent !== null ? (
+                <span className="text-muted-foreground">
+                  {gt("Cache hit {percent}%", { percent: cacheHitPercent })}
                 </span>
               ) : null}
               {threshold !== null && threshold > 0 ? (

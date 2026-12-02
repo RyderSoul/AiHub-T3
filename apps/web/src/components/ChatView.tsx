@@ -4286,6 +4286,7 @@ export default function ChatView(props: ChatViewProps) {
                                   reportsContextWindow={Boolean(
                                     activeProviderStatus?.reportsContextWindow,
                                   )}
+                                  disconnected={Boolean(activeEnvironmentUnavailable)}
                                   compactAvailable={manualCompactionProviderAvailable}
                                   compactDisabled={compactDisabled}
                                   onCompactContext={onComposerCompactContextStable}

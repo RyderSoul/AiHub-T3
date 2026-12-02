@@ -1,29 +1,46 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
-import { useGT, useLocale, useMessages } from "gt-react";
+import type {
+  OrchestrationV2ProviderTurnTokenUsage,
+  OrchestrationV2RunStatus,
+} from "@t3tools/contracts";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
 import { memo, useState } from "react";
 
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import {
   type ComposerContextCapsuleState,
+  type ComposerContextProjection,
   type ComposerContextTone,
+  formatCompactTokenCount,
+  formatSessionCost,
   selectComposerContextCapsule,
 } from "./ComposerContextCapsule.logic";
+import { useVisibleTurnClock } from "./TurnThroughputStatus";
 
 const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
+const ACTIVE_RUN_STATUS_LABELS: Readonly<Partial<Record<OrchestrationV2RunStatus, string>>> = {
+  preparing: msg("Preparing"),
+  starting: msg("Connecting"),
+  queued: msg("Queued"),
+  waiting: msg("Waiting"),
+};
+const IN_PROGRESS_STATUS_LABEL = msg("In progress");
+
 export interface ComposerContextCapsuleProps {
   readonly contextWindow: ContextWindowSnapshot | null;
   readonly liveTokenUsage: OrchestrationV2ProviderTurnTokenUsage | null;
-  readonly projection: Pick<ThreadStructure, "thread" | "providerTurns"> | null;
+  readonly projection: ComposerContextProjection | null;
   readonly reportsContextWindow: boolean;
+  readonly disconnected?: boolean | undefined;
   readonly compactAvailable?: boolean | undefined;
   readonly compactDisabled?: boolean | undefined;
   readonly onCompactContext?: (() => void) | undefined;
@@ -89,12 +106,16 @@ function ContextProgressRing({
 
 export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsuleDetails({
   state,
+  disconnected = false,
+  now,
   compactAvailable = false,
   compactDisabled = true,
   onCompactContext,
   onRequestClose,
 }: {
   readonly state: ComposerContextCapsuleState;
+  readonly disconnected?: boolean | undefined;
+  readonly now?: number | undefined;
   readonly compactAvailable?: boolean | undefined;
   readonly compactDisabled?: boolean | undefined;
   readonly onCompactContext?: (() => void) | undefined;
@@ -103,6 +124,10 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
+  const localNow = useVisibleTurnClock(
+    now === undefined && state.session?.current != null && !disconnected,
+  );
+  const effectiveNow = now ?? localNow;
 
   const headerValue =
     state.kind === "idle"
@@ -116,6 +141,40 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
         ? `max(${state.rawPercentage}%, 4px)`
         : "0%"
       : "0%";
+
+  const promptCacheExpiresAtMs =
+    state.kind === "active" && state.promptCacheExpiresAt !== null
+      ? Date.parse(state.promptCacheExpiresAt)
+      : Number.NaN;
+  const promptCacheRemainingMs = Number.isFinite(promptCacheExpiresAtMs)
+    ? promptCacheExpiresAtMs - effectiveNow
+    : Number.NaN;
+
+  const session = state.session;
+  const showSessionOverview = session !== null && (session.runCount > 0 || session.timedTurns > 0);
+  const showSessionTokens = session !== null && session.usageReported;
+  const activeStatusLabel =
+    session?.current != null
+      ? disconnected
+        ? gt("Disconnected")
+        : m(ACTIVE_RUN_STATUS_LABELS[session.current.status] ?? IN_PROGRESS_STATUS_LABEL)
+      : null;
+  const displayRounds =
+    session !== null
+      ? session.current !== null
+        ? session.completedRounds + 1
+        : session.completedRounds
+      : 0;
+  const costText =
+    state.kind === "active" && state.cost !== null ? formatSessionCost(state.cost, locale) : null;
+  const hasSessionBreakdown =
+    session !== null &&
+    (session.inputTokens !== null ||
+      session.outputTokens !== null ||
+      (session.cacheCreationTokens !== null && session.cacheCreationTokens > 0) ||
+      (session.reasoningTokens !== null && session.reasoningTokens > 0) ||
+      (session.otherTokens !== null && session.otherTokens > 0) ||
+      costText !== null);
 
   return (
     <section
@@ -182,13 +241,228 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
                 {formatContextWindowCompactionMessage(state.autoCompactThreshold, m, locale)}
               </p>
             ) : null}
+            {promptCacheRemainingMs > 0 ? (
+              <p className="text-2xs text-muted-foreground/90 tabular-nums">
+                {gt("Prompt cache expires in {duration}", {
+                  duration: formatDuration(promptCacheRemainingMs, m),
+                })}
+              </p>
+            ) : null}
           </div>
         )}
       </div>
 
+      {showSessionOverview ? (
+        <div className="space-y-2 border-t border-border/60 pt-2.5" data-composer-session-overview>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-foreground/85">{gt("Session overview")}</span>
+            {activeStatusLabel !== null ? (
+              <Badge size="sm" variant={disconnected ? "warning" : "info"}>
+                <span className="tabular-nums">{activeStatusLabel}</span>
+              </Badge>
+            ) : session.totalDurationMs > 0 ? (
+              <span className="text-2xs tabular-nums text-muted-foreground">
+                {formatDuration(session.totalDurationMs, m)}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
+              <div className="text-2xs text-muted-foreground">{gt("Rounds & steps")}</div>
+              <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
+                {gt("{count, plural, one {{count} round} other {{count} rounds}}", {
+                  count: displayRounds,
+                })}
+              </div>
+              <div className="text-2xs text-muted-foreground tabular-nums">
+                {gt("{count, plural, one {{count} step} other {{count} steps}}", {
+                  count: session.steps,
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
+              <div className="text-2xs text-muted-foreground">{gt("Average rate")}</div>
+              <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
+                {session.outputRate !== null
+                  ? gt("{rate} tok/s", { rate: session.outputRate.toFixed(1) })
+                  : gt("Not reported")}
+              </div>
+              {session.firstResponseMs !== null ? (
+                <div className="text-2xs text-muted-foreground tabular-nums">
+                  {gt("First reply {duration}", {
+                    duration: formatDuration(session.firstResponseMs, m),
+                  })}
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          {session.current !== null ? (
+            <div className="flex items-center justify-between gap-2 text-2xs tabular-nums">
+              <span>
+                {gt("Round {round} · {steps, plural, one {{steps} step} other {{steps} steps}}", {
+                  round: session.current.roundNumber,
+                  steps: session.current.steps,
+                })}
+              </span>
+              <span className="text-foreground/85">
+                {disconnected
+                  ? gt("Disconnected")
+                  : gt("Elapsed {duration}", {
+                      duration: formatDuration(
+                        Math.max(0, effectiveNow - session.current.startMs),
+                        m,
+                      ),
+                    })}
+              </span>
+            </div>
+          ) : null}
+
+          {session.modelTimePercent !== null && session.toolTimePercent !== null ? (
+            <div className="space-y-1">
+              <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted-foreground/20">
+                {session.modelTimePercent > 0 ? (
+                  <div
+                    className="h-full bg-foreground/75"
+                    style={{ width: `${session.modelTimePercent}%` }}
+                  />
+                ) : null}
+                {session.toolTimePercent > 0 ? (
+                  <div
+                    className="h-full bg-info"
+                    style={{ width: `${session.toolTimePercent}%` }}
+                  />
+                ) : null}
+              </div>
+              <div className="flex items-center justify-between gap-2 text-2xs tabular-nums">
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    className="inline-block size-1.5 shrink-0 rounded-full bg-foreground/75"
+                    aria-hidden
+                  />
+                  <span>
+                    {gt("Model {percent}% · {duration}", {
+                      percent: session.modelTimePercent,
+                      duration: formatDuration(session.modelMs, m),
+                    })}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <span
+                    className="inline-block size-1.5 shrink-0 rounded-full bg-info"
+                    aria-hidden
+                  />
+                  <span>
+                    {gt("Tools {percent}% · {duration}", {
+                      percent: session.toolTimePercent,
+                      duration: formatDuration(session.toolMs, m),
+                    })}
+                  </span>
+                </span>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {showSessionTokens ? (
+        <div className="space-y-2 border-t border-border/60 pt-2.5" data-composer-session-tokens>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-foreground/85">{gt("Session tokens & cache")}</span>
+            {session.cacheHitPercent !== null ? (
+              <Badge size="sm" variant={session.cacheHitPercent >= 50 ? "success" : "secondary"}>
+                <span className="tabular-nums">
+                  {gt("Hit {percent}%", { percent: session.cacheHitPercent })}
+                </span>
+              </Badge>
+            ) : null}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
+              <div className="text-2xs text-muted-foreground">{gt("Total tokens")}</div>
+              <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
+                {session.totalTokens !== null
+                  ? formatCompactTokenCount(session.totalTokens)
+                  : gt("Not reported")}
+              </div>
+            </div>
+
+            <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
+              <div className="text-2xs text-muted-foreground">{gt("Cache read")}</div>
+              <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
+                {session.cachedInputTokens !== null
+                  ? formatCompactTokenCount(session.cachedInputTokens)
+                  : gt("Not reported")}
+              </div>
+            </div>
+          </div>
+
+          {hasSessionBreakdown ? (
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-2xs tabular-nums">
+              {session.inputTokens !== null ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span>{gt("Input", { $context: "input tokens" })}</span>
+                  <span className="font-medium text-foreground">
+                    {formatCompactTokenCount(session.inputTokens)}
+                  </span>
+                </div>
+              ) : null}
+              {session.outputTokens !== null ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span>{gt("Output")}</span>
+                  <span className="font-medium text-foreground">
+                    {formatCompactTokenCount(session.outputTokens)}
+                  </span>
+                </div>
+              ) : null}
+              {session.cacheCreationTokens !== null && session.cacheCreationTokens > 0 ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span>{gt("Cache write")}</span>
+                  <span className="font-medium text-foreground">
+                    {formatCompactTokenCount(session.cacheCreationTokens)}
+                  </span>
+                </div>
+              ) : null}
+              {session.reasoningTokens !== null && session.reasoningTokens > 0 ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span>{gt("Reasoning")}</span>
+                  <span className="font-medium text-foreground">
+                    {formatCompactTokenCount(session.reasoningTokens)}
+                  </span>
+                </div>
+              ) : null}
+              {session.otherTokens !== null && session.otherTokens > 0 ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span>{gt("Subagents & other")}</span>
+                  <span className="font-medium text-foreground">
+                    {formatCompactTokenCount(session.otherTokens)}
+                  </span>
+                </div>
+              ) : null}
+              {costText !== null ? (
+                <div className="flex items-center justify-between gap-2">
+                  <span>{gt("Cost")}</span>
+                  <span className="font-medium text-foreground">{costText}</span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {state.kind === "active" && state.breakdown !== null ? (
         <div className="space-y-1.5 border-t border-border/60 pt-2.5">
-          <div className="font-medium text-foreground/85">{gt("Latest turn tokens")}</div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium text-foreground/85">{gt("Latest turn tokens")}</span>
+            {state.breakdown.cacheHitPercent !== null && state.breakdown.cacheHitPercent > 0 ? (
+              <span className="text-2xs tabular-nums text-muted-foreground">
+                {gt("Cache {percent}%", { percent: state.breakdown.cacheHitPercent })}
+              </span>
+            ) : null}
+          </div>
           <dl
             className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular-nums"
             data-composer-context-breakdown
@@ -234,6 +508,14 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
                 </dd>
               </>
             ) : null}
+            {state.breakdown.models.length > 0 ? (
+              <>
+                <dt>{gt("Model")}</dt>
+                <dd className="min-w-0 text-right break-words text-foreground">
+                  {state.breakdown.models.join(", ")}
+                </dd>
+              </>
+            ) : null}
           </dl>
         </div>
       ) : null}
@@ -265,6 +547,7 @@ export function ComposerContextCapsule({
   liveTokenUsage,
   projection,
   reportsContextWindow,
+  disconnected = false,
   compactAvailable = false,
   compactDisabled = true,
   onCompactContext,
@@ -280,6 +563,8 @@ export function ComposerContextCapsule({
     projection,
     reportsContextWindow,
   });
+  const shouldTick = open && state?.session?.current != null && !disconnected;
+  const liveNow = useVisibleTurnClock(shouldTick);
   if (state === null) return null;
 
   const summaryLabel =
@@ -329,10 +614,20 @@ export function ComposerContextCapsule({
         >
           {summaryLabel}
         </span>
+        {state.kind === "active" &&
+        state.triggerCacheHitPercent !== null &&
+        state.triggerCacheHitPercent > 0 ? (
+          <span className="hidden text-muted-foreground/85 tabular-nums sm:inline">
+            {"· "}
+            {gt("Cache {percent}%", { percent: state.triggerCacheHitPercent })}
+          </span>
+        ) : null}
       </PopoverTrigger>
-      <PopoverPopup side={popoverSide} align={popoverAlign} sideOffset={8} className="w-80">
+      <PopoverPopup side={popoverSide} align={popoverAlign} sideOffset={8} width="lg">
         <ComposerContextCapsuleDetails
           state={state}
+          disconnected={disconnected}
+          now={shouldTick ? liveNow : undefined}
           compactAvailable={compactAvailable}
           compactDisabled={compactDisabled}
           onCompactContext={onCompactContext}
