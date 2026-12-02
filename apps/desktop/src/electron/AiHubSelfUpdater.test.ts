@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Tests hit a local mock HTTP server and test macOS ditto swapping.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
@@ -575,6 +576,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
             },
             currentPid: deadChild.pid,
             openCommand: [fakeOpenPath],
+            macSignIdentity: null,
             errors: TEST_ERROR_FACTORIES,
           });
 
@@ -678,6 +680,7 @@ exit 0
             exitApp: () => undefined,
             currentPid: deadChild.pid,
             openCommand: [fakeOpenPath],
+            macSignIdentity: null,
             errors: TEST_ERROR_FACTORIES,
           });
 
@@ -690,6 +693,106 @@ exit 0
             NodeFSP.readFile(NodePath.join(targetApp, "Contents", "Info.plist"), "utf-8"),
           );
           assert.include(restoredPlist, "0.1.13");
+        }),
+      ),
+    );
+
+    it.live("includes local certificate re-signing in the swap script unless disabled", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tempDir = yield* acquireTempDir("aihub-swap-sign-");
+          const appsDir = NodePath.join(tempDir, "Applications");
+          const buildDir = NodePath.join(tempDir, "build");
+          const updatesDir = NodePath.join(tempDir, "updates");
+          yield* Effect.promise(() => NodeFSP.mkdir(appsDir, { recursive: true }));
+          yield* Effect.promise(() => NodeFSP.mkdir(buildDir, { recursive: true }));
+
+          const targetApp = yield* Effect.promise(() =>
+            createFakeAppBundle(appsDir, "AiHub-T3.app", "0.1.13"),
+          );
+          const v2App = yield* Effect.promise(() =>
+            createFakeAppBundle(buildDir, "AiHub-T3.app", "0.1.14-aihub.1"),
+          );
+          const zipPath = NodePath.join(buildDir, "AiHub-T3-0.1.14-aihub.1-arm64.zip");
+          const dittoRes = NodeChildProcess.spawnSync("ditto", [
+            "-ck",
+            "--keepParent",
+            v2App,
+            zipPath,
+          ]);
+          assert.equal(dittoRes.status, 0, dittoRes.stderr?.toString());
+
+          const baseUrl = yield* acquireHttpServer((req, res) => {
+            if (req.url === "/latest-mac.yml") {
+              res.end("version: 0.1.14-aihub.1\npath: AiHub-T3-0.1.14-aihub.1-arm64.zip\n");
+              return;
+            }
+            if (req.url === "/AiHub-T3-0.1.14-aihub.1-arm64.zip") {
+              NodeFSP.readFile(zipPath).then(
+                (buf) => res.end(buf),
+                () => {
+                  res.statusCode = 500;
+                  res.end();
+                },
+              );
+              return;
+            }
+            res.statusCode = 404;
+            res.end();
+          });
+
+          let defaultScriptContent = "";
+          const defaultUpdater = makeAiHubSelfUpdater({
+            currentVersion: "0.1.13",
+            platform: "darwin",
+            processArch: "arm64",
+            runningUnderArm64Translation: false,
+            execPath: NodePath.join(targetApp, "Contents", "MacOS", "AiHub-T3"),
+            appUpdateYmlPath: NodePath.join(tempDir, "unused.yml"),
+            updatesDir,
+            fetch: globalThis.fetch,
+            extractZip: runDittoExtract,
+            spawnHelper: (scriptPath) => {
+              defaultScriptContent = NodeFS.readFileSync(scriptPath, "utf8");
+            },
+            exitApp: () => undefined,
+            errors: TEST_ERROR_FACTORIES,
+          });
+
+          yield* defaultUpdater.setFeedURL({ provider: "generic", url: baseUrl });
+          yield* defaultUpdater.checkForUpdates;
+          yield* defaultUpdater.downloadUpdate;
+          yield* defaultUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+
+          assert.include(defaultScriptContent, "SIGN_IDENTITY='AiHub-T3 Local Signer'");
+          assert.include(defaultScriptContent, "security find-identity -v -p codesigning");
+          assert.include(defaultScriptContent, 'codesign --force --deep --sign "$SIGN_IDENTITY"');
+
+          let disabledScriptContent = "";
+          const disabledUpdater = makeAiHubSelfUpdater({
+            currentVersion: "0.1.13",
+            platform: "darwin",
+            processArch: "arm64",
+            runningUnderArm64Translation: false,
+            execPath: NodePath.join(targetApp, "Contents", "MacOS", "AiHub-T3"),
+            appUpdateYmlPath: NodePath.join(tempDir, "unused.yml"),
+            updatesDir,
+            fetch: globalThis.fetch,
+            extractZip: runDittoExtract,
+            spawnHelper: (scriptPath) => {
+              disabledScriptContent = NodeFS.readFileSync(scriptPath, "utf8");
+            },
+            exitApp: () => undefined,
+            macSignIdentity: null,
+            errors: TEST_ERROR_FACTORIES,
+          });
+
+          yield* disabledUpdater.setFeedURL({ provider: "generic", url: baseUrl });
+          yield* disabledUpdater.checkForUpdates;
+          yield* disabledUpdater.downloadUpdate;
+          yield* disabledUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+
+          assert.include(disabledScriptContent, "SIGN_IDENTITY=''");
         }),
       ),
     );

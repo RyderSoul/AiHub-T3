@@ -116,7 +116,10 @@ export interface AiHubSelfUpdaterDeps {
   readonly errors: AiHubUpdaterErrorFactories;
   readonly currentPid?: number;
   readonly openCommand?: ReadonlyArray<string>;
+  readonly macSignIdentity?: string | null;
 }
+
+const DEFAULT_MAC_LOCAL_SIGN_IDENTITY = "AiHub-T3 Local Signer";
 
 function unquoteYamlScalar(raw: string): string {
   const trimmed = raw.trim();
@@ -317,6 +320,7 @@ function buildMacSwapHelperScript(input: {
   readonly backupAppPath: string;
   readonly stagingRoot: string;
   readonly openCommand?: ReadonlyArray<string>;
+  readonly signIdentity?: string | null;
 }): string {
   const launchCmd = (
     input.openCommand && input.openCommand.length > 0 ? input.openCommand : ["open", "-n"]
@@ -332,6 +336,7 @@ function buildMacSwapHelperScript(input: {
     `TARGET_APP=${shellQuote(input.targetAppPath)}`,
     `BACKUP_APP=${shellQuote(input.backupAppPath)}`,
     `STAGING_ROOT=${shellQuote(input.stagingRoot)}`,
+    `SIGN_IDENTITY=${shellQuote(input.signIdentity ?? "")}`,
     "",
     "i=0",
     'while [ "$i" -lt 300 ]; do',
@@ -344,6 +349,13 @@ function buildMacSwapHelperScript(input: {
     "",
     'if kill -0 "$OLD_PID" 2>/dev/null; then',
     "  exit 1",
+    "fi",
+    "",
+    'xattr -dr com.apple.quarantine "$STAGED_APP" 2>/dev/null || true',
+    'if [ -n "$SIGN_IDENTITY" ] && security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\\"$SIGN_IDENTITY\\""; then',
+    '  if ! codesign --force --deep --sign "$SIGN_IDENTITY" "$STAGED_APP" 2>/dev/null; then',
+    '    codesign --force --deep --sign - "$STAGED_APP" 2>/dev/null || true',
+    "  fi",
     "fi",
     "",
     'rm -rf "$BACKUP_APP"',
@@ -778,6 +790,10 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
         targetAppPath,
         backupAppPath,
         stagingRoot,
+        signIdentity:
+          deps.macSignIdentity === undefined
+            ? DEFAULT_MAC_LOCAL_SIGN_IDENTITY
+            : deps.macSignIdentity,
         ...(deps.openCommand !== undefined ? { openCommand: deps.openCommand } : {}),
       });
       await NodeFSP.writeFile(scriptPath, scriptContent, { encoding: "utf-8", mode: 0o755 });

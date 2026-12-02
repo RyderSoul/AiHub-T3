@@ -12,6 +12,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
@@ -43,6 +44,19 @@ class UpgradeLocalAppError extends Schema.TaggedError<UpgradeLocalAppError>()(
 const isUpgradeLocalAppError = Schema.is(UpgradeLocalAppError);
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
+const DEFAULT_MAC_LOCAL_SIGN_IDENTITY = "AiHub-T3 Local Signer";
+
+function resolveMacSignIdentity(explicitIdentity: Option.Option<string>): string {
+  if (Option.isSome(explicitIdentity)) {
+    const trimmed = explicitIdentity.value.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  const res = runCommand("security", ["find-identity", "-v", "-p", "codesigning"]);
+  if (res.status === 0 && res.stdout.includes(`"${DEFAULT_MAC_LOCAL_SIGN_IDENTITY}"`)) {
+    return DEFAULT_MAC_LOCAL_SIGN_IDENTITY;
+  }
+  return "-";
+}
 
 function toUpgradeError(detail: string, cause?: unknown): UpgradeLocalAppError {
   if (isUpgradeLocalAppError(cause)) return cause;
@@ -170,6 +184,7 @@ function formatAppUpdateYml(repoSlug: string): Effect.Effect<string, UpgradeLoca
 const runUpgrade = Effect.fn("upgradeLocalApp.runUpgrade")(function* (input: {
   readonly app: string;
   readonly repo: string;
+  readonly signIdentity: Option.Option<string>;
   readonly skipBuild: boolean;
   readonly noRelaunch: boolean;
   readonly dryRun: boolean;
@@ -203,12 +218,14 @@ const runUpgrade = Effect.fn("upgradeLocalApp.runUpgrade")(function* (input: {
     catch: (cause) => toUpgradeError("Failed to inspect app.asar.unpacked", cause),
   });
   const appUpdateYml = yield* formatAppUpdateYml(input.repo);
+  const signIdentity = resolveMacSignIdentity(input.signIdentity);
   const vpBin = NodePath.join(REPO_ROOT, "node_modules/.bin/vp");
 
   if (input.dryRun) {
     yield* Console.log("[upgrade:local] dry-run");
     yield* Console.log(`  app:          ${appPath} (${bundleId})`);
     yield* Console.log(`  repo feed:    ${input.repo}`);
+    yield* Console.log(`  signIdentity: ${signIdentity}`);
     yield* Console.log(
       `  build:        ${input.skipBuild ? "skipped (--skip-build)" : `${vpBin} run build:desktop`}`,
     );
@@ -321,8 +338,12 @@ const runUpgrade = Effect.fn("upgradeLocalApp.runUpgrade")(function* (input: {
       catch: (cause) => toUpgradeError("Failed to replace app.asar bundle", cause),
     });
 
-    yield* Console.log("[upgrade:local] Applying ad-hoc signature and clearing quarantine...");
-    yield* runCommandOrFail("codesign", ["--force", "--deep", "--sign", "-", appPath]);
+    yield* Console.log(
+      signIdentity === "-"
+        ? "[upgrade:local] Applying ad-hoc signature and clearing quarantine..."
+        : `[upgrade:local] Signing with "${signIdentity}" and clearing quarantine...`,
+    );
+    yield* runCommandOrFail("codesign", ["--force", "--deep", "--sign", signIdentity, appPath]);
     runCommand("xattr", ["-dr", "com.apple.quarantine", appPath]);
 
     if (!input.noRelaunch) {
@@ -349,6 +370,12 @@ const upgradeLocalCommand = Command.make(
     repo: Flag.String("repo").pipe(
       Flag.withDescription("GitHub repository (<owner>/<repo>) written to app-update.yml."),
       Flag.withDefault("RyderSoul/AiHub-T3"),
+    ),
+    signIdentity: Flag.String("sign-identity").pipe(
+      Flag.withDescription(
+        "macOS codesign identity (auto-detects local AiHub-T3 signer, falls back to ad-hoc '-').",
+      ),
+      Flag.optional,
     ),
     skipBuild: Flag.Boolean("skip-build").pipe(
       Flag.withDescription("Reuse existing dist-electron and server dist outputs."),
