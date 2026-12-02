@@ -4278,21 +4278,6 @@ export default function ChatView(props: ChatViewProps) {
                               data-composer-status-leading
                               className="flex min-w-0 items-center gap-1.5 empty:hidden"
                             >
-                              {isServerThread && serverProjection ? (
-                                <ComposerContextCapsule
-                                  contextWindow={activeContextWindow}
-                                  liveTokenUsage={activeThreadLiveTokenUsage}
-                                  projection={serverProjection}
-                                  reportsContextWindow={Boolean(
-                                    activeProviderStatus?.reportsContextWindow,
-                                  )}
-                                  disconnected={Boolean(activeEnvironmentUnavailable)}
-                                  compactAvailable={manualCompactionProviderAvailable}
-                                  compactDisabled={compactDisabled}
-                                  onCompactContext={onComposerCompactContextStable}
-                                  popoverAlign="start"
-                                />
-                              ) : null}
                               <ComposerUsageLimitsCapsule
                                 providerInstanceId={activeProviderInstanceId}
                                 model={activeUsageModel}
@@ -4311,6 +4296,21 @@ export default function ChatView(props: ChatViewProps) {
                                 onOpenUsage={onOpenUsagePageStable}
                                 popoverAlign="start"
                               />
+                              {isServerThread && serverProjection ? (
+                                <ComposerContextCapsule
+                                  contextWindow={activeContextWindow}
+                                  liveTokenUsage={activeThreadLiveTokenUsage}
+                                  projection={serverProjection}
+                                  reportsContextWindow={Boolean(
+                                    activeProviderStatus?.reportsContextWindow,
+                                  )}
+                                  disconnected={Boolean(activeEnvironmentUnavailable)}
+                                  compactAvailable={manualCompactionProviderAvailable}
+                                  compactDisabled={compactDisabled}
+                                  onCompactContext={onComposerCompactContextStable}
+                                  popoverAlign="start"
+                                />
+                              ) : null}
                             </div>
                             {isServerThread &&
                             serverProjection &&
