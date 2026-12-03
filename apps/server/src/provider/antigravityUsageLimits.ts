@@ -10,8 +10,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -23,6 +25,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import {
+  antigravityQuotaFallbackEnvironment,
   antigravityUsageEnvironment,
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
@@ -34,6 +37,21 @@ const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
 const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
+const MAX_QUOTA_OUTPUT_BYTES = 256 * 1024;
+const AUTH_PROMPT_PATTERN =
+  /Authentication required|Please visit the URL to log in|please sign in|no signed-in account/i;
+
+class UnauthenticatedQuotaProbeError extends Schema.TaggedError<UnauthenticatedQuotaProbeError>()(
+  "UnauthenticatedQuotaProbeError",
+  {},
+) {}
+
+const isUnauthenticatedQuotaProbeError = Schema.is(UnauthenticatedQuotaProbeError);
+
+const CachedAuthState = Schema.Struct({
+  methodId: Schema.optional(Schema.String),
+});
+const decodeCachedAuthState = Schema.decodeUnknownOption(Schema.fromJsonString(CachedAuthState));
 
 const UsageBucket = Schema.Struct({
   id: Schema.String,
@@ -67,12 +85,28 @@ const WINDOWS: Record<
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
 };
 
-/** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
+function decodeUsagePayload(stdout: string) {
+  const trimmed = stdout.trim();
+  if (!trimmed) return Option.none();
+  const direct = decodeUsageOutput(trimmed);
+  if (Option.isSome(direct)) return direct;
+  const lines = stdout.split(/\r?\n/u);
+  for (let index = lines.length - 1; index >= 0; index -= 1) {
+    const line = lines[index]!.trim();
+    if (line.startsWith("{") && line.endsWith("}")) {
+      const candidate = decodeUsageOutput(line);
+      if (Option.isSome(candidate)) return candidate;
+    }
+  }
+  return Option.none();
+}
+
+/** Maps `agy usage --json` and `-p "/quota" --output-format json` output; groups are metered apart. */
 function antigravityUsageOutputToLimits(
   stdout: string,
   checkedAt: string,
 ): ServerProviderUsageLimits {
-  const decoded = decodeUsageOutput(stdout.trim());
+  const decoded = decodeUsagePayload(stdout);
   if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
     return makeUnavailableUsageLimits({
       checkedAt,
@@ -111,6 +145,39 @@ function antigravityUsageOutputToLimits(
       });
 }
 
+const collectQuotaStream = <E>(
+  stream: Stream.Stream<Uint8Array, E>,
+): Effect.Effect<string, E | UnauthenticatedQuotaProbeError> =>
+  Effect.suspend(() => {
+    const decoder = new TextDecoder();
+    let bytes = 0;
+    let truncated = false;
+    let text = "";
+    return stream.pipe(
+      Stream.runForEach((chunk) => {
+        if (truncated) return Effect.void;
+        const remainingBytes = MAX_QUOTA_OUTPUT_BYTES - bytes;
+        if (remainingBytes <= 0) {
+          truncated = true;
+          return Effect.void;
+        }
+        const nextChunk =
+          chunk.byteLength > remainingBytes ? chunk.subarray(0, remainingBytes) : chunk;
+        bytes += nextChunk.byteLength;
+        if (chunk.byteLength > remainingBytes) truncated = true;
+        text += decoder.decode(nextChunk, { stream: true });
+        if (AUTH_PROMPT_PATTERN.test(text)) {
+          return Effect.fail(new UnauthenticatedQuotaProbeError());
+        }
+        return Effect.void;
+      }),
+      Effect.map(() => {
+        text += decoder.decode();
+        return text;
+      }),
+    );
+  });
+
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
   readonly authMethod: AntigravitySettings["authMethod"];
@@ -129,7 +196,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     yield* HostProcess.Platform,
     input.environment,
   );
-  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const acpDir = path.join(input.profileDirectory, "antigravity-acp");
+  const tokenPath = path.join(acpDir, "antigravity-oauth-token");
+  const authStatePath = path.join(acpDir, "cache", "acp-auth-state.json");
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
     usageHome,
@@ -138,13 +207,84 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-oauth-token",
   );
 
+  const hasCachedOAuthSignIn = fs.readFileString(authStatePath).pipe(
+    Effect.map((raw) => {
+      const decoded = decodeCachedAuthState(raw);
+      return (
+        Option.isSome(decoded) &&
+        (decoded.value.methodId === "oauth-personal" || decoded.value.methodId === "oauth-business")
+      );
+    }),
+    Effect.orElseSucceed(() => false),
+  );
+
+  const probeLegacyQuota = (executablePath: string, hasTokenFile: boolean, checkedAt: string) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-quota-" });
+        const child = yield* spawner.spawn(
+          ChildProcess.make(executablePath, ["-p", "/quota", "--output-format", "json"], {
+            cwd,
+            env: antigravityQuotaFallbackEnvironment(input.environment, {
+              profileDirectory: path.resolve(input.profileDirectory),
+              caBundlePath,
+              useFileStorage: hasTokenFile,
+            }),
+            extendEnv: false,
+            shell: false,
+            stdin: "ignore",
+          }),
+        );
+        return yield* Effect.all(
+          [collectQuotaStream(child.stdout), collectQuotaStream(child.stderr), child.exitCode],
+          { concurrency: "unbounded" },
+        );
+      }),
+    ).pipe(
+      Effect.result,
+      Effect.map((result) => {
+        if (Result.isFailure(result)) {
+          return isUnauthenticatedQuotaProbeError(result.failure)
+            ? makeUnavailableUsageLimits({
+                checkedAt,
+                reason: "unsupported",
+                message: SIGN_IN_MESSAGE,
+              })
+            : makeUnavailableUsageLimits({
+                checkedAt,
+                reason: "unsupported",
+                message: UPDATE_MESSAGE,
+              });
+        }
+        const [stdout, stderr, exitCode] = result.success;
+        if (AUTH_PROMPT_PATTERN.test(stdout) || AUTH_PROMPT_PATTERN.test(stderr)) {
+          return makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message: SIGN_IN_MESSAGE,
+          });
+        }
+        if (Number(exitCode) === 0) {
+          const parsed = antigravityUsageOutputToLimits(stdout, checkedAt);
+          if (!parsed.unavailable) return parsed;
+        }
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: UPDATE_MESSAGE,
+        });
+      }),
+    );
+
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     // API-key and Agent Platform sign-ins have no account quota.
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    if (!(yield* fs.exists(tokenPath))) {
+    const hasTokenFile = yield* fs.exists(tokenPath);
+    const hasKeyringSignIn = !hasTokenFile && (yield* hasCachedOAuthSignIn);
+    if (!hasTokenFile && !hasKeyringSignIn) {
       yield* fs.remove(usageTokenPath, { force: true });
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -157,20 +297,25 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       executable.version !== null &&
       compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
     ) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: UPDATE_MESSAGE,
-      });
+      return yield* probeLegacyQuota(executable.executablePath, hasTokenFile, checkedAt);
     }
-    // Copy each time so the read follows the instance's current sign-in, not an older account.
-    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(tokenPath, usageTokenPath);
-    yield* fs.chmod(usageTokenPath, 0o600);
+    if (hasTokenFile) {
+      // Copy each time so the read follows the instance's current sign-in, not an older account.
+      yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+      yield* fs.copyFile(tokenPath, usageTokenPath);
+      yield* fs.chmod(usageTokenPath, 0o600);
+    } else {
+      yield* fs.remove(usageTokenPath, { force: true });
+      yield* fs.makeDirectory(usageHome, { recursive: true, mode: 0o700 });
+    }
     const child = yield* spawner.spawn(
       ChildProcess.make(executable.executablePath, ["usage", "--json"], {
         cwd: usageHome,
-        env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
+        env: antigravityUsageEnvironment(
+          input.environment,
+          hasTokenFile ? usageHome : undefined,
+          caBundlePath,
+        ),
         extendEnv: false,
         shell: false,
         stdin: "ignore",
@@ -194,11 +339,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     // A PATH or custom executable has no known version until it rejects the subcommand.
     if (/unexpected argument "usage"/.test(stderr.text)) {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: UPDATE_MESSAGE,
-      });
+      return yield* probeLegacyQuota(executable.executablePath, hasTokenFile, checkedAt);
     }
     return yield* Effect.logWarning("Antigravity usage read failed.", {
       exitCode: Number(exitCode),

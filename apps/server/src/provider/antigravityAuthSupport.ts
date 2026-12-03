@@ -276,10 +276,10 @@ export const resolveAntigravityCaBundle = Effect.fn("resolveAntigravityCaBundle"
   return undefined;
 });
 
-/** `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so it runs with a private home. */
+/** `agy usage` ignores GEMINI_HOME and reads its sign-in under `$HOME/.gemini`, so file-backed profiles run with a private home. */
 export function antigravityUsageEnvironment(
   baseEnv: NodeJS.ProcessEnv,
-  home: string,
+  home: string | undefined,
   caBundlePath: string | undefined,
 ) {
   const environment: NodeJS.ProcessEnv = {};
@@ -293,12 +293,48 @@ export function antigravityUsageEnvironment(
     baseEnv.SSL_CERT_DIR === undefined
       ? { SSL_CERT_FILE: caBundlePath }
       : {}),
-    HOME: home,
-    USERPROFILE: home,
-    // Keeps the CLI on the copied token file instead of the keyring entry every profile shares.
-    SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+    ...(home !== undefined
+      ? {
+          HOME: home,
+          USERPROFILE: home,
+          // Keeps the CLI on the copied token file instead of the keyring entry every profile shares.
+          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+          AGY_ACP_FORCE_FILE_STORAGE: "1",
+        }
+      : {}),
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+  };
+}
+
+/** Environment for older runtimes (< 1.5.22) that report quota through `-p "/quota" --output-format json`. */
+export function antigravityQuotaFallbackEnvironment(
+  baseEnv: NodeJS.ProcessEnv,
+  input: {
+    readonly profileDirectory: string;
+    readonly caBundlePath: string | undefined;
+    readonly useFileStorage: boolean;
+  },
+) {
+  const environment: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (!removedEnvironmentKeys.has(key.toUpperCase())) environment[key] = value;
+  }
+  return {
+    ...environment,
+    ...(input.caBundlePath !== undefined &&
+    baseEnv.SSL_CERT_FILE === undefined &&
+    baseEnv.SSL_CERT_DIR === undefined
+      ? { SSL_CERT_FILE: input.caBundlePath }
+      : {}),
+    ...(input.useFileStorage
+      ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
+      : {}),
+    GEMINI_HOME: input.profileDirectory,
+    JETSKI_APP_DATA_DIR: "antigravity-acp",
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    PYTHONUNBUFFERED: "1",
+    ELECTRON_RUN_AS_NODE: "1",
   };
 }
 

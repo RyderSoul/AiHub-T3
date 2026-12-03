@@ -57,13 +57,22 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
-  readonly signedIn?: boolean;
+  readonly signedIn?: boolean | "keyring";
+  readonly environment?: NodeJS.ProcessEnv;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
   const profileDirectory = path.join(root, "profile");
-  if (input.signedIn !== false) {
+  if (input.signedIn === "keyring") {
+    yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp", "cache"), {
+      recursive: true,
+    });
+    yield* fs.writeFileString(
+      path.join(profileDirectory, "antigravity-acp", "cache", "acp-auth-state.json"),
+      JSON.stringify({ methodId: "oauth-personal" }),
+    );
+  } else if (input.signedIn !== false) {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
     yield* fs.writeFileString(
       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
@@ -76,7 +85,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
-    environment: { PATH: "/usr/bin:/bin" },
+    environment: input.environment ?? { PATH: "/usr/bin:/bin" },
     executable: Effect.succeed({
       executablePath,
       version: input.version === undefined ? "1.5.22" : input.version,
@@ -172,6 +181,69 @@ describe("Antigravity usage limits", () => {
           reason: "unsupported",
           message: "Sign in with Google to see Antigravity limits.",
         });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "falls back to `-p /quota` for runtimes older than 1.5.22 with OS-keyring sign-in",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const limits = yield* probeWith({
+            version: "1.5.20",
+            signedIn: "keyring",
+            environment: { PATH: "/usr/bin:/bin", HOME: "/Users/host-home" },
+            script: [
+              `[ "$1 $2 $3 $4" = "-p /quota --output-format json" ] || exit 9`,
+              `[ "$HOME" = "/Users/host-home" ] || exit 8`,
+              `[ -z "$SSH_CONNECTION" ] || exit 7`,
+              `[ "$JETSKI_APP_DATA_DIR" = "antigravity-acp" ] || exit 6`,
+              `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            ].join("\n"),
+          });
+          expect(limits.unavailable).toBeUndefined();
+          expect(limits.windows.map((window) => window.id)).toEqual([
+            "3p-5h",
+            "gemini-5h",
+            "gemini-weekly",
+          ]);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "uses host HOME without SSH_CONNECTION for `agy usage` when signed in via OS keyring",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const limits = yield* probeWith({
+            version: "1.5.22",
+            signedIn: "keyring",
+            environment: { PATH: "/usr/bin:/bin", HOME: "/Users/host-home" },
+            script: [
+              `[ "$1 $2" = "usage --json" ] || exit 9`,
+              `[ "$HOME" = "/Users/host-home" ] || exit 8`,
+              `[ -z "$SSH_CONNECTION" ] || exit 7`,
+              `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            ].join("\n"),
+          });
+          expect(limits.unavailable).toBeUndefined();
+          expect(limits.windows.length).toBe(3);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("falls back to `-p /quota` when an unversioned runtime rejects `usage`", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          version: null,
+          script: [
+            `if [ "$1" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`,
+            `[ "$1 $2 $3 $4" = "-p /quota --output-format json" ] || exit 9`,
+            `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          ].join("\n"),
+        });
+        expect(limits.unavailable).toBeUndefined();
+        expect(limits.windows.length).toBe(3);
       }).pipe(Effect.scoped),
     );
   });
