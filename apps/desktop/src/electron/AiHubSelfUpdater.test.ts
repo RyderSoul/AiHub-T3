@@ -13,10 +13,12 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 
 import {
+  installDebPackage,
   makeAiHubSelfUpdater,
   parseGitHubReleasesAtom,
   parseSimpleUpdateYaml,
   pickLatestGitHubRelease,
+  readLinuxPackageType,
   resolveMacAppBundlePath,
   runDittoExtract,
   type GitHubReleaseRecord,
@@ -1078,3 +1080,313 @@ exit 0
     );
   },
 );
+
+describe("AiHubSelfUpdater Linux support", () => {
+  it("picks Linux AppImage and .deb assets by architecture from GitHub releases", () => {
+    const releases: ReadonlyArray<GitHubReleaseRecord> = [
+      {
+        tag_name: "v0.1.14-aihub.8",
+        name: "AiHub-T3 v0.1.14-aihub.8",
+        assets: [
+          {
+            name: "AiHub-T3-0.1.14-aihub.8-arm64.zip",
+            browser_download_url: "https://example.invalid/mac-arm64.zip",
+          },
+          {
+            name: "AiHub-T3-x86_64.AppImage",
+            browser_download_url: "https://example.invalid/AiHub-T3-x86_64.AppImage",
+          },
+          {
+            name: "AiHub-T3-arm64.AppImage",
+            browser_download_url: "https://example.invalid/AiHub-T3-arm64.AppImage",
+          },
+          {
+            name: "AiHub-T3-0.1.14-aihub.8-amd64.deb",
+            browser_download_url: "https://example.invalid/AiHub-T3-0.1.14-aihub.8-amd64.deb",
+          },
+          {
+            name: "AiHub-T3-0.1.14-aihub.8-arm64.deb",
+            browser_download_url: "https://example.invalid/AiHub-T3-0.1.14-aihub.8-arm64.deb",
+          },
+          {
+            name: "latest-linux.yml",
+            browser_download_url: "https://example.invalid/latest-linux.yml",
+          },
+          {
+            name: "latest-linux-arm64.yml",
+            browser_download_url: "https://example.invalid/latest-linux-arm64.yml",
+          },
+          {
+            name: "SHA256SUMS",
+            browser_download_url: "https://example.invalid/SHA256SUMS",
+          },
+        ],
+      },
+    ];
+
+    const appImageX64 = pickLatestGitHubRelease(releases, {
+      currentVersion: "0.1.14-aihub.7",
+      channel: "latest",
+      allowPrerelease: false,
+      allowDowngrade: false,
+      targetArch: "x64",
+      platform: "linux",
+      linuxPackageType: "appimage",
+    });
+    assert.equal(appImageX64?.assets.asset.name, "AiHub-T3-x86_64.AppImage");
+    assert.equal(appImageX64?.assets.feedYamlAsset?.name, "latest-linux.yml");
+
+    const appImageArm64 = pickLatestGitHubRelease(releases, {
+      currentVersion: "0.1.14-aihub.7",
+      channel: "latest",
+      allowPrerelease: false,
+      allowDowngrade: false,
+      targetArch: "arm64",
+      platform: "linux",
+      linuxPackageType: "appimage",
+    });
+    assert.equal(appImageArm64?.assets.asset.name, "AiHub-T3-arm64.AppImage");
+    assert.equal(appImageArm64?.assets.feedYamlAsset?.name, "latest-linux-arm64.yml");
+
+    const debX64 = pickLatestGitHubRelease(releases, {
+      currentVersion: "0.1.14-aihub.7",
+      channel: "latest",
+      allowPrerelease: false,
+      allowDowngrade: false,
+      targetArch: "x64",
+      platform: "linux",
+      linuxPackageType: "deb",
+    });
+    assert.equal(debX64?.assets.asset.name, "AiHub-T3-0.1.14-aihub.8-amd64.deb");
+    assert.equal(debX64?.assets.feedYamlAsset?.name, "latest-linux.yml");
+
+    const debArm64 = pickLatestGitHubRelease(releases, {
+      currentVersion: "0.1.14-aihub.7",
+      channel: "latest",
+      allowPrerelease: false,
+      allowDowngrade: false,
+      targetArch: "arm64",
+      platform: "linux",
+      linuxPackageType: "deb",
+    });
+    assert.equal(debArm64?.assets.asset.name, "AiHub-T3-0.1.14-aihub.8-arm64.deb");
+    assert.equal(debArm64?.assets.feedYamlAsset?.name, "latest-linux-arm64.yml");
+  });
+
+  it.effect("detects Linux package type from package-type marker or APPIMAGE", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tempDir = yield* acquireTempDir("aihub-linux-pkgtype-");
+        const debMarker = NodePath.join(tempDir, "package-type");
+        assert.isNull(readLinuxPackageType(debMarker, null));
+        assert.equal(readLinuxPackageType(debMarker, "/opt/AiHub-T3.AppImage"), "appimage");
+        yield* Effect.promise(() => NodeFSP.writeFile(debMarker, "deb\n", "utf8"));
+        assert.equal(readLinuxPackageType(debMarker, null), "deb");
+      }),
+    ),
+  );
+
+  it.effect(
+    "downloads, verifies, swaps, and relaunches a Linux AppImage from latest-linux.yml",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tempDir = yield* acquireTempDir("aihub-linux-appimage-");
+          const appsDir = NodePath.join(tempDir, "apps");
+          const updatesDir = NodePath.join(tempDir, "pending-updates");
+          const targetAppImage = NodePath.join(appsDir, "AiHub-T3-x86_64.AppImage");
+          const launchMarker = NodePath.join(tempDir, "relaunched.txt");
+          yield* Effect.promise(() => NodeFSP.mkdir(appsDir, { recursive: true }));
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(targetAppImage, "#!/bin/sh\necho old\n", { mode: 0o755 }),
+          );
+
+          const newAppImageContent = `#!/bin/sh\nprintf 'v2:%s' "$APPIMAGE_SILENT_INSTALL" > '${launchMarker}'\n`;
+          const appImageBuf = Buffer.from(newAppImageContent, "utf8");
+          const appImageSha512 = NodeCrypto.createHash("sha512")
+            .update(appImageBuf)
+            .digest("base64");
+          const debSha512 = NodeCrypto.createHash("sha512")
+            .update("fake-deb-payload")
+            .digest("base64");
+
+          const baseUrl = yield* acquireHttpServer((req, res) => {
+            if (req.url === "/latest-linux.yml") {
+              res.end(
+                [
+                  "version: 0.1.14-aihub.8",
+                  "files:",
+                  "  - url: AiHub-T3-x86_64.AppImage",
+                  `    sha512: ${appImageSha512}`,
+                  "  - url: AiHub-T3-0.1.14-aihub.8-amd64.deb",
+                  `    sha512: ${debSha512}`,
+                  "path: AiHub-T3-x86_64.AppImage",
+                  `sha512: ${appImageSha512}`,
+                  "",
+                ].join("\n"),
+              );
+              return;
+            }
+            if (req.url === "/AiHub-T3-x86_64.AppImage") {
+              res.setHeader("content-length", String(appImageBuf.byteLength));
+              res.end(appImageBuf);
+              return;
+            }
+            res.statusCode = 404;
+            res.end();
+          });
+
+          const deadChild = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]);
+          assert.isNumber(deadChild.pid);
+          const helperScripts: Array<string> = [];
+          let exitedCode: number | null = null;
+
+          const updater = makeAiHubSelfUpdater({
+            currentVersion: "0.1.14-aihub.7",
+            platform: "linux",
+            processArch: "x64",
+            runningUnderArm64Translation: false,
+            execPath: "/tmp/.mount_AiHub/t3code",
+            appUpdateYmlPath: NodePath.join(tempDir, "unused.yml"),
+            updatesDir,
+            appImagePath: targetAppImage,
+            linuxPackageType: "appimage",
+            currentPid: deadChild.pid,
+            fetch: globalThis.fetch,
+            extractZip: async () => undefined,
+            spawnHelper: (scriptPath) => {
+              helperScripts.push(scriptPath);
+            },
+            exitApp: (code) => {
+              exitedCode = code;
+            },
+            errors: TEST_ERROR_FACTORIES,
+          });
+
+          yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
+          yield* updater.checkForUpdates;
+          yield* updater.downloadUpdate;
+          yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+
+          assert.equal(exitedCode, 0);
+          assert.equal(helperScripts.length, 1);
+
+          const scriptContent = yield* Effect.promise(() =>
+            NodeFSP.readFile(helperScripts[0]!, "utf8"),
+          );
+          assert.include(scriptContent, "export APPIMAGE_SILENT_INSTALL=1");
+          assert.include(scriptContent, "/proc/self/fd");
+
+          const helperRes = NodeChildProcess.spawnSync("/bin/sh", [helperScripts[0]!], {
+            encoding: "utf8",
+          });
+          assert.equal(helperRes.status, 0, helperRes.stderr);
+
+          const installedBody = yield* Effect.promise(() =>
+            NodeFSP.readFile(targetAppImage, "utf8"),
+          );
+          assert.equal(installedBody, newAppImageContent);
+          assert.equal(yield* Effect.promise(() => NodeFSP.readFile(launchMarker, "utf8")), "v2:1");
+          assert.isFalse(NodeFS.existsSync(`${targetAppImage}.bak`));
+        }),
+      ),
+  );
+
+  it.effect(
+    "downloads, verifies, and installs a Linux .deb package using its own sha512 and relaunches",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tempDir = yield* acquireTempDir("aihub-linux-deb-");
+          const updatesDir = NodePath.join(tempDir, "pending-updates");
+          const fakeBinDir = NodePath.join(tempDir, "bin");
+          const dpkgLog = NodePath.join(tempDir, "dpkg-args.txt");
+          yield* Effect.promise(() => NodeFSP.mkdir(fakeBinDir, { recursive: true }));
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(fakeBinDir, "pkexec"),
+              '#!/bin/sh\n[ "$1" = "--disable-internal-agent" ] && shift\nexec "$@"\n',
+              { mode: 0o755 },
+            ),
+          );
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(fakeBinDir, "dpkg"),
+              `#!/bin/sh\nprintf '%s' "$*" > '${dpkgLog}'\n`,
+              { mode: 0o755 },
+            ),
+          );
+
+          const debBytes = Buffer.from("fake-deb-v8-arm64", "utf8");
+          const debSha512 = NodeCrypto.createHash("sha512").update(debBytes).digest("base64");
+          const appImageSha512 = NodeCrypto.createHash("sha512")
+            .update("different-appimage-bytes")
+            .digest("base64");
+
+          const baseUrl = yield* acquireHttpServer((req, res) => {
+            if (req.url === "/latest-linux-arm64.yml") {
+              res.end(
+                [
+                  "version: 0.1.14-aihub.8",
+                  "files:",
+                  "  - url: AiHub-T3-arm64.AppImage",
+                  `    sha512: ${appImageSha512}`,
+                  "  - url: AiHub-T3-0.1.14-aihub.8-arm64.deb",
+                  `    sha512: ${debSha512}`,
+                  "path: AiHub-T3-arm64.AppImage",
+                  `sha512: ${appImageSha512}`,
+                  "",
+                ].join("\n"),
+              );
+              return;
+            }
+            if (req.url === "/AiHub-T3-0.1.14-aihub.8-arm64.deb") {
+              res.setHeader("content-length", String(debBytes.byteLength));
+              res.end(debBytes);
+              return;
+            }
+            res.statusCode = 404;
+            res.end();
+          });
+
+          let relaunched = 0;
+          let exitedCode: number | null = null;
+          const updater = makeAiHubSelfUpdater({
+            currentVersion: "0.1.14-aihub.7",
+            platform: "linux",
+            processArch: "arm64",
+            runningUnderArm64Translation: false,
+            execPath: "/opt/AiHub-T3/t3code",
+            appUpdateYmlPath: NodePath.join(tempDir, "unused.yml"),
+            updatesDir,
+            linuxPackageType: "deb",
+            fetch: globalThis.fetch,
+            extractZip: async () => undefined,
+            spawnHelper: () => undefined,
+            installDeb: (debPath) =>
+              installDebPackage(debPath, { pathEnv: fakeBinDir, isRoot: false }),
+            relaunchApp: () => {
+              relaunched += 1;
+            },
+            exitApp: (code) => {
+              exitedCode = code;
+            },
+            errors: TEST_ERROR_FACTORIES,
+          });
+
+          yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
+          yield* updater.checkForUpdates;
+          yield* updater.downloadUpdate;
+          yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+
+          assert.equal(relaunched, 1);
+          assert.equal(exitedCode, 0);
+          const recorded = yield* Effect.promise(() => NodeFSP.readFile(dpkgLog, "utf8"));
+          assert.equal(
+            recorded,
+            `-i ${NodePath.join(updatesDir, "0.1.14-aihub.8", "AiHub-T3-0.1.14-aihub.8-arm64.deb")}`,
+          );
+        }),
+      ),
+  );
+});

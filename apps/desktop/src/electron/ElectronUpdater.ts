@@ -12,7 +12,9 @@ import * as Electron from "electron";
 import type { autoUpdater } from "electron-updater";
 
 import {
+  installDebPackage,
   makeAiHubSelfUpdater,
+  readLinuxPackageType,
   runDittoExtract,
   spawnDetachedShellScript,
 } from "./AiHubSelfUpdater.ts";
@@ -97,6 +99,12 @@ export const layer = Layer.effect(
     const platform = yield* HostProcess.Platform;
     const processArch = yield* HostProcess.Architecture;
     const execPath = yield* HostProcess.ExecutablePath;
+    const env = yield* HostProcess.Environment;
+    const appImagePath = env.APPIMAGE?.trim() || null;
+    const linuxPackageType =
+      platform === "linux"
+        ? readLinuxPackageType(NodePath.join(process.resourcesPath, "package-type"), appImagePath)
+        : null;
     return makeAiHubSelfUpdater({
       currentVersion: Electron.app.getVersion(),
       platform,
@@ -108,10 +116,16 @@ export const layer = Layer.effect(
       execPath,
       appUpdateYmlPath: NodePath.join(process.resourcesPath, "app-update.yml"),
       updatesDir: NodePath.join(Electron.app.getPath("userData"), "pending-updates"),
-      // Use Electron's Chromium network stack so macOS system proxy/PAC and root certs are respected.
+      appImagePath,
+      linuxPackageType,
+      // Use Electron's Chromium network stack so system proxy/PAC and root certs are respected.
       fetch: (input, init) => Electron.net.fetch(input, init),
       extractZip: runDittoExtract,
       spawnHelper: spawnDetachedShellScript,
+      installDeb: installDebPackage,
+      relaunchApp: () => {
+        Electron.app.relaunch();
+      },
       exitApp: (code) => {
         Electron.app.exit(code);
       },

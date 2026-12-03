@@ -1,4 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Intercepts the spawn electron-updater requires natively.
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Tests Linux AppImage fd cleanup during relaunch.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -6,45 +9,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { autoUpdater } from "electron-updater";
-import type * as NodeChildProcess from "node:child_process";
-import * as NodeModule from "node:module";
-import { vi } from "vite-plus/test";
 
-// electron-updater requires Electron natively, outside vi.mock's reach, and builds its
-// autoUpdater singleton as soon as it is imported.
-vi.hoisted(() => {
-  const NodeModule = process.getBuiltinModule("node:module");
-  const NodeEvents = process.getBuiltinModule("node:events");
-  const require = NodeModule.createRequire(import.meta.url);
-  const electronPath = NodeModule.createRequire(require.resolve("electron-updater")).resolve(
-    "electron",
-  );
-  const electronModule = new NodeModule.Module(electronPath);
-  electronModule.filename = electronPath;
-  electronModule.loaded = true;
-  electronModule.exports = {
-    app: {
-      getVersion: () => "1.0.0",
-      getName: () => "T3 Code",
-      isPackaged: true,
-      quit: () => undefined,
-      once: () => undefined,
-    },
-    autoUpdater: new NodeEvents.EventEmitter(),
-  };
-  require.cache[electronPath] = electronModule;
-});
-
-import * as ElectronUpdater from "./ElectronUpdater.ts";
-
-const childProcess = NodeModule.createRequire(import.meta.url)("node:child_process") as {
-  spawn: (
-    command: string,
-    args: ReadonlyArray<string>,
-    options: NodeChildProcess.SpawnOptions,
-  ) => NodeChildProcess.ChildProcess;
-};
+import { makeAiHubSelfUpdater } from "./AiHubSelfUpdater.ts";
+import {
+  ElectronUpdaterCheckForUpdatesError,
+  ElectronUpdaterDownloadUpdateError,
+  ElectronUpdaterQuitAndInstallError,
+} from "./ElectronUpdater.ts";
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
   "ElectronUpdater AppImage install",
@@ -54,56 +25,110 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-appimage-install-" });
-        const appImagePath = path.join(dir, "T3-Code.AppImage");
-        const stagedPath = path.join(dir, "T3-Code-1.0.1.AppImage");
+        const appImagePath = path.join(dir, "AiHub-T3-x86_64.AppImage");
         const fdReportPath = path.join(dir, "relaunched-fds.txt");
         yield* fileSystem.writeFileString(appImagePath, "old AppImage");
-        yield* fileSystem.writeFileString(
-          stagedPath,
+
+        const nextAppImageBytes = Buffer.from(
           `#!/bin/sh\nls /proc/self/fd > '${fdReportPath}'\n`,
+          "utf8",
         );
-        yield* fileSystem.chmod(stagedPath, 0o755);
+        const sha512 = NodeCrypto.createHash("sha512").update(nextAppImageBytes).digest("base64");
+        const arch = HostProcess.Architecture.defaultValue() === "arm64" ? "arm64" : "x64";
+        const feedFile = arch === "arm64" ? "/latest-linux-arm64.yml" : "/latest-linux.yml";
+        const assetFile = arch === "arm64" ? "AiHub-T3-arm64.AppImage" : "AiHub-T3-x86_64.AppImage";
 
-        yield* Effect.acquireRelease(
-          Effect.sync(() => vi.stubEnv("APPIMAGE", appImagePath)),
-          () => Effect.sync(() => vi.unstubAllEnvs()),
-        );
+        const baseUrl = yield* Effect.acquireRelease(
+          Effect.promise(async () => {
+            const server = NodeHttp.createServer((req, res) => {
+              if (req.url === feedFile) {
+                res.end(
+                  [
+                    "version: 1.0.1",
+                    "files:",
+                    `  - url: ${assetFile}`,
+                    `    sha512: ${sha512}`,
+                    `path: ${assetFile}`,
+                    `sha512: ${sha512}`,
+                    "",
+                  ].join("\n"),
+                );
+                return;
+              }
+              if (req.url === `/${assetFile}`) {
+                res.end(nextAppImageBytes);
+                return;
+              }
+              res.statusCode = 404;
+              res.end();
+            });
+            await new Promise<void>((resolve, reject) => {
+              server.once("error", reject);
+              server.listen(0, "127.0.0.1", () => resolve());
+            });
+            const address = server.address();
+            if (address === null || typeof address === "string") {
+              server.close();
+              throw new Error("Expected numeric listening port.");
+            }
+            return { server, url: `http://127.0.0.1:${address.port}` };
+          }),
+          ({ server }) =>
+            Effect.promise(
+              () =>
+                new Promise<void>((resolve) => {
+                  server.close(() => resolve());
+                }),
+            ),
+        ).pipe(Effect.map(({ url }) => url));
 
-        autoUpdater.logger = null;
-        Object.assign(autoUpdater, {
-          downloadedUpdateHelper: {
-            file: stagedPath,
-            downloadedFileInfo: { isAdminRightsRequired: false },
+        // Electron's main process holds the AppImage runtime's keepalive pipe and some
+        // Chromium files without O_CLOEXEC. Simulate fd 7 opened that way before running swap.sh.
+        const relaunched = yield* Deferred.make<void>();
+        const deadChild = NodeChildProcess.spawnSync(process.execPath, ["-e", ""]);
+        assert.isNumber(deadChild.pid);
+
+        const updater = makeAiHubSelfUpdater({
+          currentVersion: "1.0.0",
+          platform: "linux",
+          processArch: arch,
+          runningUnderArm64Translation: false,
+          execPath: "/tmp/.mount_AiHub/t3code",
+          appUpdateYmlPath: path.join(dir, "unused.yml"),
+          updatesDir: path.join(dir, "pending-updates"),
+          appImagePath,
+          linuxPackageType: "appimage",
+          currentPid: deadChild.pid,
+          fetch: globalThis.fetch,
+          extractZip: async () => undefined,
+          spawnHelper: (scriptPath) => {
+            const child = NodeChildProcess.spawn(
+              "bash",
+              ["-c", 'exec 7</dev/null; exec /bin/sh "$1"', "leaky-parent", scriptPath],
+              { stdio: "ignore" },
+            );
+            child.once("exit", () => Deferred.doneUnsafe(relaunched, Effect.void));
+          },
+          exitApp: () => undefined,
+          errors: {
+            makeCheckError: (channel, cause) =>
+              new ElectronUpdaterCheckForUpdatesError({ channel, cause }),
+            makeDownloadError: (channel, cause) =>
+              new ElectronUpdaterDownloadUpdateError({ channel, cause }),
+            makeQuitError: ({ channel, isSilent, isForceRunAfter, cause }) =>
+              new ElectronUpdaterQuitAndInstallError({
+                channel,
+                isSilent,
+                isForceRunAfter,
+                cause,
+              }),
           },
         });
 
-        // Electron's main process holds the AppImage runtime's keepalive pipe and some
-        // Chromium files without O_CLOEXEC. Node cannot hold such a descriptor, so the
-        // relaunch runs with fd 7 opened that way to stand in for them.
-        const relaunched = yield* Deferred.make<void>();
-        const realSpawn = childProcess.spawn;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            childProcess.spawn = (command, args, options) => {
-              const child = realSpawn(
-                "bash",
-                ["-c", 'exec 7</dev/null; exec "$@"', "leaky-parent", command, ...args],
-                options,
-              );
-              child.once("exit", () => Deferred.doneUnsafe(relaunched, Effect.void));
-              return child;
-            };
-            NodeModule.syncBuiltinESMExports();
-          }),
-          () =>
-            Effect.sync(() => {
-              childProcess.spawn = realSpawn;
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-
-        const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
-        yield* electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+        yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
+        yield* updater.checkForUpdates;
+        yield* updater.downloadUpdate;
+        yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
         yield* Deferred.await(relaunched);
 
         const descriptors = (yield* fileSystem.readFileString(fdReportPath)).trim().split("\n");
@@ -112,7 +137,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           "7",
           `relaunched AppImage inherited the updating process's fd 7 (open fds: ${descriptors.join(" ")})`,
         );
-      }).pipe(Effect.provide([ElectronUpdater.layer, NodeServices.layer])),
+      }).pipe(Effect.provide(NodeServices.layer)),
     );
   },
 );

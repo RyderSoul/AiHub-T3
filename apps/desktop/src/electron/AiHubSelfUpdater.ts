@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Self-updater spawns the detached macOS swap helper and streams release archives.
+// @effect-diagnostics nodeBuiltinImport:off -- Self-updater spawns detached macOS/Linux swap helpers and streams release archives.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -20,6 +20,8 @@ import type {
   ElectronUpdaterFeedUrl,
   ElectronUpdaterQuitAndInstallError,
 } from "./ElectronUpdater.ts";
+
+export type LinuxUpdatePackageType = "appimage" | "deb";
 
 export interface ParsedUpdateYamlFile {
   readonly url?: string;
@@ -55,6 +57,7 @@ export interface GitHubReleaseRecord {
 }
 
 export interface SelectedGitHubReleaseAssets {
+  readonly asset: GitHubReleaseAsset;
   readonly zipAsset: GitHubReleaseAsset;
   readonly feedYamlAsset?: GitHubReleaseAsset;
   readonly checksumsAsset?: GitHubReleaseAsset;
@@ -125,6 +128,10 @@ export interface AiHubSelfUpdaterDeps {
   readonly currentPid?: number;
   readonly openCommand?: ReadonlyArray<string>;
   readonly macSignIdentity?: string | null;
+  readonly appImagePath?: string | null;
+  readonly linuxPackageType?: LinuxUpdatePackageType | null;
+  readonly installDeb?: (debPath: string) => Promise<void>;
+  readonly relaunchApp?: () => void;
 }
 
 const DEFAULT_MAC_LOCAL_SIGN_IDENTITY = "AiHub-T3 Local Signer";
@@ -218,14 +225,81 @@ export function resolveMacAppBundlePath(execPath: string): string | null {
   return outermostApp;
 }
 
-function isWrongMacArchZip(nameLower: string, targetArch: string): boolean {
+function isWrongArchAsset(nameLower: string, targetArch: string): boolean {
   if (targetArch === "arm64") {
-    return nameLower.includes("-x64.") || nameLower.includes("-x86_64.");
+    return (
+      nameLower.includes("-x64.") ||
+      nameLower.includes("-x86_64.") ||
+      nameLower.includes("-amd64.") ||
+      nameLower.includes("_amd64.") ||
+      nameLower.includes("-x64-") ||
+      nameLower.includes("-x86_64-") ||
+      nameLower.includes("-amd64-")
+    );
   }
   if (targetArch === "x64") {
-    return nameLower.includes("-arm64.") || nameLower.includes("-aarch64.");
+    return (
+      nameLower.includes("-arm64.") ||
+      nameLower.includes("_arm64.") ||
+      nameLower.includes("-aarch64.") ||
+      nameLower.includes("_aarch64.") ||
+      nameLower.includes("-arm64-") ||
+      nameLower.includes("-aarch64-")
+    );
   }
   return false;
+}
+
+function matchesTargetArch(nameLower: string, targetArch: string, ext: string): boolean {
+  const archTokens =
+    targetArch === "arm64"
+      ? ["arm64", "aarch64"]
+      : targetArch === "x64"
+        ? ["x64", "x86_64", "amd64"]
+        : [targetArch];
+  return archTokens.some(
+    (token) =>
+      nameLower.endsWith(`-${token}${ext}`) ||
+      nameLower.endsWith(`_${token}${ext}`) ||
+      nameLower.includes(`-${token}-`) ||
+      nameLower.includes(`_${token}_`),
+  );
+}
+
+type UpdateAssetKind = "mac-zip" | "linux-appimage" | "linux-deb";
+
+function resolveUpdateAssetKind(
+  platform: NodeJS.Platform,
+  linuxPackageType?: LinuxUpdatePackageType | null,
+): UpdateAssetKind | null {
+  if (platform === "darwin") return "mac-zip";
+  if (platform === "linux") {
+    if (linuxPackageType === "deb") return "linux-deb";
+    return "linux-appimage";
+  }
+  return null;
+}
+
+function assetExtensionForKind(kind: UpdateAssetKind): string {
+  switch (kind) {
+    case "mac-zip":
+      return ".zip";
+    case "linux-appimage":
+      return ".appimage";
+    case "linux-deb":
+      return ".deb";
+  }
+}
+
+function assetLabelForKind(kind: UpdateAssetKind): string {
+  switch (kind) {
+    case "mac-zip":
+      return "macOS .zip";
+    case "linux-appimage":
+      return "Linux .AppImage";
+    case "linux-deb":
+      return "Linux .deb";
+  }
 }
 
 function selectGitHubReleaseAsset(
@@ -233,32 +307,52 @@ function selectGitHubReleaseAsset(
   version: string,
   targetArch: string,
   channel: "latest" | "nightly" = desktopUpdateChannelOf(version),
+  platform: NodeJS.Platform = "darwin",
+  linuxPackageType?: LinuxUpdatePackageType | null,
 ): SelectedGitHubReleaseAssets | null {
-  const zipAssets = assets.filter((asset) => asset.name.toLowerCase().endsWith(".zip"));
-  if (zipAssets.length === 0) return null;
+  const assetKind = resolveUpdateAssetKind(platform, linuxPackageType);
+  if (assetKind === null) return null;
 
-  const expectedExact = `aihub-t3-${version.toLowerCase()}-${targetArch.toLowerCase()}.zip`;
+  const ext = assetExtensionForKind(assetKind);
+  const matchingExtAssets = assets.filter((asset) => asset.name.toLowerCase().endsWith(ext));
+  if (matchingExtAssets.length === 0) return null;
+
   const archLower = targetArch.toLowerCase();
-  const zipAsset =
-    zipAssets.find((asset) => asset.name.toLowerCase() === expectedExact) ??
-    zipAssets.find((asset) => {
-      const lower = asset.name.toLowerCase();
-      return lower.endsWith(`-${archLower}.zip`) || lower.endsWith(`-${archLower}-mac.zip`);
-    }) ??
-    zipAssets.find((asset) => {
-      const lower = asset.name.toLowerCase();
-      return lower.includes(`-${archLower}`) || lower.includes("-universal");
-    }) ??
-    zipAssets.find((asset) => !isWrongMacArchZip(asset.name.toLowerCase(), archLower));
+  const versionLower = version.toLowerCase();
+  const expectedExact =
+    assetKind === "mac-zip"
+      ? `aihub-t3-${versionLower}-${archLower}.zip`
+      : assetKind === "linux-appimage"
+        ? `${channel === "nightly" ? "aihub-t3-nightly" : "aihub-t3"}-${archLower === "x64" ? "x86_64" : archLower}.appimage`
+        : `aihub-t3-${versionLower}-${archLower === "x64" ? "amd64" : archLower}.deb`;
 
-  if (zipAsset === undefined) return null;
+  const selectedAsset =
+    matchingExtAssets.find((asset) => asset.name.toLowerCase() === expectedExact) ??
+    matchingExtAssets.find((asset) => {
+      const lower = asset.name.toLowerCase();
+      return (
+        matchesTargetArch(lower, archLower, ext) ||
+        (assetKind === "mac-zip" && lower.endsWith(`-${archLower}-mac.zip`))
+      );
+    }) ??
+    matchingExtAssets.find((asset) => {
+      const lower = asset.name.toLowerCase();
+      return (
+        (assetKind === "mac-zip" &&
+          (lower.includes(`-${archLower}`) || lower.includes("-universal"))) ||
+        !isWrongArchAsset(lower, archLower)
+      );
+    });
 
-  const expectedYamlName = `${channel}-mac.yml`.toLowerCase();
+  if (selectedAsset === undefined) return null;
+
+  const expectedYamlName = updateFeedFileName(channel, platform, targetArch).toLowerCase();
   const feedYamlAsset = assets.find((asset) => asset.name.toLowerCase() === expectedYamlName);
   const checksumsAsset = assets.find((asset) => asset.name === "SHA256SUMS");
 
   return {
-    zipAsset,
+    asset: selectedAsset,
+    zipAsset: selectedAsset,
     ...(feedYamlAsset !== undefined ? { feedYamlAsset } : {}),
     ...(checksumsAsset !== undefined ? { checksumsAsset } : {}),
   };
@@ -272,9 +366,12 @@ export function pickLatestGitHubRelease(
     readonly allowPrerelease: boolean;
     readonly allowDowngrade: boolean;
     readonly targetArch: string;
+    readonly platform?: NodeJS.Platform;
+    readonly linuxPackageType?: LinuxUpdatePackageType | null;
   },
 ): PickedGitHubRelease | null {
   const candidates: Array<PickedGitHubRelease> = [];
+  const platform = options.platform ?? "darwin";
 
   for (const release of releases) {
     if (release.draft) continue;
@@ -289,6 +386,8 @@ export function pickLatestGitHubRelease(
       version,
       options.targetArch,
       options.channel,
+      platform,
+      options.linuxPackageType,
     );
     if (selectedAssets === null) continue;
 
@@ -396,37 +495,137 @@ function buildMacSwapHelperScript(input: {
   ].join("\n");
 }
 
-function selectZipEntryFromFeed(
+function buildLinuxAppImageSwapHelperScript(input: {
+  readonly oldPid: number;
+  readonly stagedAppImagePath: string;
+  readonly targetAppImagePath: string;
+  readonly backupAppImagePath: string;
+  readonly stagingRoot: string;
+  readonly openCommand?: ReadonlyArray<string>;
+}): string {
+  const customLaunch =
+    input.openCommand && input.openCommand.length > 0
+      ? `${input.openCommand.map(shellQuote).join(" ")} "$TARGET_APPIMAGE"`
+      : null;
+
+  return [
+    "#!/bin/sh",
+    "set -u",
+    `OLD_PID=${Math.trunc(input.oldPid)}`,
+    `STAGED_APPIMAGE=${shellQuote(input.stagedAppImagePath)}`,
+    `TARGET_APPIMAGE=${shellQuote(input.targetAppImagePath)}`,
+    `NEW_APPIMAGE=${shellQuote(`${input.targetAppImagePath}.new`)}`,
+    `BACKUP_APPIMAGE=${shellQuote(input.backupAppImagePath)}`,
+    `STAGING_ROOT=${shellQuote(input.stagingRoot)}`,
+    "",
+    "i=0",
+    'while [ "$i" -lt 300 ]; do',
+    '  if ! kill -0 "$OLD_PID" 2>/dev/null; then',
+    "    break",
+    "  fi",
+    "  sleep 0.1",
+    "  i=$((i + 1))",
+    "done",
+    "",
+    'if kill -0 "$OLD_PID" 2>/dev/null; then',
+    "  exit 1",
+    "fi",
+    "",
+    'rm -f "$NEW_APPIMAGE" "$BACKUP_APPIMAGE"',
+    'if ! cp -f "$STAGED_APPIMAGE" "$NEW_APPIMAGE"; then',
+    '  rm -f "$NEW_APPIMAGE"',
+    "  exit 1",
+    "fi",
+    'if ! chmod 0755 "$NEW_APPIMAGE"; then',
+    '  rm -f "$NEW_APPIMAGE"',
+    "  exit 1",
+    "fi",
+    "",
+    'if [ -e "$TARGET_APPIMAGE" ]; then',
+    '  if ! mv -f "$TARGET_APPIMAGE" "$BACKUP_APPIMAGE"; then',
+    '    rm -f "$NEW_APPIMAGE"',
+    "    exit 1",
+    "  fi",
+    "fi",
+    "",
+    'if ! mv -f "$NEW_APPIMAGE" "$TARGET_APPIMAGE"; then',
+    '  rm -f "$NEW_APPIMAGE"',
+    '  if [ -e "$BACKUP_APPIMAGE" ]; then',
+    '    mv -f "$BACKUP_APPIMAGE" "$TARGET_APPIMAGE" 2>/dev/null || true',
+    "  fi",
+    "  exit 1",
+    "fi",
+    "",
+    'rm -f "$BACKUP_APPIMAGE"',
+    'rm -rf "$STAGING_ROOT"',
+    "",
+    "unset APPIMAGE APPDIR ARGV0 OWD",
+    "export APPIMAGE_SILENT_INSTALL=1",
+    "",
+    ...(customLaunch !== null
+      ? [`exec ${customLaunch}`]
+      : [
+          // Close inherited fds > 2 so the relaunched AppImage cannot pin the old FUSE mount.
+          "if [ -d /proc/self/fd ] && command -v bash >/dev/null 2>&1; then",
+          `  exec bash -p -c 'for fd in /proc/self/fd/*; do fd=\${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"' "$TARGET_APPIMAGE" "$TARGET_APPIMAGE"`,
+          "fi",
+          'exec "$TARGET_APPIMAGE"',
+        ]),
+    "",
+  ].join("\n");
+}
+
+function selectAssetEntryFromFeed(
   feed: ParsedUpdateYaml,
   targetArch: string,
+  platform: NodeJS.Platform = "darwin",
+  linuxPackageType?: LinuxUpdatePackageType | null,
 ): { readonly url: string; readonly sha512?: string } | null {
+  const assetKind = resolveUpdateAssetKind(platform, linuxPackageType);
+  if (assetKind === null) return null;
+
+  const ext = assetExtensionForKind(assetKind);
   const archLower = targetArch.toLowerCase();
-  const zipFiles = feed.files.filter(
+  const candidateFiles = feed.files.filter(
     (entry): entry is { readonly url: string; readonly sha512?: string } =>
-      typeof entry.url === "string" && entry.url.toLowerCase().endsWith(".zip"),
+      typeof entry.url === "string" && entry.url.toLowerCase().endsWith(ext),
   );
   const matched =
-    zipFiles.find((entry) => {
-      const lower = entry.url.toLowerCase();
-      return lower.includes(`-${archLower}.zip`) || lower.includes(`-${archLower}-`);
-    }) ??
-    zipFiles.find((entry) => entry.url.toLowerCase().includes("-universal")) ??
-    zipFiles.find((entry) => !isWrongMacArchZip(entry.url.toLowerCase(), archLower));
+    candidateFiles.find((entry) => matchesTargetArch(entry.url.toLowerCase(), archLower, ext)) ??
+    (assetKind === "mac-zip"
+      ? candidateFiles.find((entry) => entry.url.toLowerCase().includes("-universal"))
+      : undefined) ??
+    candidateFiles.find((entry) => !isWrongArchAsset(entry.url.toLowerCase(), archLower));
 
   if (matched !== undefined) return matched;
-  if (typeof feed.path === "string" && feed.path.toLowerCase().endsWith(".zip")) {
+  if (typeof feed.path === "string" && feed.path.toLowerCase().endsWith(ext)) {
     return {
       url: feed.path,
       ...(feed.sha512 !== undefined ? { sha512: feed.sha512 } : {}),
     };
   }
-  if (typeof feed.url === "string" && feed.url.toLowerCase().endsWith(".zip")) {
+  if (typeof feed.url === "string" && feed.url.toLowerCase().endsWith(ext)) {
     return {
       url: feed.url,
       ...(feed.sha512 !== undefined ? { sha512: feed.sha512 } : {}),
     };
   }
   return null;
+}
+
+function resolveFeedSha512(
+  parsedFeed: ParsedUpdateYaml,
+  matchedEntry: { readonly url: string; readonly sha512?: string } | null,
+): string | undefined {
+  if (matchedEntry === null) return undefined;
+  if (matchedEntry.sha512 !== undefined) return matchedEntry.sha512;
+  if (
+    typeof parsedFeed.path === "string" &&
+    parsedFeed.path.toLowerCase() === matchedEntry.url.toLowerCase()
+  ) {
+    return parsedFeed.sha512;
+  }
+  return undefined;
 }
 
 function resolveFeedTarget(
@@ -600,6 +799,22 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
     }
 
     const targetArch = resolveArch();
+    const linuxPackageType: LinuxUpdatePackageType | null =
+      deps.platform === "linux"
+        ? deps.linuxPackageType === "deb" || deps.linuxPackageType === "appimage"
+          ? deps.linuxPackageType
+          : deps.appImagePath && deps.appImagePath.trim().length > 0
+            ? "appimage"
+            : null
+        : null;
+    const assetKind = resolveUpdateAssetKind(deps.platform, linuxPackageType);
+    if (deps.platform === "linux" && linuxPackageType === null) {
+      throw new Error("Automatic updates on Linux require the AppImage or the .deb package.");
+    }
+    if (assetKind === null) {
+      throw new Error(`Automatic updates are not supported on ${deps.platform}.`);
+    }
+    const assetLabel = assetLabelForKind(assetKind);
 
     if (feedTarget.kind === "github") {
       const repoWebBase = `https://github.com/${encodeURIComponent(feedTarget.owner)}/${encodeURIComponent(feedTarget.repo)}`;
@@ -620,9 +835,14 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
           if (!offeredVersion || parseSemver(offeredVersion) === null) {
             throw new Error(`Update feed ${feedFile} did not declare a valid version.`);
           }
-          const zipEntry = selectZipEntryFromFeed(parsedFeed, targetArch);
-          if (zipEntry === null) {
-            throw new Error(`Update feed ${feedFile} did not include a macOS .zip asset.`);
+          const assetEntry = selectAssetEntryFromFeed(
+            parsedFeed,
+            targetArch,
+            deps.platform,
+            linuxPackageType,
+          );
+          if (assetEntry === null) {
+            throw new Error(`Update feed ${feedFile} did not include a ${assetLabel} asset.`);
           }
 
           const matchesChannel = desktopUpdateChannelOf(offeredVersion) === channel;
@@ -649,10 +869,10 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
 
           const tagName = matchedAtom?.tagName ?? `v${offeredVersion}`;
           const tagBaseUrl = `${repoWebBase}/releases/download/${encodeURIComponent(tagName)}`;
-          const downloadUrl = /^https?:\/\//i.test(zipEntry.url)
-            ? zipEntry.url
-            : `${tagBaseUrl}/${encodeURIComponent(zipEntry.url.replace(/^\/+/, ""))}`;
-          const fileName = NodePath.posix.basename(new URL(downloadUrl).pathname) || zipEntry.url;
+          const downloadUrl = /^https?:\/\//i.test(assetEntry.url)
+            ? assetEntry.url
+            : `${tagBaseUrl}/${encodeURIComponent(assetEntry.url.replace(/^\/+/, ""))}`;
+          const fileName = NodePath.posix.basename(new URL(downloadUrl).pathname) || assetEntry.url;
 
           let expectedSha256: string | undefined;
           const checksumsText = await fetchText(`${tagBaseUrl}/SHA256SUMS`).catch(() => null);
@@ -660,7 +880,7 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
             expectedSha256 = parseChecksums(checksumsText).get(fileName);
           }
 
-          const expectedSha512 = zipEntry.sha512 ?? parsedFeed.sha512;
+          const expectedSha512 = resolveFeedSha512(parsedFeed, assetEntry);
           const releaseDate = parsedFeed.releaseDate ?? matchedAtom?.updatedAt;
           const releaseNotes = matchedAtom?.contentHtml
             ? [{ version: offeredVersion, note: matchedAtom.contentHtml }]
@@ -763,6 +983,8 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
         allowPrerelease,
         allowDowngrade: allowDowngradeState,
         targetArch,
+        platform: deps.platform,
+        linuxPackageType,
       });
       if (picked === null) {
         emit("update-not-available");
@@ -777,7 +999,7 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
           picked.assets.checksumsAsset.browser_download_url,
         ).catch(() => null);
         if (checksumsText !== null) {
-          expectedSha256 = parseChecksums(checksumsText).get(picked.assets.zipAsset.name);
+          expectedSha256 = parseChecksums(checksumsText).get(picked.assets.asset.name);
         }
       }
       if (picked.assets.feedYamlAsset !== undefined) {
@@ -786,15 +1008,20 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
         );
         if (feedText !== null) {
           const parsedFeed = parseSimpleUpdateYaml(feedText);
-          const matchedEntry = selectZipEntryFromFeed(parsedFeed, targetArch);
-          expectedSha512 = matchedEntry?.sha512 ?? parsedFeed.sha512;
+          const matchedEntry = selectAssetEntryFromFeed(
+            parsedFeed,
+            targetArch,
+            deps.platform,
+            linuxPackageType,
+          );
+          expectedSha512 = resolveFeedSha512(parsedFeed, matchedEntry);
         }
       }
 
       pendingRelease = {
         version: picked.version,
-        fileName: picked.assets.zipAsset.name,
-        downloadUrl: picked.assets.zipAsset.browser_download_url,
+        fileName: picked.assets.asset.name,
+        downloadUrl: picked.assets.asset.browser_download_url,
         releaseName: picked.releaseName,
         releaseNotes: picked.releaseNotes,
         ...(picked.releaseDate !== undefined ? { releaseDate: picked.releaseDate } : {}),
@@ -830,15 +1057,21 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
       return;
     }
 
-    const zipEntry = selectZipEntryFromFeed(parsedFeed, targetArch);
-    if (zipEntry === null) {
-      throw new Error(`Update feed ${feedFile} did not include a macOS .zip asset.`);
+    const assetEntry = selectAssetEntryFromFeed(
+      parsedFeed,
+      targetArch,
+      deps.platform,
+      linuxPackageType,
+    );
+    if (assetEntry === null) {
+      throw new Error(`Update feed ${feedFile} did not include a ${assetLabel} asset.`);
     }
 
-    const downloadUrl = /^https?:\/\//i.test(zipEntry.url)
-      ? zipEntry.url
-      : `${baseUrl}/${zipEntry.url.replace(/^\/+/, "")}`;
-    const fileName = NodePath.posix.basename(new URL(downloadUrl).pathname) || zipEntry.url;
+    const downloadUrl = /^https?:\/\//i.test(assetEntry.url)
+      ? assetEntry.url
+      : `${baseUrl}/${assetEntry.url.replace(/^\/+/, "")}`;
+    const fileName = NodePath.posix.basename(new URL(downloadUrl).pathname) || assetEntry.url;
+    const expectedSha512 = resolveFeedSha512(parsedFeed, assetEntry);
 
     pendingRelease = {
       version: offeredVersion,
@@ -847,7 +1080,7 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
       releaseName: `AiHub-T3 v${offeredVersion}`,
       releaseNotes: undefined,
       ...(parsedFeed.releaseDate !== undefined ? { releaseDate: parsedFeed.releaseDate } : {}),
-      ...(zipEntry.sha512 !== undefined ? { expectedSha512: zipEntry.sha512 } : {}),
+      ...(expectedSha512 !== undefined ? { expectedSha512 } : {}),
     };
 
     emit("update-available", {
@@ -955,12 +1188,69 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
   };
 
   const performQuitAndInstall = async (): Promise<void> => {
-    if (deps.platform !== "darwin") {
-      throw new Error(`Unsigned in-app swap is only supported on macOS (got ${deps.platform}).`);
-    }
     const downloaded = downloadedArchive;
     if (downloaded === null) {
       throw new Error("No downloaded update archive is ready to install.");
+    }
+
+    if (deps.platform === "linux") {
+      const linuxPackageType: LinuxUpdatePackageType | null =
+        deps.linuxPackageType === "deb" || deps.linuxPackageType === "appimage"
+          ? deps.linuxPackageType
+          : deps.appImagePath && deps.appImagePath.trim().length > 0
+            ? "appimage"
+            : null;
+
+      if (linuxPackageType === "deb") {
+        await NodeFSP.access(downloaded.archivePath, NodeFS.constants.R_OK);
+        await (deps.installDeb ?? installDebPackage)(downloaded.archivePath);
+        deps.relaunchApp?.();
+        deps.exitApp(0);
+        return;
+      }
+
+      if (linuxPackageType === "appimage") {
+        const rawAppImagePath = deps.appImagePath?.trim();
+        if (!rawAppImagePath) {
+          throw new Error("Cannot locate the running AppImage path (APPIMAGE is unset).");
+        }
+        await NodeFSP.access(downloaded.archivePath, NodeFS.constants.R_OK);
+        const targetAppImagePath = await NodeFSP.realpath(rawAppImagePath).catch(
+          () => rawAppImagePath,
+        );
+        const targetParent = NodePath.dirname(targetAppImagePath);
+        await NodeFSP.access(targetParent, NodeFS.constants.W_OK);
+
+        const stagingRoot = NodePath.join(deps.updatesDir, `staging-${NodeCrypto.randomUUID()}`);
+        await NodeFSP.mkdir(stagingRoot, { recursive: true });
+        try {
+          const backupAppImagePath = `${targetAppImagePath}.bak`;
+          const scriptPath = NodePath.join(stagingRoot, "swap.sh");
+          const scriptContent = buildLinuxAppImageSwapHelperScript({
+            oldPid: deps.currentPid ?? process.pid,
+            stagedAppImagePath: downloaded.archivePath,
+            targetAppImagePath,
+            backupAppImagePath,
+            stagingRoot,
+            ...(deps.openCommand !== undefined ? { openCommand: deps.openCommand } : {}),
+          });
+          await NodeFSP.writeFile(scriptPath, scriptContent, { encoding: "utf-8", mode: 0o755 });
+          deps.spawnHelper(scriptPath);
+          deps.exitApp(0);
+          return;
+        } catch (error) {
+          await NodeFSP.rm(stagingRoot, { recursive: true, force: true }).catch(() => undefined);
+          throw error;
+        }
+      }
+
+      throw new Error("Automatic updates on Linux require the AppImage or the .deb package.");
+    }
+
+    if (deps.platform !== "darwin") {
+      throw new Error(
+        `In-app self-update is only supported on macOS and Linux (got ${deps.platform}).`,
+      );
     }
 
     const targetAppPath = resolveMacAppBundlePath(deps.execPath);
@@ -1101,4 +1391,98 @@ export function spawnDetachedShellScript(scriptPath: string): void {
     stdio: "ignore",
   });
   child.unref();
+}
+
+export function readLinuxPackageType(
+  packageTypePath: string,
+  appImagePath: string | null,
+): LinuxUpdatePackageType | null {
+  try {
+    const raw = NodeFS.readFileSync(packageTypePath, "utf-8").trim();
+    if (raw === "deb") return "deb";
+  } catch {
+    // Non-.deb installs do not ship a package-type marker.
+  }
+  return appImagePath && appImagePath.trim().length > 0 ? "appimage" : null;
+}
+
+function findExecutableOnPath(command: string, pathEnv: string): string | null {
+  for (const dir of pathEnv.split(NodePath.delimiter)) {
+    if (!dir) continue;
+    const candidate = NodePath.join(dir, command);
+    try {
+      NodeFS.accessSync(candidate, NodeFS.constants.X_OK);
+      return candidate;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+export function installDebPackage(
+  debPath: string,
+  options?: {
+    readonly pathEnv?: string;
+    readonly isRoot?: boolean;
+  },
+): Promise<void> {
+  const pathEnv = options?.pathEnv ?? process.env.PATH ?? "";
+  const dpkgPath = findExecutableOnPath("dpkg", pathEnv);
+  const aptGetPath = dpkgPath === null ? findExecutableOnPath("apt-get", pathEnv) : null;
+  if (dpkgPath === null && aptGetPath === null) {
+    return Promise.reject(
+      new Error("Neither dpkg nor apt-get was found. Cannot install .deb package."),
+    );
+  }
+
+  const installerBin = dpkgPath ?? aptGetPath!;
+  const installerArgs =
+    dpkgPath !== null ? ["-i", debPath] : ["install", "-y", "--allow-downgrades", debPath];
+  const isRoot =
+    options?.isRoot ?? (typeof process.getuid === "function" && process.getuid() === 0);
+
+  let command = installerBin;
+  let args: ReadonlyArray<string> = installerArgs;
+  if (!isRoot) {
+    const pkexecPath = findExecutableOnPath("pkexec", pathEnv);
+    if (pkexecPath !== null) {
+      command = pkexecPath;
+      args = ["--disable-internal-agent", installerBin, ...installerArgs];
+    } else {
+      const sudoPath = findExecutableOnPath("sudo", pathEnv);
+      if (sudoPath === null) {
+        return Promise.reject(
+          new Error("pkexec or passwordless sudo is required to install .deb updates."),
+        );
+      }
+      command = sudoPath;
+      args = ["-n", installerBin, ...installerArgs];
+    }
+  }
+
+  return new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn(command, [...args], {
+      env: { ...process.env, PATH: pathEnv },
+      shell: false,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.once("error", reject);
+    child.once("close", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        const detail = stderr.trim();
+        reject(
+          new Error(
+            `${NodePath.basename(command)} exited with code ${code ?? "signal"}${detail ? `: ${detail}` : ""}`,
+          ),
+        );
+      }
+    });
+  });
 }
