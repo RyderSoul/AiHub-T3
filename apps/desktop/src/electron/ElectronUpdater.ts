@@ -108,7 +108,8 @@ export const layer = Layer.effect(
       execPath,
       appUpdateYmlPath: NodePath.join(process.resourcesPath, "app-update.yml"),
       updatesDir: NodePath.join(Electron.app.getPath("userData"), "pending-updates"),
-      fetch: globalThis.fetch,
+      // Use Electron's Chromium network stack so macOS system proxy/PAC and root certs are respected.
+      fetch: (input, init) => Electron.net.fetch(input, init),
       extractZip: runDittoExtract,
       spawnHelper: spawnDetachedShellScript,
       exitApp: (code) => {

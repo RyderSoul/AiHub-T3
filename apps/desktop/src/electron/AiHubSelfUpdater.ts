@@ -101,6 +101,14 @@ export interface AiHubUpdaterErrorFactories {
   }) => ElectronUpdaterQuitAndInstallError;
 }
 
+export interface GitHubReleaseAtomEntry {
+  readonly tagName: string;
+  readonly version: string;
+  readonly title?: string;
+  readonly updatedAt?: string;
+  readonly contentHtml?: string;
+}
+
 export interface AiHubSelfUpdaterDeps {
   readonly currentVersion: string;
   readonly platform: NodeJS.Platform;
@@ -109,7 +117,7 @@ export interface AiHubSelfUpdaterDeps {
   readonly execPath: string;
   readonly appUpdateYmlPath: string;
   readonly updatesDir: string;
-  readonly fetch: typeof globalThis.fetch;
+  readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   readonly extractZip: (archivePath: string, destinationDir: string) => Promise<void>;
   readonly spawnHelper: (scriptPath: string) => void;
   readonly exitApp: (code: number) => void;
@@ -467,6 +475,51 @@ function resolveFeedTarget(
   return null;
 }
 
+function decodeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;|&#39;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+export function parseGitHubReleasesAtom(xml: string): ReadonlyArray<GitHubReleaseAtomEntry> {
+  const entries: Array<GitHubReleaseAtomEntry> = [];
+  const entryRegex = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+  for (const match of xml.matchAll(entryRegex)) {
+    const block = match[1];
+    if (block === undefined) continue;
+    const tagMatch = /href="[^"]*\/releases\/tag\/([^"/?#]+)"/i.exec(block);
+    if (tagMatch?.[1] === undefined) continue;
+
+    let tagName: string;
+    try {
+      tagName = decodeURIComponent(decodeXmlEntities(tagMatch[1])).trim();
+    } catch {
+      tagName = decodeXmlEntities(tagMatch[1]).trim();
+    }
+    const version = tagName.replace(/^v/i, "");
+    if (parseSemver(version) === null) continue;
+
+    const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(block);
+    const updatedMatch = /<updated\b[^>]*>([\s\S]*?)<\/updated>/i.exec(block);
+    const contentMatch = /<content\b[^>]*>([\s\S]*?)<\/content>/i.exec(block);
+    const title = titleMatch?.[1] ? decodeXmlEntities(titleMatch[1]).trim() : undefined;
+    const updatedAt = updatedMatch?.[1] ? decodeXmlEntities(updatedMatch[1]).trim() : undefined;
+    const contentHtml = contentMatch?.[1] ? decodeXmlEntities(contentMatch[1]).trim() : undefined;
+
+    entries.push({
+      tagName,
+      version,
+      ...(title ? { title } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+      ...(contentHtml ? { contentHtml } : {}),
+    });
+  }
+  return entries;
+}
+
 function isGitHubReleaseArray(value: unknown): value is ReadonlyArray<GitHubReleaseRecord> {
   return (
     Array.isArray(value) &&
@@ -549,8 +602,156 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
     const targetArch = resolveArch();
 
     if (feedTarget.kind === "github") {
+      const repoWebBase = `https://github.com/${encodeURIComponent(feedTarget.owner)}/${encodeURIComponent(feedTarget.repo)}`;
+      const feedFile = updateFeedFileName(channel, deps.platform, targetArch);
+
+      const resolveFromGitHubWebFeed = async (): Promise<
+        | { readonly kind: "not-available" }
+        | { readonly kind: "available"; readonly release: PendingRelease }
+      > => {
+        const buildPendingFromFeed = async (
+          parsedFeed: ParsedUpdateYaml,
+          atomEntry?: GitHubReleaseAtomEntry,
+        ): Promise<
+          | { readonly kind: "not-available" }
+          | { readonly kind: "available"; readonly release: PendingRelease }
+        > => {
+          const offeredVersion = parsedFeed.version?.trim().replace(/^v/i, "");
+          if (!offeredVersion || parseSemver(offeredVersion) === null) {
+            throw new Error(`Update feed ${feedFile} did not declare a valid version.`);
+          }
+          const zipEntry = selectZipEntryFromFeed(parsedFeed, targetArch);
+          if (zipEntry === null) {
+            throw new Error(`Update feed ${feedFile} did not include a macOS .zip asset.`);
+          }
+
+          const matchesChannel = desktopUpdateChannelOf(offeredVersion) === channel;
+          const cmp = compareSemverVersions(offeredVersion, deps.currentVersion);
+          const shouldOffer =
+            matchesChannel &&
+            (cmp > 0 || (allowDowngradeState && offeredVersion !== deps.currentVersion));
+          if (!shouldOffer) {
+            return { kind: "not-available" };
+          }
+
+          let matchedAtom = atomEntry;
+          if (matchedAtom === undefined) {
+            const atomXml = await fetchText(
+              `${repoWebBase}/releases.atom`,
+              "application/atom+xml, application/xml, text/xml",
+            ).catch(() => null);
+            if (atomXml !== null) {
+              matchedAtom = parseGitHubReleasesAtom(atomXml).find(
+                (entry) => entry.version === offeredVersion,
+              );
+            }
+          }
+
+          const tagName = matchedAtom?.tagName ?? `v${offeredVersion}`;
+          const tagBaseUrl = `${repoWebBase}/releases/download/${encodeURIComponent(tagName)}`;
+          const downloadUrl = /^https?:\/\//i.test(zipEntry.url)
+            ? zipEntry.url
+            : `${tagBaseUrl}/${encodeURIComponent(zipEntry.url.replace(/^\/+/, ""))}`;
+          const fileName = NodePath.posix.basename(new URL(downloadUrl).pathname) || zipEntry.url;
+
+          let expectedSha256: string | undefined;
+          const checksumsText = await fetchText(`${tagBaseUrl}/SHA256SUMS`).catch(() => null);
+          if (checksumsText !== null) {
+            expectedSha256 = parseChecksums(checksumsText).get(fileName);
+          }
+
+          const expectedSha512 = zipEntry.sha512 ?? parsedFeed.sha512;
+          const releaseDate = parsedFeed.releaseDate ?? matchedAtom?.updatedAt;
+          const releaseNotes = matchedAtom?.contentHtml
+            ? [{ version: offeredVersion, note: matchedAtom.contentHtml }]
+            : undefined;
+
+          return {
+            kind: "available",
+            release: {
+              version: offeredVersion,
+              fileName,
+              downloadUrl,
+              releaseName: matchedAtom?.title ?? `AiHub-T3 ${tagName}`,
+              releaseNotes,
+              ...(releaseDate !== undefined ? { releaseDate } : {}),
+              ...(expectedSha256 !== undefined ? { expectedSha256 } : {}),
+              ...(expectedSha512 !== undefined ? { expectedSha512 } : {}),
+            },
+          };
+        };
+
+        // Prefer github.com release feeds over api.github.com to avoid the 60 req/hr unauthenticated IP rate limit.
+        if (channel === "latest" && !allowPrerelease) {
+          const feedText = await fetchText(
+            `${repoWebBase}/releases/latest/download/${encodeURIComponent(feedFile)}`,
+          );
+          return await buildPendingFromFeed(parseSimpleUpdateYaml(feedText));
+        }
+
+        const atomXml = await fetchText(
+          `${repoWebBase}/releases.atom`,
+          "application/atom+xml, application/xml, text/xml",
+        );
+        const candidates = parseGitHubReleasesAtom(atomXml)
+          .filter((entry) => desktopUpdateChannelOf(entry.version) === channel)
+          .toSorted((left, right) => compareSemverVersions(right.version, left.version))
+          .slice(0, 3);
+
+        let lastError: unknown = new Error(
+          `No ${channel} release entries found in ${repoWebBase}/releases.atom.`,
+        );
+        for (const entry of candidates) {
+          try {
+            const feedText = await fetchText(
+              `${repoWebBase}/releases/download/${encodeURIComponent(entry.tagName)}/${encodeURIComponent(feedFile)}`,
+            );
+            return await buildPendingFromFeed(parseSimpleUpdateYaml(feedText), entry);
+          } catch (error) {
+            lastError = error;
+          }
+        }
+        throw lastError;
+      };
+
+      let webError: unknown = null;
+      try {
+        const webResult = await resolveFromGitHubWebFeed();
+        if (webResult.kind === "not-available") {
+          emit("update-not-available");
+          return;
+        }
+        pendingRelease = webResult.release;
+        emit("update-available", {
+          version: webResult.release.version,
+          releaseName: webResult.release.releaseName,
+          ...(webResult.release.releaseNotes !== undefined
+            ? { releaseNotes: webResult.release.releaseNotes }
+            : {}),
+          ...(webResult.release.releaseDate !== undefined
+            ? { releaseDate: webResult.release.releaseDate }
+            : {}),
+        });
+        return;
+      } catch (error) {
+        webError = error;
+      }
+
       const apiUrl = `https://api.github.com/repos/${encodeURIComponent(feedTarget.owner)}/${encodeURIComponent(feedTarget.repo)}/releases?per_page=20`;
-      const rawJson = await fetchText(apiUrl, "application/vnd.github+json");
+      let rawJson: string;
+      try {
+        rawJson = await fetchText(apiUrl, "application/vnd.github+json");
+      } catch (apiError) {
+        if (
+          webError instanceof Error &&
+          !webError.message.startsWith("HTTP 404") &&
+          apiError instanceof Error &&
+          apiError.message.startsWith("HTTP 403")
+        ) {
+          throw webError;
+        }
+        throw apiError;
+      }
       const parsed: unknown = JSON.parse(rawJson);
       if (!isGitHubReleaseArray(parsed)) {
         throw new Error("Unexpected GitHub releases response shape.");

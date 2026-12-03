@@ -297,7 +297,10 @@ function AboutVersionSection() {
     void bridge
       .checkForUpdate()
       .then((result) => {
-        if (!result.checked) {
+        const failedCheck =
+          !result.checked ||
+          (result.state.status === "error" && result.state.errorContext === "check");
+        if (failedCheck) {
           toastManager.add(
             stackedThreadToast({
               type: "error",

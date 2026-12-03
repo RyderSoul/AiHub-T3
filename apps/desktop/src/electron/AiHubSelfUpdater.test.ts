@@ -14,6 +14,7 @@ import type * as Scope from "effect/Scope";
 
 import {
   makeAiHubSelfUpdater,
+  parseGitHubReleasesAtom,
   parseSimpleUpdateYaml,
   pickLatestGitHubRelease,
   resolveMacAppBundlePath,
@@ -321,8 +322,9 @@ describe("AiHubSelfUpdater check & download", () => {
           appUpdateYmlPath,
           updatesDir: NodePath.join(tempDir, "updates"),
           fetch: (input, init) => {
-            const rawUrl = typeof input === "string" ? input : input.toString();
-            const rewritten = rawUrl.replace("https://api.github.com", baseUrl);
+            const rewritten = input
+              .replace("https://api.github.com", baseUrl)
+              .replace("https://github.com", baseUrl);
             return globalThis.fetch(rewritten, init);
           },
           extractZip: async () => undefined,
@@ -420,8 +422,10 @@ describe("AiHubSelfUpdater check & download", () => {
           appUpdateYmlPath,
           updatesDir,
           fetch: (input, init) => {
-            const rawUrl = typeof input === "string" ? input : input.toString();
-            return globalThis.fetch(rawUrl.replace("https://api.github.com", baseUrl), init);
+            const rewritten = input
+              .replace("https://api.github.com", baseUrl)
+              .replace("https://github.com", baseUrl);
+            return globalThis.fetch(rewritten, init);
           },
           extractZip: async () => undefined,
           spawnHelper: () => undefined,
@@ -491,6 +495,282 @@ sha512: ${sha512}
         yield* updater.downloadUpdate;
 
         assert.equal(capturedVersion, "0.1.14-aihub.2");
+      }),
+    ),
+  );
+
+  it("parses GitHub releases Atom entries and skips non-semver tags", () => {
+    const entries = parseGitHubReleasesAtom(`<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-12-03T03:54:28Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/RyderSoul/AiHub-T3/releases/tag/v0.1.14-aihub.5"/>
+    <title>AiHub-T3 v0.1.14-aihub.5</title>
+    <content type="html">&lt;p&gt;Full &amp;amp; Notes&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <link rel="alternate" type="text/html" href="https://github.com/RyderSoul/AiHub-T3/releases/tag/not-a-version"/>
+    <title>Invalid</title>
+  </entry>
+</feed>`);
+
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0]?.tagName, "v0.1.14-aihub.5");
+    assert.equal(entries[0]?.version, "0.1.14-aihub.5");
+    assert.equal(entries[0]?.title, "AiHub-T3 v0.1.14-aihub.5");
+    assert.equal(entries[0]?.updatedAt, "2026-12-03T03:54:28Z");
+    assert.equal(entries[0]?.contentHtml, "<p>Full &amp; Notes</p>");
+  });
+
+  it.live("checks GitHub latest-mac.yml directly without hitting rate-limited api.github.com", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tempDir = yield* acquireTempDir("aihub-updater-gh-web-");
+        const archiveBytes = Buffer.from("github-web-feed-zip-payload");
+        const sha256 = NodeCrypto.createHash("sha256").update(archiveBytes).digest("hex");
+        const sha512 = NodeCrypto.createHash("sha512").update(archiveBytes).digest("base64");
+        const appUpdateYmlPath = NodePath.join(tempDir, "app-update.yml");
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            appUpdateYmlPath,
+            "provider: github\nowner: RyderSoul\nrepo: AiHub-T3\n",
+            "utf-8",
+          ),
+        );
+
+        let apiRequests = 0;
+        const baseUrl = yield* acquireHttpServer((req, res) => {
+          if (req.url === "/RyderSoul/AiHub-T3/releases/latest/download/latest-mac.yml") {
+            res.end(`version: 0.1.14-aihub.5
+files:
+  - url: AiHub-T3-0.1.14-aihub.5-arm64.zip
+    sha512: ${sha512}
+path: AiHub-T3-0.1.14-aihub.5-arm64.zip
+sha512: ${sha512}
+releaseDate: '2026-12-03T03:53:58.676Z'
+`);
+            return;
+          }
+          if (req.url === "/RyderSoul/AiHub-T3/releases.atom") {
+            res.end(`<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <updated>2026-12-03T03:54:28Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/RyderSoul/AiHub-T3/releases/tag/v0.1.14-aihub.5"/>
+    <title>AiHub-T3 v0.1.14-aihub.5</title>
+    <content type="html">&lt;p&gt;Merged upstream updates&lt;/p&gt;</content>
+  </entry>
+</feed>`);
+            return;
+          }
+          if (req.url === "/RyderSoul/AiHub-T3/releases/download/v0.1.14-aihub.5/SHA256SUMS") {
+            res.end(`${sha256}  AiHub-T3-0.1.14-aihub.5-arm64.zip\n`);
+            return;
+          }
+          if (
+            req.url ===
+            "/RyderSoul/AiHub-T3/releases/download/v0.1.14-aihub.5/AiHub-T3-0.1.14-aihub.5-arm64.zip"
+          ) {
+            res.setHeader("content-length", String(archiveBytes.byteLength));
+            res.end(archiveBytes);
+            return;
+          }
+          if (req.url?.startsWith("/repos/")) {
+            apiRequests += 1;
+            res.statusCode = 403;
+            res.end('{"message":"API rate limit exceeded"}');
+            return;
+          }
+          res.statusCode = 404;
+          res.end();
+        });
+
+        const updater = makeAiHubSelfUpdater({
+          currentVersion: "0.1.14-aihub.4",
+          platform: "darwin",
+          processArch: "arm64",
+          runningUnderArm64Translation: false,
+          execPath: "/Applications/AiHub-T3.app/Contents/MacOS/AiHub-T3",
+          appUpdateYmlPath,
+          updatesDir: NodePath.join(tempDir, "updates"),
+          fetch: (input, init) => {
+            const rewritten = input
+              .replace("https://api.github.com", baseUrl)
+              .replace("https://github.com", baseUrl);
+            return globalThis.fetch(rewritten, init);
+          },
+          extractZip: async () => undefined,
+          spawnHelper: () => undefined,
+          exitApp: () => undefined,
+          errors: TEST_ERROR_FACTORIES,
+        });
+
+        let availableVersion = "";
+        let downloadedVersion = "";
+        yield* updater.on("update-available", (info: unknown) => {
+          availableVersion = (info as { version: string }).version;
+        });
+        yield* updater.on("update-downloaded", (info: unknown) => {
+          downloadedVersion = (info as { version: string }).version;
+        });
+
+        yield* updater.checkForUpdates;
+        yield* updater.downloadUpdate;
+
+        assert.equal(apiRequests, 0);
+        assert.equal(availableVersion, "0.1.14-aihub.5");
+        assert.equal(downloadedVersion, "0.1.14-aihub.5");
+      }),
+    ),
+  );
+
+  it.live(
+    "emits update-not-available from GitHub latest-mac.yml without calling api.github.com",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const tempDir = yield* acquireTempDir("aihub-updater-gh-uptodate-");
+          const appUpdateYmlPath = NodePath.join(tempDir, "app-update.yml");
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              appUpdateYmlPath,
+              "provider: github\nowner: RyderSoul\nrepo: AiHub-T3\n",
+              "utf-8",
+            ),
+          );
+
+          let apiRequests = 0;
+          const baseUrl = yield* acquireHttpServer((req, res) => {
+            if (req.url === "/RyderSoul/AiHub-T3/releases/latest/download/latest-mac.yml") {
+              res.end(
+                "version: 0.1.14-aihub.5\npath: AiHub-T3-0.1.14-aihub.5-arm64.zip\nsha512: abc\n",
+              );
+              return;
+            }
+            if (req.url?.startsWith("/repos/")) {
+              apiRequests += 1;
+              res.statusCode = 403;
+              res.end();
+              return;
+            }
+            res.statusCode = 404;
+            res.end();
+          });
+
+          const updater = makeAiHubSelfUpdater({
+            currentVersion: "0.1.14-aihub.5",
+            platform: "darwin",
+            processArch: "arm64",
+            runningUnderArm64Translation: false,
+            execPath: "/Applications/AiHub-T3.app/Contents/MacOS/AiHub-T3",
+            appUpdateYmlPath,
+            updatesDir: NodePath.join(tempDir, "updates"),
+            fetch: (input, init) =>
+              globalThis.fetch(
+                input
+                  .replace("https://api.github.com", baseUrl)
+                  .replace("https://github.com", baseUrl),
+                init,
+              ),
+            extractZip: async () => undefined,
+            spawnHelper: () => undefined,
+            exitApp: () => undefined,
+            errors: TEST_ERROR_FACTORIES,
+          });
+
+          let notAvailableCount = 0;
+          yield* updater.on("update-not-available", () => {
+            notAvailableCount += 1;
+          });
+
+          yield* updater.checkForUpdates;
+
+          assert.equal(apiRequests, 0);
+          assert.equal(notAvailableCount, 1);
+        }),
+      ),
+  );
+
+  it.live("resolves nightly GitHub releases via releases.atom without calling api.github.com", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const tempDir = yield* acquireTempDir("aihub-updater-gh-nightly-");
+        const appUpdateYmlPath = NodePath.join(tempDir, "app-update.yml");
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            appUpdateYmlPath,
+            "provider: github\nowner: RyderSoul\nrepo: AiHub-T3\n",
+            "utf-8",
+          ),
+        );
+
+        let apiRequests = 0;
+        const baseUrl = yield* acquireHttpServer((req, res) => {
+          if (req.url === "/RyderSoul/AiHub-T3/releases.atom") {
+            res.end(`<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <link rel="alternate" type="text/html" href="https://github.com/RyderSoul/AiHub-T3/releases/tag/v0.1.14-nightly.20261203.100"/>
+    <title>tag without release assets</title>
+  </entry>
+  <entry>
+    <link rel="alternate" type="text/html" href="https://github.com/RyderSoul/AiHub-T3/releases/tag/v0.1.14-nightly.20261202.90"/>
+    <title>Nightly 90</title>
+  </entry>
+</feed>`);
+            return;
+          }
+          if (
+            req.url ===
+            "/RyderSoul/AiHub-T3/releases/download/v0.1.14-nightly.20261202.90/nightly-mac.yml"
+          ) {
+            res.end(
+              "version: 0.1.14-nightly.20261202.90\npath: AiHub-T3-0.1.14-nightly.20261202.90-arm64.zip\n",
+            );
+            return;
+          }
+          if (req.url?.startsWith("/repos/")) {
+            apiRequests += 1;
+            res.statusCode = 403;
+            res.end();
+            return;
+          }
+          res.statusCode = 404;
+          res.end();
+        });
+
+        const updater = makeAiHubSelfUpdater({
+          currentVersion: "0.1.14-nightly.20261201.10",
+          platform: "darwin",
+          processArch: "arm64",
+          runningUnderArm64Translation: false,
+          execPath: "/Applications/AiHub-T3.app/Contents/MacOS/AiHub-T3",
+          appUpdateYmlPath,
+          updatesDir: NodePath.join(tempDir, "updates"),
+          fetch: (input, init) =>
+            globalThis.fetch(
+              input
+                .replace("https://api.github.com", baseUrl)
+                .replace("https://github.com", baseUrl),
+              init,
+            ),
+          extractZip: async () => undefined,
+          spawnHelper: () => undefined,
+          exitApp: () => undefined,
+          errors: TEST_ERROR_FACTORIES,
+        });
+
+        let availableVersion = "";
+        yield* updater.on("update-available", (info: unknown) => {
+          availableVersion = (info as { version: string }).version;
+        });
+
+        yield* updater.setChannel("nightly");
+        yield* updater.setAllowPrerelease(true);
+        yield* updater.checkForUpdates;
+
+        assert.equal(apiRequests, 0);
+        assert.equal(availableVersion, "0.1.14-nightly.20261202.90");
       }),
     ),
   );
