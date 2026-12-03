@@ -1,332 +1,229 @@
-import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
-import {
-  clampPercent,
-  makeUnavailableUsageLimits,
-  makeUsageLimits,
-} from "@t3tools/provider-core/server/usageLimits";
+import type {
+  AntigravitySettings,
+  ServerProviderUsageLimits,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
+import type * as Scope from "effect/Scope";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import {
-  buildAntigravityQuotaEnvironment,
-  type AntigravityAuthConfig,
+  clampPercent,
+  makeUnavailableUsageLimits,
+  makeUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
+
+import {
+  antigravityUsageEnvironment,
+  resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
+import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
 
-const SESSION_MINS = 5 * 60;
-const WEEK_MINS = 7 * 24 * 60;
-const MAX_PROBE_OUTPUT_BYTES = 256 * 1024;
-const DEFAULT_QUOTA_PROBE_TIMEOUT_MS = 15_000;
-const PROBE_FAILED_MESSAGE = "Antigravity could not read subscription limits.";
-const AUTH_PROMPT_PATTERN =
-  /Authentication required|Please visit the URL to log in|no signed-in account/i;
+/** The first release with `agy usage`. */
+const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 
-export type AntigravityQuotaParseResult =
-  | { readonly _tag: "limits"; readonly limits: ServerProviderUsageLimits }
-  | { readonly _tag: "unauthenticated" }
-  | { readonly _tag: "invalid" };
+const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
+const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
+const FAILED_MESSAGE = "Could not read Antigravity limits. Refresh provider status to retry.";
 
-class UnauthenticatedQuotaProbeError extends Schema.TaggedError<UnauthenticatedQuotaProbeError>()(
-  "UnauthenticatedQuotaProbeError",
-  {},
-) {}
+const UsageBucket = Schema.Struct({
+  id: Schema.String,
+  name: Schema.optional(Schema.String),
+  window: Schema.optional(Schema.String),
+  remaining_fraction: Schema.optional(Schema.Number),
+  reset_time: Schema.optional(Schema.String),
+});
 
-const isUnauthenticatedQuotaProbeError = Schema.is(UnauthenticatedQuotaProbeError);
+const UsageOutput = Schema.Struct({
+  status: Schema.String,
+  command: Schema.Struct({
+    name: Schema.Literal("usage"),
+    data: Schema.Struct({
+      groups: Schema.Array(
+        Schema.Struct({
+          name: Schema.optional(Schema.String),
+          buckets: Schema.optional(Schema.Array(UsageBucket)),
+        }),
+      ),
+    }),
+  }),
+});
+const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+const WINDOWS: Record<
+  string,
+  { kind: ServerProviderUsageWindow["kind"]; label: string; mins: number }
+> = {
+  "5h": { kind: "session", label: "5-hour", mins: 5 * 60 },
+  weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
+};
 
-function parseJsonObject(text: string): Readonly<Record<string, unknown>> | null {
-  try {
-    const parsed: unknown = JSON.parse(text);
-    return isRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
+/** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
+function antigravityUsageOutputToLimits(
+  stdout: string,
+  checkedAt: string,
+): ServerProviderUsageLimits {
+  const decoded = decodeUsageOutput(stdout.trim());
+  if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
+    return makeUnavailableUsageLimits({
+      checkedAt,
+      reason: "probeFailed",
+      message: FAILED_MESSAGE,
+    });
   }
-}
-
-function parseQuotaPayload(stdout: string): Readonly<Record<string, unknown>> | null {
-  const trimmed = stdout.trim();
-  if (!trimmed) return null;
-  const direct = parseJsonObject(trimmed);
-  if (direct !== null) return direct;
-
-  const lines = stdout.split(/\r?\n/u);
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const line = lines[index]!.trim();
-    if (line.startsWith("{") && line.endsWith("}")) {
-      const candidate = parseJsonObject(line);
-      if (candidate !== null) return candidate;
-    }
-  }
-  return null;
-}
-
-function normalizeGroupLabel(rawName: unknown): string {
-  if (typeof rawName !== "string") return "";
-  const trimmed = rawName.trim();
-  if (!trimmed) return "";
-  if (/^gemini models$/i.test(trimmed)) return "Gemini";
-  if (/^claude and gpt models$/i.test(trimmed)) return "Claude & GPT";
-  const stripped = trimmed.replace(/\s+models$/i, "").trim();
-  return stripped || trimmed;
-}
-
-function normalizeBucketDescriptor(bucket: Readonly<Record<string, unknown>>): {
-  readonly kind: ServerProviderUsageWindow["kind"];
-  readonly windowDurationMins: number | undefined;
-  readonly shortLabel: string;
-} {
-  const bucketId = typeof bucket.id === "string" ? bucket.id.trim() : "";
-  const bucketWindow = typeof bucket.window === "string" ? bucket.window.trim().toLowerCase() : "";
-  const bucketName = typeof bucket.name === "string" ? bucket.name.trim() : "";
-
-  if (bucketWindow === "5h" || bucketId.endsWith("-5h")) {
-    return { kind: "session", windowDurationMins: SESSION_MINS, shortLabel: "5h" };
-  }
-  if (bucketWindow === "weekly" || bucketId.endsWith("-weekly")) {
-    return { kind: "weekly", windowDurationMins: WEEK_MINS, shortLabel: "Weekly" };
-  }
-  if (bucketWindow === "monthly") {
-    return { kind: "monthly", windowDurationMins: undefined, shortLabel: "Monthly" };
-  }
-  const fallbackWindow = typeof bucket.window === "string" ? bucket.window.trim() : "";
-  return {
-    kind: "other",
-    windowDurationMins: undefined,
-    shortLabel: bucketName || fallbackWindow || bucketId || "Quota",
-  };
-}
-
-function normalizeBucketId(bucketId: string, groupLabel: string, shortLabel: string): string {
-  switch (bucketId) {
-    case "gemini-5h":
-      return "gemini_5h";
-    case "gemini-weekly":
-      return "gemini_weekly";
-    case "3p-5h":
-      return "third_party_5h";
-    case "3p-weekly":
-      return "third_party_weekly";
-    default: {
-      const raw = bucketId || `${groupLabel}_${shortLabel}`;
-      const normalized = raw
-        .toLowerCase()
-        .replace(/^3p(?=[-_])/, "third_party")
-        .replace(/[^a-z0-9]+/g, "_")
-        .replace(/^_|_$/g, "");
-      return normalized || "quota";
-    }
-  }
-}
-
-function parseOptionalResetTime(rawResetTime: unknown): string | undefined {
-  if (typeof rawResetTime !== "string") return undefined;
-  const trimmed = rawResetTime.trim();
-  if (!trimmed) return undefined;
-  const parsed = DateTime.make(trimmed);
-  if (Option.isNone(parsed) || DateTime.toEpochMillis(parsed.value) <= 1_000) {
-    return undefined;
-  }
-  return DateTime.formatIso(parsed.value);
-}
-
-/** Parse `antigravity -p "/quota" --output-format json` stdout/stderr into T3 usage limits. */
-export function parseAntigravityQuotaOutput(input: {
-  readonly stdout: string;
-  readonly stderr?: string;
-  readonly checkedAt: string;
-}): AntigravityQuotaParseResult {
-  if (
-    AUTH_PROMPT_PATTERN.test(input.stdout) ||
-    (input.stderr !== undefined && AUTH_PROMPT_PATTERN.test(input.stderr))
-  ) {
-    return { _tag: "unauthenticated" };
-  }
-
-  const payload = parseQuotaPayload(input.stdout);
-  if (payload === null || payload.status !== "SUCCESS") {
-    return { _tag: "invalid" };
-  }
-
-  const command = isRecord(payload.command) ? payload.command : null;
-  const data = command && isRecord(command.data) ? command.data : null;
-  const groups = data && Array.isArray(data.groups) ? data.groups : null;
-  if (groups === null) {
-    return { _tag: "invalid" };
-  }
-
-  const seenIds = new Set<string>();
   const windows: ServerProviderUsageWindow[] = [];
-  for (const group of groups) {
-    if (!isRecord(group) || !Array.isArray(group.buckets)) continue;
-    const groupLabel = normalizeGroupLabel(group.name);
-    for (const bucket of group.buckets) {
-      if (!isRecord(bucket)) continue;
-      if (
-        typeof bucket.remaining_fraction !== "number" ||
-        !Number.isFinite(bucket.remaining_fraction)
-      ) {
-        continue;
-      }
-      const remaining = Math.max(0, Math.min(1, bucket.remaining_fraction));
-      const usedPercent = clampPercent((1 - remaining) * 100);
-      const bucketId = typeof bucket.id === "string" ? bucket.id.trim() : "";
-      const { kind, windowDurationMins, shortLabel } = normalizeBucketDescriptor(bucket);
-      const id = normalizeBucketId(bucketId, groupLabel, shortLabel);
-      if (seenIds.has(id)) continue;
-      seenIds.add(id);
-
-      const label = groupLabel ? `${groupLabel} · ${shortLabel}` : shortLabel;
-      const resetsAt = parseOptionalResetTime(bucket.reset_time);
+  for (const group of decoded.value.command.data.groups) {
+    for (const bucket of group.buckets ?? []) {
+      const fraction = bucket.remaining_fraction;
+      if (fraction === undefined || !Number.isFinite(fraction)) continue;
+      const window = WINDOWS[bucket.window ?? ""];
+      const reset = DateTime.make(bucket.reset_time ?? "");
+      // An untouched bucket reports the Unix epoch: its window has not started.
+      const resetsAt =
+        Option.isSome(reset) && DateTime.toEpochMillis(reset.value) > 0
+          ? DateTime.formatIso(reset.value)
+          : undefined;
       windows.push({
-        id,
-        kind,
-        label,
-        usedPercent,
-        ...(windowDurationMins !== undefined ? { windowDurationMins } : {}),
-        ...(resetsAt !== undefined ? { resetsAt } : {}),
+        id: bucket.id,
+        kind: window?.kind ?? "other",
+        label: `${group.name?.trim() || "Antigravity"} · ${window?.label ?? (bucket.name?.trim() || "Quota")}`,
+        usedPercent: clampPercent((1 - fraction) * 100),
+        ...(resetsAt ? { resetsAt } : {}),
+        ...(window ? { windowDurationMins: window.mins } : {}),
       });
     }
   }
-
-  if (windows.length === 0) {
-    return { _tag: "invalid" };
-  }
-
-  return {
-    _tag: "limits",
-    limits: makeUsageLimits({ checkedAt: input.checkedAt, windows }),
-  };
+  return windows.length > 0
+    ? makeUsageLimits({ checkedAt, windows })
+    : makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "probeFailed",
+        message: "Antigravity did not return usable quota information.",
+      });
 }
 
-const collectQuotaStream = <E>(
-  stream: Stream.Stream<Uint8Array, E>,
-): Effect.Effect<string, E | UnauthenticatedQuotaProbeError> =>
-  Effect.suspend(() => {
-    const decoder = new TextDecoder();
-    let bytes = 0;
-    let truncated = false;
-    let text = "";
-    return stream.pipe(
-      Stream.runForEach((chunk) => {
-        if (truncated) {
-          return Effect.void;
-        }
-        const remainingBytes = MAX_PROBE_OUTPUT_BYTES - bytes;
-        if (remainingBytes <= 0) {
-          truncated = true;
-          return Effect.void;
-        }
-        const nextChunk =
-          chunk.byteLength > remainingBytes ? chunk.subarray(0, remainingBytes) : chunk;
-        bytes += nextChunk.byteLength;
-        if (chunk.byteLength > remainingBytes) {
-          truncated = true;
-        }
-        text += decoder.decode(nextChunk, { stream: true });
-        if (AUTH_PROMPT_PATTERN.test(text)) {
-          return Effect.fail(new UnauthenticatedQuotaProbeError());
-        }
-        return Effect.void;
+export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
+  readonly profileDirectory: string;
+  readonly authMethod: AntigravitySettings["authMethod"];
+  readonly environment: NodeJS.ProcessEnv;
+  /** The executable sessions use, held for the duration of the read. */
+  readonly executable: Effect.Effect<
+    { readonly executablePath: string; readonly version: string | null },
+    AntigravityInstallationError,
+    Scope.Scope
+  >;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const caBundlePath = yield* resolveAntigravityCaBundle(
+    yield* HostProcess.Platform,
+    input.environment,
+  );
+  const tokenPath = path.join(input.profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+  const usageHome = path.join(input.profileDirectory, "usage-home");
+  const usageTokenPath = path.join(
+    usageHome,
+    ".gemini",
+    "antigravity-cli",
+    "antigravity-oauth-token",
+  );
+
+  const read = Effect.gen(function* () {
+    const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    // API-key and Agent Platform sign-ins have no account quota.
+    if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
+      return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
+    }
+    if (!(yield* fs.exists(tokenPath))) {
+      yield* fs.remove(usageTokenPath, { force: true });
+      return makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "unsupported",
+        message: SIGN_IN_MESSAGE,
+      });
+    }
+    const executable = yield* input.executable;
+    if (
+      executable.version !== null &&
+      compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
+    ) {
+      return makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "unsupported",
+        message: UPDATE_MESSAGE,
+      });
+    }
+    // Copy each time so the read follows the instance's current sign-in, not an older account.
+    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+    yield* fs.copyFile(tokenPath, usageTokenPath);
+    yield* fs.chmod(usageTokenPath, 0o600);
+    const child = yield* spawner.spawn(
+      ChildProcess.make(executable.executablePath, ["usage", "--json"], {
+        cwd: usageHome,
+        env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
+        extendEnv: false,
+        shell: false,
+        stdin: "ignore",
       }),
-      Effect.map(() => {
-        text += decoder.decode();
-        return text;
-      }),
+    );
+    const [stdout, stderr, exitCode] = yield* Effect.all(
+      [
+        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+        child.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    );
+    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    if (/please sign in/i.test(stderr.text)) {
+      return makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "unsupported",
+        message: SIGN_IN_MESSAGE,
+      });
+    }
+    // A PATH or custom executable has no known version until it rejects the subcommand.
+    if (/unexpected argument "usage"/.test(stderr.text)) {
+      return makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "unsupported",
+        message: UPDATE_MESSAGE,
+      });
+    }
+    return yield* Effect.logWarning("Antigravity usage read failed.", {
+      exitCode: Number(exitCode),
+    }).pipe(
+      Effect.as(
+        makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed", message: FAILED_MESSAGE }),
+      ),
     );
   });
 
-/**
- * Probe Antigravity's read-only `-p "/quota" --output-format json` command using the isolated
- * T3 profile directory, aborting immediately if the CLI asks for interactive OAuth login.
- */
-export const probeAntigravityUsageLimits = Effect.fn("probeAntigravityUsageLimits")(
-  function* (input: {
-    readonly executablePath: string;
-    readonly profileDirectory: string;
-    readonly tempDirectory: string;
-    readonly baseEnv?: NodeJS.ProcessEnv;
-    readonly auth: AntigravityAuthConfig;
-    readonly timeoutMs?: number;
-  }): Effect.fn.Return<
-    ServerProviderUsageLimits | undefined,
-    never,
-    ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
-  > {
-    const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    if (input.auth.authMethod !== "oauth-personal" && input.auth.authMethod !== "oauth-business") {
-      return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
-    }
-
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const platform = yield* HostProcess.Platform;
-
-    const result = yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* fs.makeDirectory(input.tempDirectory, { recursive: true });
-        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-quota-" });
-        const runtimeTempDirectory = yield* fs.makeTempDirectoryScoped({
-          directory: input.tempDirectory,
-          prefix: "quota-run-",
-        });
-        const env = buildAntigravityQuotaEnvironment({
-          profileDirectory: path.resolve(input.profileDirectory),
-          ...(input.baseEnv !== undefined ? { baseEnv: input.baseEnv } : {}),
-          auth: input.auth,
-          runtimeTempDirectory,
-          platform,
-        });
-        const child = yield* spawner.spawn(
-          ChildProcess.make(input.executablePath, ["-p", "/quota", "--output-format", "json"], {
-            cwd,
-            env,
-            extendEnv: false,
-            shell: false,
-            stdin: "ignore",
+  return {
+    probe: read.pipe(
+      Effect.scoped,
+      Effect.timeout("30 seconds"),
+      Effect.catch(() =>
+        Effect.map(DateTime.now, (now) =>
+          makeUnavailableUsageLimits({
+            checkedAt: DateTime.formatIso(now),
+            reason: "probeFailed",
+            message: FAILED_MESSAGE,
           }),
-        );
-        return yield* Effect.all(
-          [collectQuotaStream(child.stdout), collectQuotaStream(child.stderr), child.exitCode],
-          { concurrency: "unbounded" },
-        );
-      }),
-    ).pipe(Effect.timeout(input.timeoutMs ?? DEFAULT_QUOTA_PROBE_TIMEOUT_MS), Effect.result);
-
-    if (Result.isFailure(result)) {
-      if (isUnauthenticatedQuotaProbeError(result.failure)) {
-        return undefined;
-      }
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: PROBE_FAILED_MESSAGE,
-      });
-    }
-
-    const [stdout, stderr, exitCode] = result.success;
-    const parsed = parseAntigravityQuotaOutput({ stdout, stderr, checkedAt });
-    if (parsed._tag === "unauthenticated") {
-      return undefined;
-    }
-    if (Number(exitCode) !== 0 || parsed._tag !== "limits") {
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: PROBE_FAILED_MESSAGE,
-      });
-    }
-    return parsed.limits;
-  },
-);
+        ),
+      ),
+    ),
+    // Sign-out removes the copied credential with the instance's own.
+    clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
+  };
+});

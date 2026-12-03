@@ -31,7 +31,7 @@ export function artifactShelfBannerItem(
           return src ? [{ id: artifact.id, name: artifact.name, src }] : [];
         })
     : [];
-  const title = resolve(msg("This turn's artifacts {count}", { count: artifacts.length }));
+  const title = resolve(msg`This turn's artifacts ${{ count: artifacts.length }}`);
   const more = artifacts.length - names.length;
   return {
     id: "turn-artifacts",
@@ -57,7 +57,7 @@ export function artifactShelfBannerItem(
           <span className="truncate">{title}</span>
         </span>
       ),
-    description: `${names.join(" · ")}${more > 0 ? ` · ${resolve(msg("+{count} more", { count: more }))}` : ""}`,
+    description: `${names.join(" · ")}${more > 0 ? ` · ${resolve(msg`+${{ count: more }} more`)}` : ""}`,
     actions: (
       <Button size="xs" variant="ghost" onClick={onView}>
         {resolve(msg("View in panel"))}

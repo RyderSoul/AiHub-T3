@@ -2,11 +2,18 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import {
   AntigravitySettings,
   ProviderDriverKind,
+  type ProviderInstallState,
   ProviderSetupError,
   RuntimeMode,
   type ServerProvider,
   settingsSecretLiteral,
 } from "@t3tools/contracts";
+import {
+  createProviderVersionAdvisory,
+  makeManualOnlyProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilities,
+} from "@t3tools/provider-core/server/maintenanceResolver";
+import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -16,8 +23,6 @@ import {
 } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -26,18 +31,14 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as AcpErrors from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import {
   isAntigravityTextGenerationAvailable,
   makeAntigravityTextGeneration,
@@ -45,7 +46,6 @@ import {
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
-import { probeAntigravityUsageLimits } from "../antigravityUsageLimits.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   antigravityAuthConfigIssue,
@@ -83,9 +83,9 @@ import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeL
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
-  ExplicitUsageLimitsRefresh,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
+import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
@@ -112,8 +112,52 @@ const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
-const USAGE_LIMITS_TTL_MS = 5 * 60_000;
-const USAGE_LIMITS_FAILED_TTL_MS = 60_000;
+
+const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
+  "downloading",
+  "extracting",
+  "verifying",
+]);
+
+/**
+ * The managed runtime can only move to the release the installation offers, so any other
+ * version is behind it, the same rule as the setup section's update button.
+ */
+function antigravityMaintenanceCapabilities(
+  state: ProviderInstallState | undefined,
+  run: ProviderMaintenanceManagedAction["run"],
+): ProviderMaintenanceCapabilities {
+  const manual = makeManualOnlyProviderMaintenanceCapabilities({
+    provider: DRIVER,
+    packageName: null,
+  });
+  if (state?.installedVersion == null) return manual;
+  return {
+    ...manual,
+    latestVersion: state.version,
+    compareVersions: (current, latest) => (current === latest ? 0 : -1),
+    managedUpdate: { lockKey: `${DRIVER}-managed`, run },
+  };
+}
+
+// The install state names the active runtime; the snapshot's version waits for the next probe.
+function withVersionAdvisory(
+  snapshot: ServerProvider,
+  state: ProviderInstallState | undefined,
+  run: ProviderMaintenanceManagedAction["run"],
+): ServerProvider {
+  if (state?.installedVersion == null || state.version === null) return snapshot;
+  return {
+    ...snapshot,
+    versionAdvisory: createProviderVersionAdvisory({
+      driver: DRIVER,
+      currentVersion: state.installedVersion,
+      latestVersion: state.version,
+      checkedAt: snapshot.checkedAt,
+      maintenanceCapabilities: antigravityMaintenanceCapabilities(state, run),
+    }),
+  };
+}
 
 // Keep upstream diagnostics in cause; only recognized, fixed text reaches clients.
 function refreshFailureDetail(cause: unknown) {
@@ -162,8 +206,8 @@ export const AntigravityDriver: ProviderDriver<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
-    const driverScope = yield* Effect.scope;
     const selfInvocation = yield* resolveSelfInvocation();
+    const driverScope = yield* Effect.scope;
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
@@ -250,9 +294,54 @@ export const AntigravityDriver: ProviderDriver<
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    // A custom executable path takes precedence over the managed runtime.
+    const managedRuntimeState = installation.state.pipe(
+      Effect.map((state) => (settings.binaryPath.trim() === "" ? state : undefined)),
+    );
+    const updateChecksEnabled = host.settings.get.pipe(
+      Effect.map((current) => current.enableProviderUpdateChecks),
+      Effect.orElseSucceed(() => true),
+    );
+    const updateManagedRuntime: ProviderMaintenanceManagedAction["run"] = Effect.fn(
+      "AntigravityDriver.updateManagedRuntime",
+    )(function* (onProgress) {
+      const started = yield* installation.start;
+      // Download progress repeats one state many times, so each phase reports once.
+      const finished = yield* installation.changes.pipe(
+        Stream.takeUntil(
+          (state) =>
+            state.operationId !== started.operationId || !INSTALLING_PHASES.has(state.phase),
+        ),
+        Stream.changesWith(
+          (previous, next) => previous.phase === next.phase && previous.message === next.message,
+        ),
+        Stream.tap((state) =>
+          state.message !== null && INSTALLING_PHASES.has(state.phase)
+            ? onProgress(state.message)
+            : Effect.void,
+        ),
+        Stream.runLast,
+        Effect.map(Option.getOrElse(() => started)),
+      );
+      if (finished.phase !== "succeeded") {
+        return yield* new AntigravityInstallation.AntigravityInstallationError({
+          operation: "update",
+          detail: finished.message ?? "Could not update the Antigravity runtime.",
+        });
+      }
+    });
+    const resolveMaintenance = managedRuntimeState.pipe(
+      Effect.map((state) => antigravityMaintenanceCapabilities(state, updateManagedRuntime)),
+    );
     const classifyModels = (draft: ServerProviderDraft) =>
-      currentCatalog.pipe(
-        Effect.map((catalog) => stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog))),
+      Effect.all([currentCatalog, managedRuntimeState, updateChecksEnabled]).pipe(
+        Effect.map(([catalog, state, checksEnabled]) =>
+          withVersionAdvisory(
+            stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog)),
+            checksEnabled ? state : undefined,
+            updateManagedRuntime,
+          ),
+        ),
       );
 
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
@@ -582,7 +671,11 @@ export const AntigravityDriver: ProviderDriver<
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
       makeRuntime: makeDisposableRuntime,
-      onAuthenticated: publishCatalog,
+      // A new sign-in may be another account; drop any in-flight quota read first.
+      onAuthenticated: (started, runtime) =>
+        Effect.suspend(() => provider.onSignedIn).pipe(
+          Effect.andThen(publishCatalog(started, runtime)),
+        ),
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
@@ -599,6 +692,11 @@ export const AntigravityDriver: ProviderDriver<
           operation: "configure",
           detail: authConfigIssue,
         });
+      }
+      // Rate-limited and gated on the update-checks setting inside the installation. Runs before
+      // resolution, so a runtime this release refuses is still offered its update.
+      if ((yield* managedRuntimeState)?.installedVersion != null) {
+        yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
         Effect.mapError(
@@ -654,86 +752,47 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
-    const usageLimitsCache = yield* Ref.make<
-      { readonly atMs: number; readonly limits: ServerProvider["usageLimits"] } | undefined
-    >(undefined);
-    const usageLimitsSemaphore = yield* Semaphore.make(1);
-    const invalidateUsageCache = Ref.set(usageLimitsCache, undefined);
-    const checkUsageLimits: Effect.Effect<ServerProvider["usageLimits"]> =
-      usageLimitsSemaphore.withPermits(1)(
-        Effect.gen(function* () {
-          if (!settings.enabled || authConfigIssue !== null) return undefined;
-          const nowMs = yield* Clock.currentTimeMillis;
-          const cached = yield* Ref.get(usageLimitsCache);
-          if (cached !== undefined && cached.limits !== undefined) {
-            const ttlMs =
-              cached.limits.unavailable?.reason === "probeFailed"
-                ? USAGE_LIMITS_FAILED_TTL_MS
-                : USAGE_LIMITS_TTL_MS;
-            if (nowMs - cached.atMs < ttlMs) {
-              return cached.limits;
-            }
-          }
-          if (auth.authMethod !== "oauth-personal" && auth.authMethod !== "oauth-business") {
-            const checkedAt = DateTime.formatIso(yield* DateTime.now);
-            const unsupported = makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
-            yield* Ref.set(usageLimitsCache, { atMs: nowMs, limits: unsupported });
-            return unsupported;
-          }
-          const resolved = yield* installation
-            .resolve(settings.binaryPath, processEnvironment)
-            .pipe(Effect.result);
-          if (Result.isFailure(resolved)) {
-            return undefined;
-          }
-          const executable = resolved.success;
-          if (executable.version) {
-            const refused = yield* runtimeIncompatibility(executable, executable.version);
-            if (refused) {
-              return undefined;
-            }
-          } else {
-            if (rejectedExternalRuntime !== undefined) {
-              return undefined;
-            }
-            const explicitUsageRefresh = yield* ExplicitUsageLimitsRefresh;
-            if (!explicitUsageRefresh) {
-              const [genericDemand, instanceDemand] = yield* Effect.all([
-                host.shouldRunBackgroundWork({ type: "provider-status" }),
-                host.shouldRunBackgroundWork({ type: "provider-status", instanceId }),
-              ]);
-              if (!genericDemand && !instanceDemand) {
-                return undefined;
-              }
-            }
-          }
-          const limits = yield* probeAntigravityUsageLimits({
-            executablePath: executable.executablePath,
-            profileDirectory,
-            tempDirectory: directories.runtimeTemp,
-            baseEnv: processEnvironment,
-            auth,
-          }).pipe(
-            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.provideService(Path.Path, path),
-          );
-          if (limits !== undefined) {
-            yield* Ref.set(usageLimitsCache, {
-              atMs: yield* Clock.currentTimeMillis,
-              limits,
-            });
-          }
-          return limits;
-        }),
-      );
-
+    const usage = yield* makeAntigravityUsageProbe({
+      profileDirectory,
+      authMethod: auth.authMethod,
+      environment: processEnvironment,
+      executable: installation.acquire(settings.binaryPath, processEnvironment),
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
+      resolveMaintenance,
+      snapshotInputChanges: Stream.merge(
+        installation.changes.pipe(
+          Stream.changesWith(
+            (previous, next) =>
+              previous.version === next.version &&
+              previous.installedVersion === next.installedVersion,
+          ),
+        ),
+        host.settings.changes.pipe(
+          Stream.map((current) => current.enableProviderUpdateChecks),
+          Stream.changes,
+          Stream.tap((checksEnabled) =>
+            checksEnabled
+              ? managedRuntimeState.pipe(
+                  Effect.flatMap((state) =>
+                    state?.installedVersion != null
+                      ? Effect.forkIn(installation.checkForUpdate, driverScope)
+                      : Effect.void,
+                  ),
+                )
+              : Effect.void,
+          ),
+        ),
+      ),
       probe,
-      checkUsageLimits,
-      invalidateUsageCache,
+      probeUsage: usage.probe,
+      clearUsage: usage.clear,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
@@ -921,6 +980,7 @@ export const AntigravityDriver: ProviderDriver<
       orchestrationAdapter,
       textGeneration,
       auth: authFlow.controller,
+      invalidateCaches: installation.invalidateUpdateCheck,
       refreshModels,
     } satisfies ProviderInstance;
   }),

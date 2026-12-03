@@ -75,10 +75,10 @@ function formatQuotaWindowValue(
   gt: ReturnType<typeof useGT>,
 ): string | null {
   if (window.remainingPercent !== undefined) {
-    return gt("{percent}% left", { percent: Math.round(window.remainingPercent) });
+    return gt`${{ percent: Math.round(window.remainingPercent) }}% left`;
   }
   if (window.usedPercent !== undefined) {
-    return gt("{percent}% used", { percent: Math.round(window.usedPercent) });
+    return gt`${{ percent: Math.round(window.usedPercent) }}% used`;
   }
   if (window.remaining !== undefined && window.limit !== undefined) {
     return `${formatCount(window.remaining, locale)} / ${formatCount(window.limit, locale)}`;
@@ -133,9 +133,7 @@ function QuotaCard({
             const valueText = formatQuotaWindowValue(window, locale, gt);
             return (
               <div key={key} className="flex items-baseline justify-between gap-2 text-xs">
-                <span className="truncate text-muted-foreground">
-                  {window.label ?? gt("Window")}
-                </span>
+                <span className="truncate text-muted-foreground">{window.label ?? gt`Window`}</span>
                 {valueText !== null ? (
                   <span className="shrink-0 text-foreground tabular-nums">{valueText}</span>
                 ) : null}
@@ -159,17 +157,14 @@ function formatEstimatedCost(
     return { text: formatUsd(estimatedCostUsd, locale), muted: false };
   }
   if (calls > 0 && (unpricedModels?.length ?? 0) > 0) {
-    return { text: gt("Unpriced"), muted: true };
+    return { text: gt`Unpriced`, muted: true };
   }
   return { text: "-", muted: true };
 }
 
 function formatUnpricedModelList(models: readonly string[], gt: ReturnType<typeof useGT>): string {
   if (models.length <= 4) return models.join(", ");
-  return gt("{models} (+{count} more)", {
-    models: models.slice(0, 4).join(", "),
-    count: models.length - 4,
-  });
+  return gt`${{ models: models.slice(0, 4).join(", ") }} (+${{ count: models.length - 4 }} more)`;
 }
 
 function SummaryMetric({
@@ -236,20 +231,10 @@ export function MagpieLedgerSection({
   const totalTokens = totalTokensOf(data.totals);
   const windowLabel =
     days === null
-      ? gt("All time · {calls} calls · {tokens} tokens", {
-          calls: formatCount(data.totals.calls, locale),
-          tokens: formatTokens(totalTokens),
-        })
+      ? gt`All time · ${{ calls: formatCount(data.totals.calls, locale) }} calls · ${{ tokens: formatTokens(totalTokens) }} tokens`
       : windowDays === 1
-        ? gt("Showing last 7 days · {calls} calls · {tokens} tokens", {
-            calls: formatCount(data.totals.calls, locale),
-            tokens: formatTokens(totalTokens),
-          })
-        : gt("Last {days} days · {calls} calls · {tokens} tokens", {
-            days,
-            calls: formatCount(data.totals.calls, locale),
-            tokens: formatTokens(totalTokens),
-          });
+        ? gt`Showing last 7 days · ${{ calls: formatCount(data.totals.calls, locale) }} calls · ${{ tokens: formatTokens(totalTokens) }} tokens`
+        : gt`Last ${{ days }} days · ${{ calls: formatCount(data.totals.calls, locale) }} calls · ${{ tokens: formatTokens(totalTokens) }} tokens`;
   const selectedWindowDays = windowDays === 1 ? 7 : windowDays;
 
   const computerPeak = data.computers.reduce(
@@ -290,7 +275,7 @@ export function MagpieLedgerSection({
         <div className="flex items-center gap-2">
           {selectedWindowDays !== null ? (
             <ToggleGroup
-              aria-label={gt("Magpie ledger period")}
+              aria-label={gt`Magpie ledger period`}
               variant="segmented"
               value={[showAllTime ? "all" : "window"]}
               onValueChange={(next) => {
@@ -299,7 +284,7 @@ export function MagpieLedgerSection({
                 if (value === "window") setShowAllTime(false);
               }}
             >
-              <Toggle value="window">{gt("{days} days", { days: selectedWindowDays })}</Toggle>
+              <Toggle value="window">{gt`${{ days: selectedWindowDays }} days`}</Toggle>
               <Toggle value="all">
                 <T>All time</T>
               </Toggle>
@@ -308,7 +293,7 @@ export function MagpieLedgerSection({
           {snapshot === undefined ? (
             <Button
               onClick={query.refresh}
-              aria-label={gt("Refresh Magpie ledger")}
+              aria-label={gt`Refresh Magpie ledger`}
               aria-busy={loading}
               disabled={loading}
               size="icon-sm"
@@ -323,32 +308,32 @@ export function MagpieLedgerSection({
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 sm:grid-cols-3 md:grid-cols-6">
         <SummaryMetric
           loading={loading}
-          label={gt("Calls")}
+          label={gt`Calls`}
           value={formatCount(data.totals.calls, locale)}
         />
         <SummaryMetric
           loading={loading}
-          label={gt("Input", { $context: "input tokens" })}
+          label={gt({ context: "input tokens" })`Input`}
           value={formatTokens(data.totals.inputTokens)}
         />
         <SummaryMetric
           loading={loading}
-          label={gt("Output", { $context: "output tokens" })}
+          label={gt({ context: "output tokens" })`Output`}
           value={formatTokens(data.totals.outputTokens)}
         />
         <SummaryMetric
           loading={loading}
-          label={gt("Cache read")}
+          label={gt`Cache read`}
           value={formatTokens(data.totals.cacheReadTokens)}
         />
         <SummaryMetric
           loading={loading}
-          label={gt("Cache write")}
+          label={gt`Cache write`}
           value={formatTokens(data.totals.cacheWriteTokens)}
         />
         <SummaryMetric
           loading={loading}
-          label={gt("Estimated cost")}
+          label={gt`Estimated cost`}
           value={totalCost.text}
           muted={totalCost.muted}
         />
@@ -357,12 +342,8 @@ export function MagpieLedgerSection({
       {totalUnpricedModels.length > 0 ? (
         <p className={cn("-mt-3 text-xs text-muted-foreground", rowFigures)}>
           {data.totals.estimatedCostUsd !== undefined
-            ? gt("API estimate excludes unpriced models: {models}", {
-                models: formatUnpricedModelList(totalUnpricedModels, gt),
-              })
-            : gt("No pricing rates available for: {models}", {
-                models: formatUnpricedModelList(totalUnpricedModels, gt),
-              })}
+            ? gt`API estimate excludes unpriced models: ${{ models: formatUnpricedModelList(totalUnpricedModels, gt) }}`
+            : gt`No pricing rates available for: ${{ models: formatUnpricedModelList(totalUnpricedModels, gt) }}`}
         </p>
       ) : null}
 

@@ -70,7 +70,7 @@ function EnvironmentSwitcherMenuItem({
                   probe.reachable ? "text-success" : "text-destructive",
                 )}
               >
-                {probe.reachable ? gt("{ms} ms", { ms: probe.rttMs }) : gt("Unreachable")}
+                {probe.reachable ? gt`${{ ms: probe.rttMs }} ms` : gt`Unreachable`}
               </span>
             ) : null}
           </span>
@@ -119,9 +119,7 @@ export const SidebarEnvironmentSwitcher = memo(function SidebarEnvironmentSwitch
     <SidebarMenu>
       <SidebarMenuItem>
         <Menu>
-          <MenuTrigger
-            render={<SidebarMenuButton size="sm" aria-label={gt("Switch active host")} />}
-          >
+          <MenuTrigger render={<SidebarMenuButton size="sm" aria-label={gt`Switch active host`} />}>
             <span className="flex w-full min-w-0 items-center justify-between gap-2 text-xs">
               <span className="flex min-w-0 items-center gap-2">
                 <span
@@ -135,21 +133,18 @@ export const SidebarEnvironmentSwitcher = memo(function SidebarEnvironmentSwitch
                 />
                 <ServerIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="truncate font-medium text-foreground">
-                  {activeEnvironment?.label ?? gt("No active host")}
+                  {activeEnvironment?.label ?? gt`No active host`}
                 </span>
               </span>
               <span className="flex shrink-0 items-center gap-1.5">
                 {activeProbe?.status === "ready" && activeProbe.reachable ? (
                   <span className="text-2xs text-muted-foreground tabular-nums">
-                    {gt("{ms} ms", { ms: activeProbe.rttMs })}
+                    {gt`${{ ms: activeProbe.rttMs }} ms`}
                   </span>
                 ) : null}
                 <Badge size="sm" variant="secondary">
                   <span className="font-normal tabular-nums">
-                    {gt("{connected}/{total}", {
-                      connected: connectedCount,
-                      total: environments.length,
-                    })}
+                    {gt`${{ connected: connectedCount }}/${{ total: environments.length }}`}
                   </span>
                 </Badge>
                 <ChevronsUpDownIcon className="size-3 text-muted-foreground" aria-hidden />
@@ -159,10 +154,7 @@ export const SidebarEnvironmentSwitcher = memo(function SidebarEnvironmentSwitch
           <MenuPopup align="start" side="top" className="w-64">
             <MenuGroup>
               <MenuGroupLabel>
-                {gt("Hosts ({connected}/{total} online)", {
-                  connected: connectedCount,
-                  total: environments.length,
-                })}
+                {gt`Hosts (${{ connected: connectedCount }}/${{ total: environments.length }} online)`}
               </MenuGroupLabel>
               <div className="max-h-64 overflow-y-auto">
                 {environments.map((environment) => (
@@ -178,7 +170,7 @@ export const SidebarEnvironmentSwitcher = memo(function SidebarEnvironmentSwitch
             <MenuSeparator />
             <MenuItem disabled={isProbingAll} onClick={() => void handleCheckAll()}>
               <ActivityIcon className={isProbingAll ? "animate-pulse" : undefined} />
-              {isProbingAll ? gt("Checking latencies…") : gt("Check all latencies")}
+              {isProbingAll ? gt`Checking latencies…` : gt`Check all latencies`}
             </MenuItem>
             <MenuItem onClick={() => void navigate({ to: "/settings/connections" })}>
               <Settings2Icon />

@@ -4,7 +4,7 @@ import type {
   OrchestrationV2RunStatus,
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { msg, part, plural, useGT, useLocale, useMessages } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
 import { memo, useState } from "react";
 
@@ -131,9 +131,9 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
 
   const headerValue =
     state.kind === "idle"
-      ? gt("0%")
+      ? gt`0%`
       : state.percentage !== null
-        ? gt("{percent}%", { percent: state.percentage })
+        ? gt`${{ percent: state.percentage }}%`
         : formatContextWindowTokens(state.usedTokens);
   const fillWidth =
     state.kind === "active" && state.rawPercentage !== null
@@ -156,7 +156,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
   const activeStatusLabel =
     session?.current != null
       ? disconnected
-        ? gt("Disconnected")
+        ? gt`Disconnected`
         : m(ACTIVE_RUN_STATUS_LABELS[session.current.status] ?? IN_PROGRESS_STATUS_LABEL)
       : null;
   const displayRounds =
@@ -180,11 +180,11 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
     <section
       className="space-y-3 text-xs text-muted-foreground"
       data-composer-context-popover
-      aria-label={gt("Context window")}
+      aria-label={gt`Context window`}
     >
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-foreground">{gt("Context window")}</span>
+          <span className="font-medium text-foreground">{gt`Context window`}</span>
           <span
             className={cn(
               "font-medium tabular-nums",
@@ -214,25 +214,18 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
         </div>
 
         {state.kind === "idle" ? (
-          <p>{gt("No context usage reported yet.")}</p>
+          <p>{gt`No context usage reported yet.`}</p>
         ) : (
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2 tabular-nums">
               <span>
                 {state.maxTokens !== null
-                  ? gt("{used} of {max} tokens", {
-                      used: state.usedTokens.toLocaleString(locale),
-                      max: state.maxTokens.toLocaleString(locale),
-                    })
-                  : gt("{used} tokens used", {
-                      used: state.usedTokens.toLocaleString(locale),
-                    })}
+                  ? gt`${{ used: state.usedTokens.toLocaleString(locale) }} of ${{ max: state.maxTokens.toLocaleString(locale) }} tokens`
+                  : gt`${{ used: state.usedTokens.toLocaleString(locale) }} tokens used`}
               </span>
               {state.remainingTokens !== null ? (
                 <span>
-                  {gt("{remaining} left", {
-                    remaining: formatContextWindowTokens(state.remainingTokens),
-                  })}
+                  {gt`${{ remaining: formatContextWindowTokens(state.remainingTokens) }} left`}
                 </span>
               ) : null}
             </div>
@@ -243,9 +236,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
             ) : null}
             {promptCacheRemainingMs > 0 ? (
               <p className="text-2xs text-muted-foreground/90 tabular-nums">
-                {gt("Prompt cache expires in {duration}", {
-                  duration: formatDuration(promptCacheRemainingMs, m),
-                })}
+                {gt`Prompt cache expires in ${{ duration: formatDuration(promptCacheRemainingMs, m) }}`}
               </p>
             ) : null}
           </div>
@@ -255,7 +246,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
       {showSessionOverview ? (
         <div className="space-y-2 border-t border-border/60 pt-2.5" data-composer-session-overview>
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-foreground/85">{gt("Session overview")}</span>
+            <span className="font-medium text-foreground/85">{gt`Session overview`}</span>
             {activeStatusLabel !== null ? (
               <Badge size="sm" variant={disconnected ? "warning" : "info"}>
                 <span className="tabular-nums">{activeStatusLabel}</span>
@@ -269,31 +260,37 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
 
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-              <div className="text-2xs text-muted-foreground">{gt("Rounds & steps")}</div>
+              <div className="text-2xs text-muted-foreground">{gt`Rounds & steps`}</div>
               <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
-                {gt("{count, plural, one {{count} round} other {{count} rounds}}", {
-                  count: displayRounds,
-                })}
+                {gt`${plural(
+                  { count: displayRounds },
+                  {
+                    one: part`${{ count: displayRounds }} round`,
+                    other: part`${{ count: displayRounds }} rounds`,
+                  },
+                )}`}
               </div>
               <div className="text-2xs text-muted-foreground tabular-nums">
-                {gt("{count, plural, one {{count} step} other {{count} steps}}", {
-                  count: session.steps,
-                })}
+                {gt`${plural(
+                  { count: session.steps },
+                  {
+                    one: part`${{ count: session.steps }} step`,
+                    other: part`${{ count: session.steps }} steps`,
+                  },
+                )}`}
               </div>
             </div>
 
             <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-              <div className="text-2xs text-muted-foreground">{gt("Average rate")}</div>
+              <div className="text-2xs text-muted-foreground">{gt`Average rate`}</div>
               <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
                 {session.outputRate !== null
-                  ? gt("{rate} tok/s", { rate: session.outputRate.toFixed(1) })
-                  : gt("Not reported")}
+                  ? gt`${{ rate: session.outputRate.toFixed(1) }} tok/s`
+                  : gt`Not reported`}
               </div>
               {session.firstResponseMs !== null ? (
                 <div className="text-2xs text-muted-foreground tabular-nums">
-                  {gt("First reply {duration}", {
-                    duration: formatDuration(session.firstResponseMs, m),
-                  })}
+                  {gt`First reply ${{ duration: formatDuration(session.firstResponseMs, m) }}`}
                 </div>
               ) : null}
             </div>
@@ -302,20 +299,23 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
           {session.current !== null ? (
             <div className="flex items-center justify-between gap-2 text-2xs tabular-nums">
               <span>
-                {gt("Round {round} · {steps, plural, one {{steps} step} other {{steps} steps}}", {
-                  round: session.current.roundNumber,
-                  steps: session.current.steps,
-                })}
+                {gt`Round ${{ round: session.current.roundNumber }} · ${plural(
+                  { steps: session.current.steps },
+                  {
+                    one: part`${{ steps: session.current.steps }} step`,
+                    other: part`${{ steps: session.current.steps }} steps`,
+                  },
+                )}`}
               </span>
               <span className="text-foreground/85">
                 {disconnected
-                  ? gt("Disconnected")
-                  : gt("Elapsed {duration}", {
+                  ? gt`Disconnected`
+                  : gt`Elapsed ${{
                       duration: formatDuration(
                         Math.max(0, effectiveNow - session.current.startMs),
                         m,
                       ),
-                    })}
+                    }}`}
               </span>
             </div>
           ) : null}
@@ -343,10 +343,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
                     aria-hidden
                   />
                   <span>
-                    {gt("Model {percent}% · {duration}", {
-                      percent: session.modelTimePercent,
-                      duration: formatDuration(session.modelMs, m),
-                    })}
+                    {gt`Model ${{ percent: session.modelTimePercent }}% · ${{ duration: formatDuration(session.modelMs, m) }}`}
                   </span>
                 </span>
                 <span className="inline-flex items-center gap-1">
@@ -355,10 +352,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
                     aria-hidden
                   />
                   <span>
-                    {gt("Tools {percent}% · {duration}", {
-                      percent: session.toolTimePercent,
-                      duration: formatDuration(session.toolMs, m),
-                    })}
+                    {gt`Tools ${{ percent: session.toolTimePercent }}% · ${{ duration: formatDuration(session.toolMs, m) }}`}
                   </span>
                 </span>
               </div>
@@ -370,11 +364,11 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
       {showSessionTokens ? (
         <div className="space-y-2 border-t border-border/60 pt-2.5" data-composer-session-tokens>
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-foreground/85">{gt("Session tokens & cache")}</span>
+            <span className="font-medium text-foreground/85">{gt`Session tokens & cache`}</span>
             {session.cacheHitPercent !== null ? (
               <Badge size="sm" variant={session.cacheHitPercent >= 50 ? "success" : "secondary"}>
                 <span className="tabular-nums">
-                  {gt("Hit {percent}%", { percent: session.cacheHitPercent })}
+                  {gt`Hit ${{ percent: session.cacheHitPercent }}%`}
                 </span>
               </Badge>
             ) : null}
@@ -382,20 +376,20 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
 
           <div className="grid grid-cols-2 gap-2">
             <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-              <div className="text-2xs text-muted-foreground">{gt("Total tokens")}</div>
+              <div className="text-2xs text-muted-foreground">{gt`Total tokens`}</div>
               <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
                 {session.totalTokens !== null
                   ? formatCompactTokenCount(session.totalTokens)
-                  : gt("Not reported")}
+                  : gt`Not reported`}
               </div>
             </div>
 
             <div className="rounded-md bg-muted/40 px-2.5 py-1.5">
-              <div className="text-2xs text-muted-foreground">{gt("Cache read")}</div>
+              <div className="text-2xs text-muted-foreground">{gt`Cache read`}</div>
               <div className="mt-0.5 text-sm font-semibold text-foreground tabular-nums">
                 {session.cachedInputTokens !== null
                   ? formatCompactTokenCount(session.cachedInputTokens)
-                  : gt("Not reported")}
+                  : gt`Not reported`}
               </div>
             </div>
           </div>
@@ -404,7 +398,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
             <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-2xs tabular-nums">
               {session.inputTokens !== null ? (
                 <div className="flex items-center justify-between gap-2">
-                  <span>{gt("Input", { $context: "input tokens" })}</span>
+                  <span>{gt({ context: "input tokens" })`Input`}</span>
                   <span className="font-medium text-foreground">
                     {formatCompactTokenCount(session.inputTokens)}
                   </span>
@@ -412,7 +406,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
               ) : null}
               {session.outputTokens !== null ? (
                 <div className="flex items-center justify-between gap-2">
-                  <span>{gt("Output")}</span>
+                  <span>{gt`Output`}</span>
                   <span className="font-medium text-foreground">
                     {formatCompactTokenCount(session.outputTokens)}
                   </span>
@@ -420,7 +414,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
               ) : null}
               {session.cacheCreationTokens !== null && session.cacheCreationTokens > 0 ? (
                 <div className="flex items-center justify-between gap-2">
-                  <span>{gt("Cache write")}</span>
+                  <span>{gt`Cache write`}</span>
                   <span className="font-medium text-foreground">
                     {formatCompactTokenCount(session.cacheCreationTokens)}
                   </span>
@@ -428,7 +422,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
               ) : null}
               {session.reasoningTokens !== null && session.reasoningTokens > 0 ? (
                 <div className="flex items-center justify-between gap-2">
-                  <span>{gt("Reasoning")}</span>
+                  <span>{gt`Reasoning`}</span>
                   <span className="font-medium text-foreground">
                     {formatCompactTokenCount(session.reasoningTokens)}
                   </span>
@@ -436,7 +430,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
               ) : null}
               {session.otherTokens !== null && session.otherTokens > 0 ? (
                 <div className="flex items-center justify-between gap-2">
-                  <span>{gt("Subagents & other")}</span>
+                  <span>{gt`Subagents & other`}</span>
                   <span className="font-medium text-foreground">
                     {formatCompactTokenCount(session.otherTokens)}
                   </span>
@@ -444,7 +438,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
               ) : null}
               {costText !== null ? (
                 <div className="flex items-center justify-between gap-2">
-                  <span>{gt("Cost")}</span>
+                  <span>{gt`Cost`}</span>
                   <span className="font-medium text-foreground">{costText}</span>
                 </div>
               ) : null}
@@ -456,10 +450,10 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
       {state.kind === "active" && state.breakdown !== null ? (
         <div className="space-y-1.5 border-t border-border/60 pt-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-foreground/85">{gt("Latest turn tokens")}</span>
+            <span className="font-medium text-foreground/85">{gt`Latest turn tokens`}</span>
             {state.breakdown.cacheHitPercent !== null && state.breakdown.cacheHitPercent > 0 ? (
               <span className="text-2xs tabular-nums text-muted-foreground">
-                {gt("Cache {percent}%", { percent: state.breakdown.cacheHitPercent })}
+                {gt`Cache ${{ percent: state.breakdown.cacheHitPercent }}%`}
               </span>
             ) : null}
           </div>
@@ -469,7 +463,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
           >
             {state.breakdown.inputTokens !== null ? (
               <>
-                <dt>{gt("Input", { $context: "input tokens" })}</dt>
+                <dt>{gt({ context: "input tokens" })`Input`}</dt>
                 <dd className="text-right text-foreground">
                   {state.breakdown.inputTokens.toLocaleString(locale)}
                 </dd>
@@ -477,7 +471,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
             ) : null}
             {state.breakdown.outputTokens !== null ? (
               <>
-                <dt>{gt("Output")}</dt>
+                <dt>{gt`Output`}</dt>
                 <dd className="text-right text-foreground">
                   {state.breakdown.outputTokens.toLocaleString(locale)}
                 </dd>
@@ -485,7 +479,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
             ) : null}
             {state.breakdown.cachedInputTokens !== null && state.breakdown.cachedInputTokens > 0 ? (
               <>
-                <dt>{gt("Cached input")}</dt>
+                <dt>{gt`Cached input`}</dt>
                 <dd className="text-right text-foreground">
                   {state.breakdown.cachedInputTokens.toLocaleString(locale)}
                 </dd>
@@ -494,7 +488,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
             {state.breakdown.cacheCreationTokens !== null &&
             state.breakdown.cacheCreationTokens > 0 ? (
               <>
-                <dt>{gt("Cache creation")}</dt>
+                <dt>{gt`Cache creation`}</dt>
                 <dd className="text-right text-foreground">
                   {state.breakdown.cacheCreationTokens.toLocaleString(locale)}
                 </dd>
@@ -502,7 +496,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
             ) : null}
             {state.breakdown.reasoningTokens !== null && state.breakdown.reasoningTokens > 0 ? (
               <>
-                <dt>{gt("Reasoning")}</dt>
+                <dt>{gt`Reasoning`}</dt>
                 <dd className="text-right text-foreground">
                   {state.breakdown.reasoningTokens.toLocaleString(locale)}
                 </dd>
@@ -510,7 +504,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
             ) : null}
             {state.breakdown.models.length > 0 ? (
               <>
-                <dt>{gt("Model")}</dt>
+                <dt>{gt`Model`}</dt>
                 <dd className="min-w-0 text-right break-words text-foreground">
                   {state.breakdown.models.join(", ")}
                 </dd>
@@ -534,7 +528,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
             }}
           >
             <Minimize2Icon className="size-3" aria-hidden />
-            <span>{gt("Compact context")}</span>
+            <span>{gt`Compact context`}</span>
           </Button>
         </div>
       ) : null}
@@ -569,23 +563,17 @@ export function ComposerContextCapsule({
 
   const summaryLabel =
     state.kind === "idle"
-      ? gt("Context")
+      ? gt`Context`
       : state.maxTokens !== null && state.percentage !== null
         ? `${formatContextWindowTokens(state.usedTokens)} / ${formatContextWindowTokens(state.maxTokens)} · ${state.percentage}%`
         : formatContextWindowTokens(state.usedTokens);
 
   const ariaLabel =
     state.kind === "idle"
-      ? gt("Context window: no usage reported yet")
+      ? gt`Context window: no usage reported yet`
       : state.maxTokens !== null && state.percentage !== null
-        ? gt("Context window: {used} of {max} ({percent}%)", {
-            used: formatContextWindowTokens(state.usedTokens),
-            max: formatContextWindowTokens(state.maxTokens),
-            percent: state.percentage,
-          })
-        : gt("Context window: {used} tokens used", {
-            used: formatContextWindowTokens(state.usedTokens),
-          });
+        ? gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens) }} of ${{ max: formatContextWindowTokens(state.maxTokens) }} (${{ percent: state.percentage }}%)`
+        : gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens) }} tokens used`;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -619,7 +607,7 @@ export function ComposerContextCapsule({
         state.triggerCacheHitPercent > 0 ? (
           <span className="hidden text-muted-foreground/85 tabular-nums sm:inline">
             {"· "}
-            {gt("Cache {percent}%", { percent: state.triggerCacheHitPercent })}
+            {gt`Cache ${{ percent: state.triggerCacheHitPercent }}%`}
           </span>
         ) : null}
       </PopoverTrigger>

@@ -53,60 +53,49 @@ export const TurnThroughput = memo(function TurnThroughput({
     now === undefined && snapshot?.running === true && !disconnected,
   );
   if (!snapshot) {
-    return <p className="text-muted-foreground">{gt("Turn usage has not been reported.")}</p>;
+    return <p className="text-muted-foreground">{gt`Turn usage has not been reported.`}</p>;
   }
   const reading = throughputReading(snapshot, now ?? localNow);
-  const notReported = gt("Not reported");
-  const rate =
-    reading.rate === null ? notReported : gt("{rate} tok/s", { rate: reading.rate.toFixed(1) });
-  const phase = disconnected ? gt("Disconnected") : m(snapshot.phase);
+  const notReported = gt`Not reported`;
+  const rate = reading.rate === null ? notReported : gt`${{ rate: reading.rate.toFixed(1) }} tok/s`;
+  const phase = disconnected ? gt`Disconnected` : m(snapshot.phase);
 
   return (
     <section
       className="space-y-2 text-xs text-muted-foreground"
       data-turn-throughput
-      aria-label={gt("Current turn usage")}
+      aria-label={gt`Current turn usage`}
     >
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5" data-throughput-details>
-        <dt>{gt("Status")}</dt>
+        <dt>{gt`Status`}</dt>
         <dd className="text-right text-foreground">{phase}</dd>
-        <dt>{gt("Elapsed time")}</dt>
+        <dt>{gt`Elapsed time`}</dt>
         <dd className="text-right tabular-nums">{formatDuration(reading.elapsedMs, m)}</dd>
-        <dt>{gt("Output")}</dt>
+        <dt>{gt`Output`}</dt>
         <dd className="text-right tabular-nums">
           {snapshot.outputTokens === null
             ? notReported
             : snapshot.partial
-              ? gt("{count} tokens (partial)", {
-                  count: snapshot.outputTokens.toLocaleString(locale),
-                })
-              : gt("{count} tokens", {
-                  count: snapshot.outputTokens.toLocaleString(locale),
-                })}
+              ? gt`${{ count: snapshot.outputTokens.toLocaleString(locale) }} tokens (partial)`
+              : gt`${{ count: snapshot.outputTokens.toLocaleString(locale) }} tokens`}
         </dd>
-        <dt>{gt("Average end-to-end rate")}</dt>
-        <dd className="text-right tabular-nums">
-          {disconnected ? gt("Usage data is stale") : rate}
-        </dd>
-        <dt>{gt("Model")}</dt>
+        <dt>{gt`Average end-to-end rate`}</dt>
+        <dd className="text-right tabular-nums">{disconnected ? gt`Usage data is stale` : rate}</dd>
+        <dt>{gt`Model`}</dt>
         <dd className="min-w-0 text-right break-words">
           {snapshot.provider} / {snapshot.model}
         </dd>
         {snapshot.running && reading.reportAgeMs !== null ? (
           <>
-            <dt>{gt("Last report")}</dt>
+            <dt>{gt`Last report`}</dt>
             <dd className="text-right tabular-nums">
-              {gt("{duration} ago", {
-                duration: formatDuration(reading.reportAgeMs, m),
-              })}
+              {gt`${{ duration: formatDuration(reading.reportAgeMs, m) }} ago`}
             </dd>
           </>
         ) : null}
       </dl>
       <p className="leading-relaxed">
-        {gt(
-          "Includes thinking, tool calls, and network waits. Main task only. Usage reports may be delayed.",
-        )}
+        {gt`Includes thinking, tool calls, and network waits. Main task only. Usage reports may be delayed.`}
       </p>
     </section>
   );
@@ -154,11 +143,11 @@ export function TurnThroughputTrigger({
 
   const reading = throughputReading(snapshot, localNow);
   const summaryLabel = disconnected
-    ? gt("Disconnected")
+    ? gt`Disconnected`
     : reading.rate !== null
-      ? gt("{rate} tok/s", { rate: reading.rate.toFixed(1) })
+      ? gt`${{ rate: reading.rate.toFixed(1) }} tok/s`
       : snapshot.outputTokens !== null
-        ? gt("{count} tok", { count: snapshot.outputTokens.toLocaleString(locale) })
+        ? gt`${{ count: snapshot.outputTokens.toLocaleString(locale) }} tok`
         : m(snapshot.phase);
 
   const popover = (
@@ -169,7 +158,7 @@ export function TurnThroughputTrigger({
             type="button"
             size="micro"
             variant="ghost-muted"
-            aria-label={gt("Current turn usage")}
+            aria-label={gt`Current turn usage`}
             data-turn-throughput-trigger
           />
         }

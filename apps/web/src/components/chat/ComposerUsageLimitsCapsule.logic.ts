@@ -125,9 +125,9 @@ function filterRelevantItems(
     case "antigravity": {
       const isGemini = /^gemini/i.test(model);
       filtered = filtered.filter((item) =>
-        item.id.startsWith("gemini_")
+        /^gemini[-_]/.test(item.id)
           ? isGemini
-          : item.id.startsWith("third_party_")
+          : /^(?:3p|third_party)[-_]/.test(item.id)
             ? !isGemini
             : true,
       );

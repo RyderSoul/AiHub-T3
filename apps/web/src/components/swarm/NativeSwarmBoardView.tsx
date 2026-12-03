@@ -50,7 +50,7 @@ export function NativeSwarmBoardView(props: NativeSwarmBoardViewProps) {
     memberByName.set(member.name, member);
   }
 
-  const displayTitle = snapshot.title.trim() || gt("Native Antigravity Swarm");
+  const displayTitle = snapshot.title.trim() || gt`Native Antigravity Swarm`;
 
   return (
     <div className="space-y-3" data-slot="native-swarm-board-view">
@@ -138,7 +138,7 @@ export function NativeSwarmBoardView(props: NativeSwarmBoardViewProps) {
             <T>Members</T>
           </h4>
           <ToggleGroup
-            aria-label={gt("Filter swarm members")}
+            aria-label={gt`Filter swarm members`}
             onValueChange={(next) => {
               if (next[0] === "active") {
                 setShowKilled(false);

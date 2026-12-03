@@ -65,7 +65,7 @@ export function PreviewPinsControl({
       setState("sending");
       const accepted = await onSend?.(result.annotation, null);
       if (accepted !== true) {
-        setError(gt("Submission is unconfirmed. Annotations are still unsent and can be retried."));
+        setError(gt`Submission is unconfirmed. Annotations are still unsent and can be retried.`);
         stop();
         return;
       }
@@ -83,7 +83,7 @@ export function PreviewPinsControl({
       void begin();
     } catch (cause) {
       if (epoch !== session.current.epoch) return;
-      setError(thrownErrorMessage(cause, m) || gt("Annotation action failed"));
+      setError(thrownErrorMessage(cause, m) || gt`Annotation action failed`);
       setState("idle");
       session.current.wanted = false;
       setActive(false);
@@ -157,9 +157,9 @@ export function PreviewPinsControl({
             onClick={toggle}
           />
         }
-        label={error || gt("Annotations (C), Esc to exit")}
+        label={error || gt`Annotations (C), Esc to exit`}
       >
-        {gt("Annotations")}
+        {gt`Annotations`}
       </SharedTooltipTrigger>
       {active ? (
         <Button
@@ -171,15 +171,15 @@ export function PreviewPinsControl({
             void previewBridge
               ?.pinAction?.(tabId, "send", [])
               .catch((cause: unknown) =>
-                setError(thrownErrorMessage(cause, m) || gt("Annotation action failed")),
+                setError(thrownErrorMessage(cause, m) || gt`Annotation action failed`),
               );
           }}
         >
           {state === "sending"
-            ? gt("Sending…")
+            ? gt`Sending…`
             : state === "sent"
-              ? gt("Sent")
-              : gt("Send to assistant ({count})", { count })}
+              ? gt`Sent`
+              : gt`Send to assistant (${{ count }})`}
         </Button>
       ) : null}
       {error ? (

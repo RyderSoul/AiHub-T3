@@ -320,11 +320,13 @@ export type MarkdownImageSource =
   | { readonly _tag: "WorkspaceFile"; readonly path: string; readonly relative?: true }
   | { readonly _tag: "Blocked" };
 
+// A POSIX filename may contain a backslash, so only Windows roots treat it as a separator.
 function joinWorkspacePath(workspaceRoot: string, relativePath: string): string {
-  const separator = isWindowsAbsolutePath(workspaceRoot) ? "\\" : "/";
+  if (!isWindowsAbsolutePath(workspaceRoot)) {
+    return `${workspaceRoot.replace(/\/+$/, "")}/${relativePath.replace(/^\/+/, "")}`;
+  }
   const root = workspaceRoot.replace(/[\\/]+$/, "");
-  const path = relativePath.replace(/[\\/]/g, separator).replace(/^[\\/]+/, "");
-  return `${root}${separator}${path}`;
+  return `${root}\\${relativePath.replace(/[\\/]/g, "\\").replace(/^\\+/, "")}`;
 }
 
 /** Rendering is not a click, so a network path loads only from the project's own share. */
@@ -645,9 +647,20 @@ function normalizeLoneCarriageReturns(text: string): string {
 
 export function extractInlineCodeSpans(text: string): string[] {
   if (!text.includes("`")) return [];
+  const markdown = normalizeLoneCarriageReturns(text);
+  let masked = "";
+  let copied = 0;
+  if (markdown.includes("](")) {
+    visitLinkTails(markdown, (_href, start, end) => {
+      masked += markdown.slice(copied, start) + markdown.slice(start, end).replaceAll("`", " ");
+      copied = end;
+    });
+  }
   const spans: string[] = [];
-  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, _start, code) => {
-    if (!code) collectLineCodeSpans(line, spans);
+  const inlineMarkdown = copied > 0 ? masked + markdown.slice(copied) : undefined;
+  visitMarkdownLines(markdown, (line, start, code) => {
+    if (code) return;
+    collectLineCodeSpans(inlineMarkdown?.slice(start, start + line.length) ?? line, spans);
   });
   return spans;
 }
@@ -926,9 +939,8 @@ function blankCodeBlocks(text: string): string {
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
-export function extractMarkdownLinkHrefs(text: string): string[] {
-  const markdown = blankCodeBlocks(normalizeLoneCarriageReturns(text));
-  const hrefs: string[] = [];
+function visitLinkTails(text: string, visit: (href: string, from: number, to: number) => void) {
+  const markdown = blankCodeBlocks(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
@@ -963,9 +975,16 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
       if (!image) openers.length = 0;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      if (href) hrefs.push(href);
+      visit(href, match.index + 1, destination.end);
     }
   }
+}
+
+export function extractMarkdownLinkHrefs(text: string): string[] {
+  const hrefs: string[] = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href) => {
+    if (href) hrefs.push(href);
+  });
   return hrefs;
 }
 

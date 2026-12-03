@@ -121,7 +121,7 @@ function UsageLimitItemRow({
             toneTextClass(item.tone) ?? "text-foreground/85",
           )}
         >
-          {gt("{percent}% left", { percent: item.remainingPercent })}
+          {gt`${{ percent: item.remainingPercent }}% left`}
         </span>
       </div>
 
@@ -144,15 +144,8 @@ function UsageLimitItemRow({
       {hasFutureReset && item.resetsAt !== null ? (
         <p className="text-2xs tabular-nums text-muted-foreground/90">
           {item.restoresPercent !== null
-            ? gt("+{percent}% in {duration} · {time}", {
-                percent: item.restoresPercent,
-                duration: formatDuration(resetsAtMs - now, m),
-                time: formatUpcomingTimestamp(item.resetsAt, timestampFormat, now, undefined, m),
-              })
-            : gt("Resets in {duration} · {time}", {
-                duration: formatDuration(resetsAtMs - now, m),
-                time: formatUpcomingTimestamp(item.resetsAt, timestampFormat, now, undefined, m),
-              })}
+            ? gt`+${{ percent: item.restoresPercent }}% in ${{ duration: formatDuration(resetsAtMs - now, m) }} · ${{ time: formatUpcomingTimestamp(item.resetsAt, timestampFormat, now, undefined, m) }}`
+            : gt`Resets in ${{ duration: formatDuration(resetsAtMs - now, m) }} · ${{ time: formatUpcomingTimestamp(item.resetsAt, timestampFormat, now, undefined, m) }}`}
         </p>
       ) : null}
     </div>
@@ -182,10 +175,10 @@ export const ComposerUsageLimitsCapsuleDetails = memo(function ComposerUsageLimi
     <section
       className="space-y-3 text-xs text-muted-foreground"
       data-composer-usage-limits-popover
-      aria-label={gt("Usage limits")}
+      aria-label={gt`Usage limits`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium text-foreground">{gt("Usage limits")}</span>
+        <span className="font-medium text-foreground">{gt`Usage limits`}</span>
       </div>
 
       <div className="space-y-2.5">
@@ -212,7 +205,7 @@ export const ComposerUsageLimitsCapsuleDetails = memo(function ComposerUsageLimi
                 onOpenUsage();
               }}
             >
-              <span>{gt("Open usage")}</span>
+              <span>{gt`Open usage`}</span>
             </Button>
           ) : (
             <span />
@@ -227,7 +220,7 @@ export const ComposerUsageLimitsCapsuleDetails = memo(function ComposerUsageLimi
               onClick={onRefresh}
             >
               <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} aria-hidden />
-              <span>{gt("Refresh")}</span>
+              <span>{gt`Refresh`}</span>
             </Button>
           ) : null}
         </div>
@@ -261,11 +254,8 @@ export function ComposerUsageLimitsCapsule({
   });
   if (state === null) return null;
 
-  const summaryLabel = gt("Quota {percent}%", { percent: state.primary.remainingPercent });
-  const ariaLabel = gt("Usage limits: {label} {percent}% left", {
-    label: state.primary.label,
-    percent: state.primary.remainingPercent,
-  });
+  const summaryLabel = gt`Quota ${{ percent: state.primary.remainingPercent }}%`;
+  const ariaLabel = gt`Usage limits: ${{ label: state.primary.label }} ${{ percent: state.primary.remainingPercent }}% left`;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

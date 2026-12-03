@@ -258,6 +258,48 @@ describe("selectComposerUsageLimitsCapsule", () => {
       "third_party_5h",
       "third_party_weekly",
     ]);
+
+    const agyUsageProvider = makeProvider({
+      instanceId: antigravityInstanceId,
+      driver: antigravityDriver,
+      usageLimits: makeLimits([
+        {
+          id: "gemini-5h",
+          kind: "session",
+          label: "Gemini · 5-hour",
+          usedPercent: 10,
+          windowDurationMins: 300,
+          resetsAt: futureResetShort,
+        },
+        {
+          id: "3p-5h",
+          kind: "session",
+          label: "Claude & GPT · 5-hour",
+          usedPercent: 85,
+          windowDurationMins: 300,
+          resetsAt: futureResetShort,
+        },
+      ]),
+    });
+
+    expect(
+      selectComposerUsageLimitsCapsule({
+        providerInstanceId: antigravityInstanceId,
+        model: "gemini-3.1-pro",
+        providers: [agyUsageProvider],
+        sources: [],
+        now,
+      })?.primary.id,
+    ).toBe("gemini-5h");
+    expect(
+      selectComposerUsageLimitsCapsule({
+        providerInstanceId: antigravityInstanceId,
+        model: "claude-opus-4-6",
+        providers: [agyUsageProvider],
+        sources: [],
+        now,
+      })?.primary.id,
+    ).toBe("3p-5h");
   });
 
   it("picks lowest remainingPercent, tie-breaks on shorter windowDurationMins, prefers active windows over expired windows, and maps tones", () => {

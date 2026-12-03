@@ -2,7 +2,7 @@ import type { UsageProviderKind } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import type { MergedThroughput, ModelTotals, ProjectTotals } from "@t3tools/shared/usageMerge";
-import { T, useGT, useLocale, useMessages } from "gt-react";
+import { T, part, plural, useGT, useLocale, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -66,10 +66,13 @@ export function UsageProjectsSection({
           <T>Projects</T>
         </h2>
         <span className="text-xs text-muted-foreground tabular-nums">
-          {gt("{count, plural, one {{formatted} bucket} other {{formatted} buckets}}", {
-            count: sorted.length,
-            formatted: formatCount(sorted.length, locale),
-          })}
+          {gt`${plural(
+            { count: sorted.length },
+            {
+              one: part`${{ formatted: formatCount(sorted.length, locale) }} bucket`,
+              other: part`${{ formatted: formatCount(sorted.length, locale) }} buckets`,
+            },
+          )}`}
         </span>
       </div>
 
@@ -102,8 +105,8 @@ export function UsageProjectsSection({
                   ? `${project.title} (${project.environmentLabel})`
                   : project.title
                 : project.kind === "unlinked"
-                  ? gt("Outside AiHub-T3 threads")
-                  : gt("Not reported by this server");
+                  ? gt`Outside AiHub-T3 threads`
+                  : gt`Not reported by this server`;
             const metricValue = metric === "tokens" ? project.totalTokens : project.costUsd;
             const hasBar = metricValue > 0 && peak > 0;
             const share = projectShare(project, metric);
@@ -202,7 +205,7 @@ export function UsageThroughputSection({
           <span
             className={cn("text-xs font-medium text-foreground tabular-nums", figureClass(loading))}
           >
-            {gt("Overall average: {rate} tok/s", { rate: overallRate.toFixed(1) })}
+            {gt`Overall average: ${{ rate: overallRate.toFixed(1) }} tok/s`}
           </span>
         ) : null}
       </div>
@@ -229,19 +232,18 @@ export function UsageThroughputSection({
                     )}
                   >
                     {entry.tokensPerSecond !== null
-                      ? gt("{rate} tok/s", { rate: entry.tokensPerSecond.toFixed(1) })
-                      : gt("Low duration")}
+                      ? gt`${{ rate: entry.tokensPerSecond.toFixed(1) }} tok/s`
+                      : gt`Low duration`}
                   </span>
                 </div>
                 <p className={cn("text-xs text-muted-foreground tabular-nums", providerLoading)}>
-                  {gt(
-                    "{tokens} output · {turns, plural, one {{count} turn} other {{count} turns}}",
+                  {gt`${{ tokens: formatTokens(entry.outputTokens) }} output · ${plural(
+                    { turns: entry.turns },
                     {
-                      tokens: formatTokens(entry.outputTokens),
-                      turns: entry.turns,
-                      count: formatCount(entry.turns, locale),
+                      one: part`${{ count: formatCount(entry.turns, locale) }} turn`,
+                      other: part`${{ count: formatCount(entry.turns, locale) }} turns`,
                     },
-                  )}
+                  )}`}
                 </p>
               </div>
             );
@@ -320,7 +322,7 @@ export function UsageThroughputSection({
                   </td>
                   <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
                     {entry.tokensPerSecond !== null ? (
-                      gt("{rate} tok/s", { rate: entry.tokensPerSecond.toFixed(1) })
+                      gt`${{ rate: entry.tokensPerSecond.toFixed(1) }} tok/s`
                     ) : (
                       <span className="text-muted-foreground">-</span>
                     )}

@@ -63,15 +63,15 @@ export function ProviderFallbackSettings({
   return (
     <FoldedSettingsSection
       id="provider-fallback"
-      title={gt("Switch providers when quota runs out")}
+      title={gt`Switch providers when quota runs out`}
       summary={
         settings.providerFallbackEnabled
-          ? gt("On", { $context: "provider fallback is turned on" })
-          : gt("Off", { $context: "provider fallback is turned off" })
+          ? gt({ context: "provider fallback is turned on" })`On`
+          : gt({ context: "provider fallback is turned off" })`Off`
       }
       control={
         <Switch
-          aria-label={gt("Switch providers when quota runs out")}
+          aria-label={gt`Switch providers when quota runs out`}
           checked={settings.providerFallbackEnabled}
           disabled={!canWriteSettings}
           onCheckedChange={(providerFallbackEnabled) => onUpdate({ providerFallbackEnabled })}
@@ -87,10 +87,8 @@ export function ProviderFallbackSettings({
       {source ? (
         <>
           <SettingsRow
-            title={gt("Current provider")}
-            description={gt(
-              "Set a fallback order for each provider. If the same model is unavailable, use the fallback provider’s default.",
-            )}
+            title={gt`Current provider`}
+            description={gt`Set a fallback order for each provider. If the same model is unavailable, use the fallback provider’s default.`}
             control={
               <Select
                 value={source.instanceId}
@@ -98,19 +96,19 @@ export function ProviderFallbackSettings({
                   value: instanceId,
                   label:
                     instance.billingMode === "metered"
-                      ? gt("{label} · Usage-based billing", { label: instanceLabel })
+                      ? gt`${{ label: instanceLabel }} · Usage-based billing`
                       : instanceLabel,
                 }))}
                 onValueChange={setSelected}
               >
-                <SelectTrigger aria-label={gt("Source for fallback providers")}>
+                <SelectTrigger aria-label={gt`Source for fallback providers`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
                   {instances.map(({ instanceId, label: instanceLabel, instance }) => (
                     <SelectItem key={instanceId} value={instanceId}>
                       {instance.billingMode === "metered"
-                        ? gt("{label} · Usage-based billing", { label: instanceLabel })
+                        ? gt`${{ label: instanceLabel }} · Usage-based billing`
                         : instanceLabel}
                     </SelectItem>
                   ))}
@@ -119,14 +117,11 @@ export function ProviderFallbackSettings({
             }
           />
           <SettingsRow
-            title={gt("Usage-based billing")}
-            description={gt(
-              "Mark {label} as a paid API to show billing information when choosing a fallback.",
-              { label: source.label },
-            )}
+            title={gt`Usage-based billing`}
+            description={gt`Mark ${{ label: source.label }} as a paid API to show billing information when choosing a fallback.`}
             control={
               <Switch
-                aria-label={gt("{label} usage-based billing", { label: source.label })}
+                aria-label={gt`${{ label: source.label }} usage-based billing`}
                 checked={source.instance.billingMode === "metered"}
                 disabled={!canManageProviders}
                 onCheckedChange={(metered) =>
@@ -147,7 +142,7 @@ export function ProviderFallbackSettings({
                   {instances.find((instance) => instance.instanceId === id)?.instance
                     .billingMode === "metered" ? (
                     <Badge variant="warning" size="sm">
-                      {gt("Usage-based billing")}
+                      {gt`Usage-based billing`}
                     </Badge>
                   ) : null}
                 </span>
@@ -157,7 +152,7 @@ export function ProviderFallbackSettings({
                   <Button
                     variant="ghost-muted"
                     size="icon-xs"
-                    aria-label={gt("Move {label} up", { label: label(id) })}
+                    aria-label={gt`Move ${{ label: label(id) }} up`}
                     disabled={!canWriteSettings || index === 0}
                     onClick={() => move(index, -1)}
                   >
@@ -166,7 +161,7 @@ export function ProviderFallbackSettings({
                   <Button
                     variant="ghost-muted"
                     size="icon-xs"
-                    aria-label={gt("Move {label} down", { label: label(id) })}
+                    aria-label={gt`Move ${{ label: label(id) }} down`}
                     disabled={!canWriteSettings || index === chain.length - 1}
                     onClick={() => move(index, 1)}
                   >
@@ -175,7 +170,7 @@ export function ProviderFallbackSettings({
                   <Button
                     variant="ghost-muted"
                     size="icon-xs"
-                    aria-label={gt("Remove {label}", { label: label(id) })}
+                    aria-label={gt`Remove ${{ label: label(id) }}`}
                     disabled={!canWriteSettings}
                     onClick={() => updateChain(chain.filter((_, i) => i !== index))}
                   >
@@ -187,13 +182,9 @@ export function ProviderFallbackSettings({
           ))}
           <SettingsRow
             title={
-              chain.length === 0
-                ? gt("No fallback providers configured")
-                : gt("Add fallback provider")
+              chain.length === 0 ? gt`No fallback providers configured` : gt`Add fallback provider`
             }
-            description={gt(
-              "Tries each provider once per turn in order. If all fail, the original error is kept.",
-            )}
+            description={gt`Tries each provider once per turn in order. If all fail, the original error is kept.`}
             control={
               <Select<ProviderInstanceId>
                 value={null}
@@ -201,7 +192,7 @@ export function ProviderFallbackSettings({
                   value: instanceId,
                   label:
                     instance.billingMode === "metered"
-                      ? gt("{label} · Usage-based billing", { label: instanceLabel })
+                      ? gt`${{ label: instanceLabel }} · Usage-based billing`
                       : instanceLabel,
                 }))}
                 disabled={!canWriteSettings || available.length === 0}
@@ -209,14 +200,14 @@ export function ProviderFallbackSettings({
                   if (id !== null) updateChain([...chain, id]);
                 }}
               >
-                <SelectTrigger aria-label={gt("Add fallback provider")}>
-                  <SelectValue placeholder={gt("Select fallback provider")} />
+                <SelectTrigger aria-label={gt`Add fallback provider`}>
+                  <SelectValue placeholder={gt`Select fallback provider`} />
                 </SelectTrigger>
                 <SelectPopup>
                   {available.map(({ instanceId, label: instanceLabel, instance }) => (
                     <SelectItem key={instanceId} value={instanceId}>
                       {instance.billingMode === "metered"
-                        ? gt("{label} · Usage-based billing", { label: instanceLabel })
+                        ? gt`${{ label: instanceLabel }} · Usage-based billing`
                         : instanceLabel}
                     </SelectItem>
                   ))}

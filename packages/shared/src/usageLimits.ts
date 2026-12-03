@@ -48,6 +48,18 @@ export function exhaustedUsageWindow(
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
+    case "antigravity": {
+      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
+      const family = model.match(/^(gemini|claude|gpt)-/i)?.[1]?.toLowerCase();
+      return exhausted.find((window) => {
+        const pool = window.id.match(/^(gemini|3p|third_party)[-_]/)?.[1];
+        return (
+          pool === undefined ||
+          family === undefined ||
+          (pool === "gemini") === (family === "gemini")
+        );
+      });
+    }
     case "codex": {
       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
       const hasPlanWindows = windows.some(
@@ -59,16 +71,6 @@ export function exhaustedUsageWindow(
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
-    case "antigravity": {
-      const isGeminiModel = /^gemini/i.test(model);
-      return exhausted.find((window) =>
-        window.id.startsWith("gemini_")
-          ? isGeminiModel
-          : window.id.startsWith("third_party_")
-            ? !isGeminiModel
-            : true,
-      );
-    }
     default:
       return exhausted[0];
   }

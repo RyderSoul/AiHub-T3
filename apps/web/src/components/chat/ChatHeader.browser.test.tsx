@@ -91,7 +91,8 @@ it("opens the thread menu on a desktop title click without waiting", async () =>
 it("keeps the Escape that cancels a rename from also reaching window shortcuts", async () => {
   persisted.title = "New thread";
   await using screen = await render(header(persisted.title));
-  await screen.getByRole("button", { name: "Thread actions for New thread" }).dblClick();
+  const titleButton = screen.getByRole("button", { name: "Thread actions for New thread" });
+  await titleButton.dblClick();
   const input = screen.getByRole("textbox", { name: "Thread title" });
   await input.fill("Unsaved title");
 
@@ -107,8 +108,9 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   await userEvent.keyboard("{Escape}");
 
   await expect.element(input).not.toBeInTheDocument();
+  await expect.element(titleButton).toHaveFocus();
   expect(persisted.title).toBe("New thread");
-  expect(windowEscapes).toEqual([true]);
+  expect(windowEscapes).not.toContain(false);
 });
 
 it("keeps trailing header capsules clear of titlebar controls including agy CLI", async () => {

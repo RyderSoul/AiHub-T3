@@ -132,7 +132,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const attachArtifactToThread = useStableCallback((targetKey: string, files: File[]) => {
     // A file read can finish after navigation. Keep the originating thread bound to that read.
     if (targetKey !== countKey) {
-      throw new Error(gt("Return to the original conversation to reattach the file."));
+      throw new Error(gt`Return to the original conversation to reattach the file.`);
     }
     props.onAttachArtifactFiles?.(files);
   });
@@ -365,7 +365,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             {hasArtifacts ? (
               <div className="px-3 pt-3 pb-1">
                 <ToggleGroup
-                  aria-label={gt("Thread details view")}
+                  aria-label={gt`Thread details view`}
                   className="w-full *:flex-1"
                   variant="segmented"
                   value={[activeTab]}
@@ -376,11 +376,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                     }
                   }}
                 >
-                  <Toggle value="project">{gt("Details")}</Toggle>
+                  <Toggle value="project">{gt`Details`}</Toggle>
                   <Toggle value="artifacts">
                     {artifactCount?.key === countKey
-                      ? gt("Artifacts {count}", { count: artifactCount.count })
-                      : gt("Artifacts")}
+                      ? gt`Artifacts ${{ count: artifactCount.count }}`
+                      : gt`Artifacts`}
                   </Toggle>
                 </ToggleGroup>
               </div>

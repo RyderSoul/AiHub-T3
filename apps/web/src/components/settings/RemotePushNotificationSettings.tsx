@@ -47,13 +47,13 @@ function validationMessage(
 ): string {
   switch (code) {
     case "invalid_bark_url":
-      return gt("Bark server URL must be a valid http or https URL.");
+      return gt`Bark server URL must be a valid http or https URL.`;
     case "missing_webhook_url":
-      return gt("Webhook URL is required when webhook delivery is enabled.");
+      return gt`Webhook URL is required when webhook delivery is enabled.`;
     case "invalid_webhook_url":
-      return gt("Webhook URL must be a valid http or https URL.");
+      return gt`Webhook URL must be a valid http or https URL.`;
     case "invalid_min_duration":
-      return gt("Minimum turn duration must be a whole number from 0 to 86400 seconds.");
+      return gt`Minimum turn duration must be a whole number from 0 to 86400 seconds.`;
   }
 }
 
@@ -148,7 +148,7 @@ export function RemotePushNotificationSettings() {
   const loading = prepared !== null && configResult.waiting && savedState.config === null;
   const loadError =
     fetchFailure !== null
-      ? (thrownErrorMessage(fetchFailure) ?? gt("Failed to load remote notification settings."))
+      ? (thrownErrorMessage(fetchFailure) ?? gt`Failed to load remote notification settings.`)
       : null;
   const isDirty = isNotificationDraftDirty(draft, savedState.config);
   const controlsDisabled = prepared === null || !canWriteSettings || loading || saving || testing;
@@ -179,14 +179,14 @@ export function RemotePushNotificationSettings() {
       setDraft(draftFromNotificationConfig(updated));
       toastManager.add({
         type: "success",
-        title: gt("Push notification settings saved"),
+        title: gt`Push notification settings saved`,
       });
     } catch (error: unknown) {
-      const message = thrownErrorMessage(error) ?? gt("Failed to save push notification settings.");
+      const message = thrownErrorMessage(error) ?? gt`Failed to save push notification settings.`;
       setValidationError(message);
       toastManager.add({
         type: "error",
-        title: gt("Failed to save push notification settings"),
+        title: gt`Failed to save push notification settings`,
         description: message,
       });
     }
@@ -203,11 +203,11 @@ export function RemotePushNotificationSettings() {
       setTestResult(result);
       toastManager.add({
         type: result.ok ? "success" : "error",
-        title: result.ok ? gt("Test notification sent") : gt("Test notification failed"),
+        title: result.ok ? gt`Test notification sent` : gt`Test notification failed`,
         description: result.message,
       });
     } catch (error: unknown) {
-      const message = thrownErrorMessage(error) ?? gt("Failed to send test notification.");
+      const message = thrownErrorMessage(error) ?? gt`Failed to send test notification.`;
       const failure: NotificationTestResult = {
         ok: false,
         deliveredChannels: [],
@@ -216,7 +216,7 @@ export function RemotePushNotificationSettings() {
       setTestResult(failure);
       toastManager.add({
         type: "error",
-        title: gt("Test notification failed"),
+        title: gt`Test notification failed`,
         description: message,
       });
     }
@@ -228,19 +228,19 @@ export function RemotePushNotificationSettings() {
 
   const statusText =
     prepared === null
-      ? gt("Connect an environment to configure remote push notifications.")
+      ? gt`Connect an environment to configure remote push notifications.`
       : !canWriteSettings
-        ? gt("You do not have permission to modify notification settings on this environment.")
+        ? gt`You do not have permission to modify notification settings on this environment.`
         : loadError !== null
           ? loadError
           : loading
-            ? gt("Loading remote notification settings...")
+            ? gt`Loading remote notification settings...`
             : null;
 
   return (
     <SettingsRow
       id="remote-push-notifications"
-      title={gt("Remote push notifications")}
+      title={gt`Remote push notifications`}
       description={
         <T>
           Send push alerts to Bark or an HMAC-signed webhook when an agent needs approval, completes
@@ -264,7 +264,7 @@ export function RemotePushNotificationSettings() {
                 }
               }}
             >
-              <SelectTrigger size="sm" className="w-40" aria-label={gt("Notification environment")}>
+              <SelectTrigger size="sm" className="w-40" aria-label={gt`Notification environment`}>
                 <SelectValue>{targetEnvironmentLabel}</SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -279,7 +279,7 @@ export function RemotePushNotificationSettings() {
           <Switch
             checked={draft.enabled}
             disabled={controlsDisabled}
-            aria-label={gt("Enable remote push notifications")}
+            aria-label={gt`Enable remote push notifications`}
             onCheckedChange={(checked) =>
               updateDraft((current) => ({ ...current, enabled: checked }))
             }
@@ -301,7 +301,7 @@ export function RemotePushNotificationSettings() {
             <Switch
               checked={draft.barkEnabled}
               disabled={controlsDisabled}
-              aria-label={gt("Enable Bark notifications")}
+              aria-label={gt`Enable Bark notifications`}
               onCheckedChange={(checked) =>
                 updateDraft((current) => ({ ...current, barkEnabled: checked }))
               }
@@ -320,7 +320,7 @@ export function RemotePushNotificationSettings() {
                 value={draft.barkServerUrl}
                 disabled={controlsDisabled}
                 placeholder={DEFAULT_BARK_SERVER_URL}
-                aria-label={gt("Bark server URL")}
+                aria-label={gt`Bark server URL`}
                 onChange={(event) =>
                   updateDraft((current) => ({ ...current, barkServerUrl: event.target.value }))
                 }
@@ -355,7 +355,7 @@ export function RemotePushNotificationSettings() {
                         }))
                       }
                     >
-                      {draft.clearBarkDeviceKey ? gt("Keep saved") : gt("Clear key")}
+                      {draft.clearBarkDeviceKey ? gt`Keep saved` : gt`Clear key`}
                     </Button>
                   </div>
                 ) : null}
@@ -366,7 +366,7 @@ export function RemotePushNotificationSettings() {
                 configured={draft.hasBarkDeviceKey && !draft.clearBarkDeviceKey}
                 value={draft.barkDeviceKeyDraft}
                 disabled={controlsDisabled}
-                aria-label={gt("Bark device key")}
+                aria-label={gt`Bark device key`}
                 onChange={(event) =>
                   updateDraft((current) => ({
                     ...current,
@@ -392,7 +392,7 @@ export function RemotePushNotificationSettings() {
             <Switch
               checked={draft.webhookEnabled}
               disabled={controlsDisabled}
-              aria-label={gt("Enable webhook notifications")}
+              aria-label={gt`Enable webhook notifications`}
               onCheckedChange={(checked) =>
                 updateDraft((current) => ({ ...current, webhookEnabled: checked }))
               }
@@ -410,8 +410,8 @@ export function RemotePushNotificationSettings() {
                 size="sm"
                 value={draft.webhookUrl}
                 disabled={controlsDisabled}
-                placeholder={gt("https://example.com/webhook")}
-                aria-label={gt("Webhook URL")}
+                placeholder={gt`https://example.com/webhook`}
+                aria-label={gt`Webhook URL`}
                 onChange={(event) =>
                   updateDraft((current) => ({ ...current, webhookUrl: event.target.value }))
                 }
@@ -446,7 +446,7 @@ export function RemotePushNotificationSettings() {
                         }))
                       }
                     >
-                      {draft.clearWebhookSecret ? gt("Keep saved") : gt("Clear secret")}
+                      {draft.clearWebhookSecret ? gt`Keep saved` : gt`Clear secret`}
                     </Button>
                   </div>
                 ) : null}
@@ -457,7 +457,7 @@ export function RemotePushNotificationSettings() {
                 configured={draft.hasWebhookSecret && !draft.clearWebhookSecret}
                 value={draft.webhookSecretDraft}
                 disabled={controlsDisabled}
-                aria-label={gt("Webhook HMAC secret")}
+                aria-label={gt`Webhook HMAC secret`}
                 onChange={(event) =>
                   updateDraft((current) => ({
                     ...current,
@@ -483,7 +483,7 @@ export function RemotePushNotificationSettings() {
                 size="sm"
                 checked={draft.notifyOnApproval}
                 disabled={controlsDisabled}
-                aria-label={gt("Notify on approval requests")}
+                aria-label={gt`Notify on approval requests`}
                 onCheckedChange={(checked) =>
                   updateDraft((current) => ({ ...current, notifyOnApproval: checked }))
                 }
@@ -498,7 +498,7 @@ export function RemotePushNotificationSettings() {
                 size="sm"
                 checked={draft.notifyOnCompletion}
                 disabled={controlsDisabled}
-                aria-label={gt("Notify on turn completion")}
+                aria-label={gt`Notify on turn completion`}
                 onCheckedChange={(checked) =>
                   updateDraft((current) => ({ ...current, notifyOnCompletion: checked }))
                 }
@@ -513,7 +513,7 @@ export function RemotePushNotificationSettings() {
                 size="sm"
                 checked={draft.notifyOnError}
                 disabled={controlsDisabled}
-                aria-label={gt("Notify on session errors")}
+                aria-label={gt`Notify on session errors`}
                 onCheckedChange={(checked) =>
                   updateDraft((current) => ({ ...current, notifyOnError: checked }))
                 }
@@ -540,7 +540,7 @@ export function RemotePushNotificationSettings() {
               step={1}
               value={draft.minTurnDurationSecText}
               disabled={controlsDisabled}
-              aria-label={gt("Minimum turn duration (seconds)")}
+              aria-label={gt`Minimum turn duration (seconds)`}
               onChange={(event) =>
                 updateDraft((current) => ({
                   ...current,
@@ -577,7 +577,7 @@ export function RemotePushNotificationSettings() {
               disabled={controlsDisabled}
               onClick={() => void handleSendTest()}
             >
-              {testing ? gt("Sending test...") : gt("Send test notification")}
+              {testing ? gt`Sending test...` : gt`Send test notification`}
             </Button>
             <Button
               variant="default"
@@ -585,7 +585,7 @@ export function RemotePushNotificationSettings() {
               disabled={controlsDisabled}
               onClick={() => void handleSave()}
             >
-              {saving ? gt("Saving...") : gt("Save settings")}
+              {saving ? gt`Saving...` : gt`Save settings`}
             </Button>
           </div>
         </div>

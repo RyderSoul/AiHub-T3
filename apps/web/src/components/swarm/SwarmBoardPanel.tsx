@@ -125,7 +125,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
       }
       const nextError = firstRejectedErrorMessage(
         [xswarmResult, nativeResult],
-        gt("Failed to load swarm session."),
+        gt`Failed to load swarm session.`,
       );
       setErrorMessage(nextError);
     },
@@ -211,7 +211,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
       await refreshSnapshot({ silent: true });
     } catch (error) {
       setErrorMessage(
-        error instanceof Error ? error.message : gt("Failed to initialize swarm session."),
+        error instanceof Error ? error.message : gt`Failed to initialize swarm session.`,
       );
     }
     setInitBusy(false);
@@ -227,7 +227,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
         await refreshSnapshot({ silent: true });
       } catch (error) {
         setErrorMessage(
-          error instanceof Error ? error.message : gt("Failed to update swarm status."),
+          error instanceof Error ? error.message : gt`Failed to update swarm status.`,
         );
       }
       setStatusBusy(false);
@@ -252,7 +252,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
       setDraftTargetRole("");
       await refreshSnapshot({ silent: true });
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : gt("Failed to post message."));
+      setErrorMessage(error instanceof Error ? error.message : gt`Failed to post message.`);
     }
     setPostingMessage(false);
   });
@@ -291,7 +291,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <Button
-            aria-label={gt("Refresh swarm board")}
+            aria-label={gt`Refresh swarm board`}
             disabled={loading}
             onClick={() => void refreshSnapshot()}
             size="icon-xs"
@@ -375,7 +375,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
         {hasBothBoards && (
           <div className="flex items-center justify-between gap-2" data-slot="swarm-mode-switcher">
             <ToggleGroup
-              aria-label={gt("Swarm board mode")}
+              aria-label={gt`Swarm board mode`}
               onValueChange={(next) => {
                 if (next[0] === "native" || next[0] === "xswarm") {
                   setSelectedMode(next[0]);
@@ -410,9 +410,9 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
             </div>
             <div className="space-y-2">
               <Textarea
-                aria-label={gt("Swarm goal")}
+                aria-label={gt`Swarm goal`}
                 onChange={(event) => setInitGoal(event.target.value)}
-                placeholder={gt("Optional goal for the cross-model swarm...")}
+                placeholder={gt`Optional goal for the cross-model swarm...`}
                 rows={2}
                 size="sm"
                 value={initGoal}
@@ -609,7 +609,7 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
               }}
               value={draftKind}
             >
-              <SelectTrigger aria-label={gt("Message kind")} className="w-28 min-w-0" size="xs">
+              <SelectTrigger aria-label={gt`Message kind`} className="w-28 min-w-0" size="xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectPopup>
@@ -621,16 +621,16 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
               </SelectPopup>
             </Select>
             <Input
-              aria-label={gt("Target worker role")}
+              aria-label={gt`Target worker role`}
               onChange={(event) => setDraftTargetRole(event.target.value)}
-              placeholder={gt("Target role (optional)")}
+              placeholder={gt`Target role (optional)`}
               size="compact"
               value={draftTargetRole}
             />
           </div>
           <div className="flex items-end gap-1.5">
             <Textarea
-              aria-label={gt("Board message")}
+              aria-label={gt`Board message`}
               onChange={(event) => setDraftBody(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -638,13 +638,13 @@ export function SwarmBoardPanel(props: SwarmBoardPanelProps) {
                   void handlePostMessage();
                 }
               }}
-              placeholder={gt("Post guidance or status to the swarm board...")}
+              placeholder={gt`Post guidance or status to the swarm board...`}
               rows={2}
               size="sm"
               value={draftBody}
             />
             <Button
-              aria-label={gt("Post board message")}
+              aria-label={gt`Post board message`}
               disabled={postingMessage || draftBody.trim().length === 0}
               size="icon-sm"
               type="submit"

@@ -287,7 +287,7 @@ export const ArtifactWall = memo(function ArtifactWall({
     try {
       await navigator.clipboard.writeText(a.path);
     } catch {
-      setActionError(gt("Couldn't copy the path"));
+      setActionError(gt`Couldn't copy the path`);
     }
   };
 
@@ -304,7 +304,7 @@ export const ArtifactWall = memo(function ArtifactWall({
       return;
     try {
       if (!onRevise(artifactRevisionPrompt(selected, revisionNote))) {
-        setActionError(gt("Composer unavailable. Your feedback is saved. Try again later."));
+        setActionError(gt`Composer unavailable. Your feedback is saved. Try again later.`);
         return;
       }
       setRevisionNotes((notes) => ({ ...notes, [revisionKey]: "" }));
@@ -313,7 +313,7 @@ export const ArtifactWall = memo(function ArtifactWall({
       setActionError(
         error instanceof Error
           ? error.message
-          : gt("Couldn't add to the draft. Your feedback is saved."),
+          : gt`Couldn't add to the draft. Your feedback is saved.`,
       );
     }
   };
@@ -323,7 +323,7 @@ export const ArtifactWall = memo(function ArtifactWall({
       environmentId,
       input: { cwd: a.path, editor: "file-manager", reveal: true },
     });
-    if (result._tag === "Failure") setActionError(gt("Couldn't show the file in Finder"));
+    if (result._tag === "Failure") setActionError(gt`Couldn't show the file in Finder`);
   };
 
   const attach = async (a: WallArtifact) => {
@@ -335,7 +335,7 @@ export const ArtifactWall = memo(function ArtifactWall({
         onAttach([file]);
         setSelected(null);
       } catch (error) {
-        setActionError(error instanceof Error ? error.message : gt("Couldn't attach the file"));
+        setActionError(error instanceof Error ? error.message : gt`Couldn't attach the file`);
       }
     })().finally(() => {
       setBusy(false);
@@ -345,7 +345,7 @@ export const ArtifactWall = memo(function ArtifactWall({
   const openPage = (a: WallArtifact) => {
     const url = artifactFileUrl(environmentId, a.id);
     if (!url) {
-      setActionError(gt("Artifacts are available on local connections only."));
+      setActionError(gt`Artifacts are available on local connections only.`);
       return;
     }
     window.open(url, "_blank", "noopener,noreferrer");
@@ -369,11 +369,8 @@ export const ArtifactWall = memo(function ArtifactWall({
       </span>
       <span className="text-muted-foreground">
         {a.verification?.label
-          ? gt(
-              "{label} · {checkedAt}. This records a check command. User approval and deployment are separate.",
-              { label: a.verification.label, checkedAt: a.verification.checkedAt ?? "" },
-            )
-          : gt("The file exists. Run checks and link the results to verify it.")}
+          ? gt`${{ label: a.verification.label }} · ${{ checkedAt: a.verification.checkedAt ?? "" }}. This records a check command. User approval and deployment are separate.`
+          : gt`The file exists. Run checks and link the results to verify it.`}
       </span>
     </span>
   );
@@ -393,7 +390,7 @@ export const ArtifactWall = memo(function ArtifactWall({
         preload="metadata"
         muted
         playsInline
-        aria-label={gt("Video thumbnail for {name}", { name: a.name })}
+        aria-label={gt`Video thumbnail for ${{ name: a.name }}`}
         className={className}
         onLoadedMetadata={(event) => {
           const duration = event.currentTarget.duration;
@@ -414,10 +411,10 @@ export const ArtifactWall = memo(function ArtifactWall({
   if (!active) return null;
 
   return (
-    <section aria-label={gt("Artifacts")} className="min-w-0 px-3 pt-2 pb-2" data-artifact-wall>
+    <section aria-label={gt`Artifacts`} className="min-w-0 px-3 pt-2 pb-2" data-artifact-wall>
       <div className="mb-2 flex min-w-0 items-center gap-1">
         <ToggleGroup
-          aria-label={gt("Artifact scope")}
+          aria-label={gt`Artifact scope`}
           variant="segmented"
           value={[scope]}
           onValueChange={(next) => {
@@ -427,19 +424,19 @@ export const ArtifactWall = memo(function ArtifactWall({
             setFilter("all");
           }}
         >
-          <Toggle value="thread">{gt("This conversation")}</Toggle>
-          <Toggle value="project">{gt("This project")}</Toggle>
+          <Toggle value="thread">{gt`This conversation`}</Toggle>
+          <Toggle value="project">{gt`This project`}</Toggle>
         </ToggleGroup>
       </div>
       {!(state.error && artifacts.length === 0) && (
-        <div className="mb-2 flex flex-nowrap gap-0.5" aria-label={gt("Artifact type")}>
+        <div className="mb-2 flex flex-nowrap gap-0.5" aria-label={gt`Artifact type`}>
           {(
             [
-              ["all", gt("All")],
-              ["image", gt("Images")],
-              ["video", gt("Video")],
-              ["page", gt("Pages")],
-              ["document", gt("Documents")],
+              ["all", gt`All`],
+              ["image", gt`Images`],
+              ["video", gt`Video`],
+              ["page", gt`Pages`],
+              ["document", gt`Documents`],
             ] as const
           )
             .filter(([value]) => value === "all" || counts[value] > 0)
@@ -468,7 +465,7 @@ export const ArtifactWall = memo(function ArtifactWall({
         >
           <button
             type="button"
-            aria-label={gt("Preview {name}", { name: featured.name })}
+            aria-label={gt`Preview ${{ name: featured.name }}`}
             className="block aspect-16/10 w-full cursor-zoom-in overflow-hidden bg-muted/50 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             onClick={() => compare(featured)}
           >
@@ -492,7 +489,7 @@ export const ArtifactWall = memo(function ArtifactWall({
               )}
             </p>
             {featuredVersions.length > 1 ? (
-              <div className="mt-2 flex flex-wrap gap-0.75" aria-label={gt("Version")}>
+              <div className="mt-2 flex flex-wrap gap-0.75" aria-label={gt`Version`}>
                 {featuredVersions.map((version, index) => {
                   const current = artifactVersionKey(version) === artifactVersionKey(featured);
                   return (
@@ -518,24 +515,22 @@ export const ArtifactWall = memo(function ArtifactWall({
               <button
                 type="button"
                 disabled={busy}
-                aria-label={gt("Attach {name} to the composer", { name: featured.name })}
+                aria-label={gt`Attach ${{ name: featured.name }} to the composer`}
                 onClick={() => void attach(featured)}
                 data-artifact-attach
                 className="inline-flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg bg-foreground px-2 text-xs font-medium text-background outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-60"
               >
                 <PlusIcon aria-hidden className="hidden size-3.5 shrink-0 @2xs:block" />
-                <span className="truncate">
-                  {busy ? gt("Attaching…") : gt("Attach to composer")}
-                </span>
+                <span className="truncate">{busy ? gt`Attaching…` : gt`Attach to composer`}</span>
               </button>
               <button
                 type="button"
-                aria-label={gt("Show {name} in Finder", { name: featured.name })}
+                aria-label={gt`Show ${{ name: featured.name }} in Finder`}
                 onClick={() => void reveal(featured)}
                 className="inline-flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-lg bg-muted px-2 text-xs font-medium text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <FolderOpenIcon aria-hidden className="hidden size-3.5 shrink-0 @2xs:block" />
-                <span className="truncate">{gt("Show in Finder")}</span>
+                <span className="truncate">{gt`Show in Finder`}</span>
               </button>
             </div>
             <Tooltip>
@@ -548,15 +543,12 @@ export const ArtifactWall = memo(function ArtifactWall({
                 }
               >
                 <InfoIcon className="size-3 shrink-0" aria-hidden />
-                {gt("A file can exist before checks pass")}
+                {gt`A file can exist before checks pass`}
               </TooltipTrigger>
               <TooltipPopup>
                 {featured.verification?.label
-                  ? gt(
-                      "{label}. This records a check command. User approval and deployment are separate.",
-                      { label: featured.verification.label },
-                    )
-                  : gt("The file exists. Run checks and link the results to verify it.")}
+                  ? gt`${{ label: featured.verification.label }}. This records a check command. User approval and deployment are separate.`
+                  : gt`The file exists. Run checks and link the results to verify it.`}
               </TooltipPopup>
             </Tooltip>
           </div>
@@ -568,23 +560,23 @@ export const ArtifactWall = memo(function ArtifactWall({
         data-artifact-scroll
       >
         {state.loading ? (
-          <p className="py-2 text-2xs text-muted-foreground">{gt("Loading artifacts…")}</p>
+          <p className="py-2 text-2xs text-muted-foreground">{gt`Loading artifacts…`}</p>
         ) : state.error ? (
           <div className="py-2">
             <p role="alert" className="text-2xs text-muted-foreground">
               {state.error}
             </p>
             <Button size="xs" variant="ghost" onClick={state.retry}>
-              {gt("Retry loading artifacts")}
+              {gt`Retry loading artifacts`}
             </Button>
           </div>
         ) : filtered.length === 0 ? (
           <p className="py-2 text-2xs text-muted-foreground">
             {artifacts.length
-              ? gt("No artifacts of this type")
+              ? gt`No artifacts of this type`
               : scope === "thread"
-                ? gt("No artifacts in this conversation")
-                : gt("No artifacts in this project")}
+                ? gt`No artifacts in this conversation`
+                : gt`No artifacts in this project`}
           </p>
         ) : null}
         {groups.map((group) => (
@@ -628,10 +620,10 @@ export const ArtifactWall = memo(function ArtifactWall({
                             type="button"
                             aria-label={
                               a.kind === "image"
-                                ? gt("View {name}", { name: a.name })
+                                ? gt`View ${{ name: a.name }}`
                                 : isArtifactVideo(a)
-                                  ? gt("Play {name}", { name: a.name })
-                                  : gt("Open {name}", { name: a.name })
+                                  ? gt`Play ${{ name: a.name }}`
+                                  : gt`Open ${{ name: a.name }}`
                             }
                             className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                             onClick={open}
@@ -667,7 +659,7 @@ export const ArtifactWall = memo(function ArtifactWall({
 
                         {isNew ? (
                           <span className="shrink-0 text-2xs font-semibold text-primary">
-                            {gt("New")}
+                            {gt`New`}
                           </span>
                         ) : null}
                         <span className="shrink-0 text-2xs tabular-nums text-muted-foreground group-hover:invisible group-focus-within:invisible">
@@ -694,8 +686,8 @@ export const ArtifactWall = memo(function ArtifactWall({
                           type="button"
                           aria-label={
                             isPicked
-                              ? gt("Deselect {name}", { name: a.name })
-                              : gt("Select {name} for comparison", { name: a.name })
+                              ? gt`Deselect ${{ name: a.name }}`
+                              : gt`Select ${{ name: a.name }} for comparison`
                           }
                           aria-pressed={isPicked}
                           onClick={() => togglePick(a)}
@@ -717,7 +709,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                           render={
                             <button
                               type="button"
-                              aria-label={gt("More actions for {name}", { name: a.name })}
+                              aria-label={gt`More actions for ${{ name: a.name }}`}
                               className="flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                             />
                           }
@@ -726,18 +718,18 @@ export const ArtifactWall = memo(function ArtifactWall({
                         </MenuTrigger>
                         <MenuPopup align="end">
                           {a.kind === "page" ? (
-                            <MenuItem onClick={() => openPage(a)}>{gt("Open")}</MenuItem>
+                            <MenuItem onClick={() => openPage(a)}>{gt`Open`}</MenuItem>
                           ) : null}
                           <MenuItem onClick={() => void attach(a)}>
-                            {gt("Attach to composer")}
+                            {gt`Attach to composer`}
                           </MenuItem>
-                          <MenuItem onClick={() => void reveal(a)}>{gt("Show in Finder")}</MenuItem>
-                          <MenuItem onClick={() => void copyPath(a)}>{gt("Copy path")}</MenuItem>
+                          <MenuItem onClick={() => void reveal(a)}>{gt`Show in Finder`}</MenuItem>
+                          <MenuItem onClick={() => void copyPath(a)}>{gt`Copy path`}</MenuItem>
                           {a.kind === "image" ? (
                             <MenuItem onClick={() => togglePick(a)}>
                               {isPicked
-                                ? gt("Clear comparison selection")
-                                : gt("Select for comparison")}
+                                ? gt`Clear comparison selection`
+                                : gt`Select for comparison`}
                             </MenuItem>
                           ) : null}
                         </MenuPopup>
@@ -752,7 +744,7 @@ export const ArtifactWall = memo(function ArtifactWall({
         {visible < filtered.length ? (
           <div ref={loadMore} className="py-2">
             <Button size="xs" variant="ghost" onClick={() => setVisible((n) => n + 40)}>
-              {gt("Load more")}
+              {gt`Load more`}
             </Button>
           </div>
         ) : null}
@@ -761,15 +753,15 @@ export const ArtifactWall = memo(function ArtifactWall({
         <div className="mt-2 flex items-center justify-between gap-2 rounded-full border border-border bg-background/90 py-1 pr-1 pl-3 text-xs shadow-sm backdrop-blur">
           <span>
             {picked.length < 2
-              ? gt("Selected {count} image · Select one more to compare", { count: picked.length })
-              : gt("Selected {count} images", { count: picked.length })}
+              ? gt`Selected ${{ count: picked.length }} image · Select one more to compare`
+              : gt`Selected ${{ count: picked.length }} images`}
           </span>
           <span className="flex gap-1">
             <Button size="xs" variant="ghost" onClick={() => setPicked([])}>
-              {gt("Cancel")}
+              {gt`Cancel`}
             </Button>
             <Button size="xs" disabled={picked.length !== 2} onClick={openPickedCompare}>
-              {gt("Compare")}
+              {gt`Compare`}
             </Button>
           </span>
         </div>
@@ -793,19 +785,17 @@ export const ArtifactWall = memo(function ArtifactWall({
               </DialogTitle>
               {selectedImageIndex >= 0 && images.length > 1 ? (
                 <span className="hidden shrink-0 text-2xs text-muted-foreground sm:inline">
-                  {gt("← → Switch · ⇧ Click to compare")}
+                  {gt`← → Switch · ⇧ Click to compare`}
                 </span>
               ) : null}
               <Button size="xs" variant="ghost" onClick={() => setSelected(null)}>
                 <XIcon className="size-3" />
-                {gt("Esc to close")}
+                {gt`Esc to close`}
               </Button>
             </div>
             {selected && !selectedIsCurrent ? (
               <p role="alert" className="text-xs text-muted-foreground">
-                {gt(
-                  "This file was updated or removed. Close the preview and open the latest version.",
-                )}
+                {gt`This file was updated or removed. Close the preview and open the latest version.`}
               </p>
             ) : null}
             {selected ? (
@@ -825,7 +815,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                       playsInline
                       preload="metadata"
                       className="size-full object-contain"
-                      aria-label={gt("Play {name}", { name: selected.name })}
+                      aria-label={gt`Play ${{ name: selected.name }}`}
                     />
                   </div>
                 ) : (
@@ -837,7 +827,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                       <>
                         <button
                           type="button"
-                          aria-label={gt("Previous image")}
+                          aria-label={gt`Previous image`}
                           onClick={() => stepImage(-1)}
                           className="absolute top-1/2 left-3 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-border/60 bg-background/75 text-foreground shadow-sm backdrop-blur-md transition hover:bg-background"
                         >
@@ -845,7 +835,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                         </button>
                         <button
                           type="button"
-                          aria-label={gt("Next image")}
+                          aria-label={gt`Next image`}
                           onClick={() => stepImage(1)}
                           className="absolute top-1/2 right-3 z-10 flex size-9 -translate-y-1/2 items-center justify-center rounded-full border border-border/60 bg-background/75 text-foreground shadow-sm backdrop-blur-md transition hover:bg-background"
                         >
@@ -900,11 +890,8 @@ export const ArtifactWall = memo(function ArtifactWall({
                           step="1"
                           value={split}
                           onChange={(e) => setSplit(Number(e.target.value))}
-                          aria-label={gt("Drag the divider to compare")}
-                          aria-valuetext={gt(
-                            "Comparison image {split}%, current image {remaining}%",
-                            { split, remaining: 100 - split },
-                          )}
+                          aria-label={gt`Drag the divider to compare`}
+                          aria-valuetext={gt`Comparison image ${{ split }}%, current image ${{ remaining: 100 - split }}%`}
                           className="absolute inset-0 size-full cursor-ew-resize opacity-0"
                         />
                         <span
@@ -922,15 +909,15 @@ export const ArtifactWall = memo(function ArtifactWall({
                 {comparison ? (
                   <div
                     role="group"
-                    aria-label={gt("Image comparison mode")}
+                    aria-label={gt`Image comparison mode`}
                     className="mx-auto flex shrink-0 items-center gap-0.5 rounded-full bg-secondary p-0.5"
                   >
                     {(
                       [
-                        ["single", gt("Single image")],
-                        ["slider", gt("Swipe to compare")],
-                        ["a", gt("Full image A")],
-                        ["b", gt("Full image B")],
+                        ["single", gt`Single image`],
+                        ["slider", gt`Swipe to compare`],
+                        ["a", gt`Full image A`],
+                        ["b", gt`Full image B`],
                       ] as const
                     ).map(([mode, label]) => {
                       const on = mode !== "single" && compareMode === mode;
@@ -965,7 +952,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                   <div
                     ref={filmstrip}
                     className="artifact-filmstrip flex shrink-0 gap-2 overflow-x-auto rounded-xl bg-secondary/70 p-2"
-                    aria-label={gt("Image filmstrip")}
+                    aria-label={gt`Image filmstrip`}
                     onScroll={(e) => {
                       if (
                         e.currentTarget.scrollLeft + e.currentTarget.clientWidth >=
@@ -992,9 +979,7 @@ export const ArtifactWall = memo(function ArtifactWall({
                                 ? "opacity-95 outline-2 -outline-offset-2 outline-dashed outline-primary"
                                 : "opacity-60 hover:opacity-100",
                           )}
-                          aria-label={gt("View {name} (Shift- or Option-click to compare)", {
-                            name: a.name,
-                          })}
+                          aria-label={gt`View ${{ name: a.name }} (Shift- or Option-click to compare)`}
                           aria-current={isCurrent ? "true" : undefined}
                           onClick={(event) => {
                             if (event.shiftKey || event.altKey) {
@@ -1021,16 +1006,14 @@ export const ArtifactWall = memo(function ArtifactWall({
                 {revisionEnabled && selected.kind === "image" && onRevise ? (
                   <div className="flex shrink-0 flex-col gap-2">
                     <label htmlFor="artifact-revision-note" className="text-xs">
-                      {gt("Feedback")}
+                      {gt`Feedback`}
                     </label>
                     <textarea
                       id="artifact-revision-note"
                       rows={2}
                       maxLength={8000}
                       className="w-full resize-y rounded-md border border-border bg-background p-2 text-sm"
-                      placeholder={gt(
-                        "Example: Refine the edge of the right hand. Keep the composition and surrounding areas.",
-                      )}
+                      placeholder={gt`Example: Refine the edge of the right hand. Keep the composition and surrounding areas.`}
                       value={revisionNote}
                       onChange={(event) => {
                         const note = event.currentTarget.value;
@@ -1039,26 +1022,24 @@ export const ArtifactWall = memo(function ArtifactWall({
                     />
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs text-muted-foreground">
-                        {gt(
-                          "Add to this conversation's draft and send. Select two images to compare after the revision.",
-                        )}
+                        {gt`Add to this conversation's draft and send. Select two images to compare after the revision.`}
                       </span>
                       <Button
                         size="sm"
                         disabled={!selectedIsCurrent || !revisionNote.trim()}
                         onClick={requestRevision}
                       >
-                        {gt("Add revision to draft")}
+                        {gt`Add revision to draft`}
                       </Button>
                     </div>
                   </div>
                 ) : null}
                 <div className="flex shrink-0 flex-wrap justify-end gap-2">
                   <Button size="sm" variant="outline" onClick={() => void reveal(selected)}>
-                    {gt("Show in Finder")}
+                    {gt`Show in Finder`}
                   </Button>
                   <Button size="sm" disabled={busy} onClick={() => void attach(selected)}>
-                    {busy ? gt("Attaching…") : gt("Attach to composer")}
+                    {busy ? gt`Attaching…` : gt`Attach to composer`}
                   </Button>
                 </div>
               </>
