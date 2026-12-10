@@ -8,6 +8,7 @@ import { msg, part, plural, useGT, useLocale, useMessages } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
 import { memo, useState } from "react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
@@ -123,6 +124,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
 }) {
   const gt = useGT();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const m = useMessages();
   const localNow = useVisibleTurnClock(
     now === undefined && state.session?.current != null && !disconnected,
@@ -134,7 +136,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
       ? gt`0%`
       : state.percentage !== null
         ? gt`${{ percent: state.percentage }}%`
-        : formatContextWindowTokens(state.usedTokens);
+        : formatContextWindowTokens(state.usedTokens, formattingLocale);
   const fillWidth =
     state.kind === "active" && state.rawPercentage !== null
       ? state.rawPercentage > 0
@@ -225,7 +227,7 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
               </span>
               {state.remainingTokens !== null ? (
                 <span>
-                  {gt`${{ remaining: formatContextWindowTokens(state.remainingTokens) }} left`}
+                  {gt`${{ remaining: formatContextWindowTokens(state.remainingTokens, formattingLocale) }} left`}
                 </span>
               ) : null}
             </div>
@@ -549,6 +551,7 @@ export function ComposerContextCapsule({
   popoverAlign = "end",
 }: ComposerContextCapsuleProps) {
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
   const [open, setOpen] = useState(false);
 
   const state = selectComposerContextCapsule({
@@ -565,15 +568,15 @@ export function ComposerContextCapsule({
     state.kind === "idle"
       ? gt`Context`
       : state.maxTokens !== null && state.percentage !== null
-        ? `${formatContextWindowTokens(state.usedTokens)} / ${formatContextWindowTokens(state.maxTokens)} · ${state.percentage}%`
-        : formatContextWindowTokens(state.usedTokens);
+        ? `${formatContextWindowTokens(state.usedTokens, formattingLocale)} / ${formatContextWindowTokens(state.maxTokens, formattingLocale)} · ${state.percentage}%`
+        : formatContextWindowTokens(state.usedTokens, formattingLocale);
 
   const ariaLabel =
     state.kind === "idle"
       ? gt`Context window: no usage reported yet`
       : state.maxTokens !== null && state.percentage !== null
-        ? gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens) }} of ${{ max: formatContextWindowTokens(state.maxTokens) }} (${{ percent: state.percentage }}%)`
-        : gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens) }} tokens used`;
+        ? gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} of ${{ max: formatContextWindowTokens(state.maxTokens, formattingLocale) }} (${{ percent: state.percentage }}%)`
+        : gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} tokens used`;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

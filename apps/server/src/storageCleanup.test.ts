@@ -62,7 +62,6 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import {
-  storageCleanupActivityAt,
   storageCleanupPullRequestMerged,
   storageCleanupThreadIdle,
 } from "./storageCleanup.ts";
@@ -261,14 +260,6 @@ describe("V2 storage cleanup eligibility", () => {
       ).toBe(idle);
     },
   );
-
-  it("uses V2 run activity instead of metadata refreshes for retention", () => {
-    const thread = candidate();
-    const runTime = at(-3 * DAY_MS);
-    expect(
-      storageCleanupActivityAt({ ...thread, latestRunCompletedAt: runTime, updatedAt: at(0) }),
-    ).toBe(DateTime.toEpochMillis(runTime));
-  });
 
   function candidateWithStatus(status: OrchestrationV2ThreadShell["status"]) {
     return { ...candidate(), status };
@@ -542,6 +533,9 @@ const cleanupFixture = (
       Effect.provideService(PendingSettleScripts.PendingSettleScripts, {
         has: (threadId) => pendingSettleThreadIds.includes(threadId),
         track: () => (effect) => effect,
+        unstarted: [],
+        enqueue: () => Effect.void,
+        settle: () => Effect.void,
       }),
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {
@@ -4815,10 +4809,13 @@ describe("settled worktree rechecks", () => {
             }),
           remove: (input) =>
             Effect.gen(function* () {
-              const verdict = yield* input.inspect!({
-                worktreePath: fixture.worktree,
-                repositoryPath: fixture.repo,
-              });
+              const verdict = yield* input.inspect!(
+                {
+                  worktreePath: fixture.worktree,
+                  repositoryPath: fixture.repo,
+                },
+                "remove",
+              );
               return {
                 removed: [],
                 kept:

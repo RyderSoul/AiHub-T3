@@ -475,21 +475,21 @@ function terminalContextMenuItems(options: {
 const isTerminalProcessChanged = Schema.is(TerminalProcessChangedError);
 
 /**
- * A writable session's output generation. A new one is a fresh PTY (or a
- * reconnect) that has not seen the surface's grid yet.
+ * A writable session's attachment identity. A new one is a fresh PTY or
+ * reconnect/re-attach that has not seen the surface's grid yet.
  */
 function writableSessionGeneration(
   session: TerminalSessionState,
   canOperate: boolean,
-): number | null {
+): string | null {
   return canOperate && session.version > 0 && session.status === "running"
-    ? session.output.generation
+    ? `${session.output.generation}:${session.attachGeneration}`
     : null;
 }
 
 export function shouldHandleTerminalExit(
   current: TerminalSessionState["status"],
-  synchronized: TerminalSessionState["status"],
+  synchronized: TerminalSessionState["status"] | null,
   alreadyHandled: boolean,
   version: number,
 ): boolean {
@@ -678,7 +678,7 @@ function TerminalSessionViewport({
       appAtomRegistry.subscribe(terminalSessionAtom, listener),
   );
   // The surface reports a resent grid like any other, so the next report is the retry.
-  const resizeRetryGenerationRef = useRef<number | null>(null);
+  const resizeRetryGenerationRef = useRef<string | null>(null);
   const resizeTerminal = useEffectEvent(async (cols: number, rows: number) => {
     const generation = writableSessionGeneration(readTerminalSession(), hasTerminalWriteAccess());
     const retry = generation !== null && generation === resizeRetryGenerationRef.current;
@@ -695,7 +695,8 @@ function TerminalSessionViewport({
     }
   });
   const outputCursorRef = useRef<TerminalOutputCursor>(INITIAL_TERMINAL_OUTPUT_CURSOR);
-  const synchronizedStatusRef = useRef<TerminalSessionState["status"]>("closed");
+  // Null until a surface sees its first session, so one already closed while loading still closes.
+  const synchronizedStatusRef = useRef<TerminalSessionState["status"] | null>(null);
   const synchronizeTerminalStatus = useEffectEvent(
     (terminal: GhosttyTerminalSurface, status: TerminalSessionState["status"], version: number) => {
       const synchronized = synchronizedStatusRef.current;
@@ -824,7 +825,7 @@ function TerminalSessionViewport({
       }
       outputCursorRef.current = initialOutput.cursor;
       if (latestSession.error !== null) writeSystemMessage(terminal, latestSession.error);
-      synchronizedStatusRef.current = "closed";
+      synchronizedStatusRef.current = null;
       synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
       // Read and subscribe in one synchronous step so no output lands between them.
       let previousSession = latestSession;
@@ -839,6 +840,14 @@ function TerminalSessionViewport({
             if (nextResizeGeneration !== null) terminal.resendSize();
           }
           const previous = previousSession;
+          if (
+            previous.version > 0 &&
+            session.version === 0 &&
+            session.error === null &&
+            session.status !== "error"
+          ) {
+            return;
+          }
           previousSession = session;
           terminal.setSharedGrid(session.grid);
           synchronizeTerminalStatus(terminal, session.status, session.version);
@@ -1043,7 +1052,7 @@ function TerminalSessionViewport({
         };
         return writeInput(
           data,
-          async (chunk, framing) => {
+          async (chunk, framing, cancelled) => {
             if (terminalRef.current !== terminal) return "not-dispatched";
             const currentSession = appAtomRegistry.get(terminalSessionAtom);
             if (
@@ -1062,7 +1071,20 @@ function TerminalSessionViewport({
             if (result._tag === "Success") return true;
             const error = squashAtomCommandFailure(result);
             if (isTerminalProcessChanged(error)) return "not-dispatched";
-            if (terminalRef.current === terminal && !isAtomCommandInterrupted(result)) {
+            const latestSession =
+              terminalRef.current === terminal ? appAtomRegistry.get(terminalSessionAtom) : null;
+            const staleSession =
+              latestSession !== null &&
+              latestSession.version > 0 &&
+              (latestSession.lifecycleVersion !== lifecycleVersion ||
+                latestSession.status === "closed" ||
+                latestSession.status === "exited");
+            if (
+              terminalRef.current === terminal &&
+              !isAtomCommandInterrupted(result) &&
+              !cancelled?.() &&
+              !staleSession
+            ) {
               report(thrownErrorMessage(error, m) ?? fallbackError);
             }
             return false;
@@ -1074,8 +1096,12 @@ function TerminalSessionViewport({
             const pidGuard = expectedPid === undefined ? {} : { expectedPid };
             if (!bracketed) {
               // Only releases the server's hold, which also ends when that process exits.
-              const current = appAtomRegistry.get(terminalSessionAtom);
-              if (current.lifecycleVersion !== lifecycleVersion) return true;
+              if (terminalRef.current === terminal) {
+                const current = appAtomRegistry.get(terminalSessionAtom);
+                if (current.version > 0 && current.lifecycleVersion !== lifecycleVersion) {
+                  return true;
+                }
+              }
               await writeInputChunk("", undefined, { plainWrite: "abort", ...pidGuard });
               return true;
             }
@@ -1122,7 +1148,7 @@ function TerminalSessionViewport({
 
       function handleBeforeKey(event: KeyboardEvent): boolean {
         const currentKeybindings = readKeybindings();
-        const options = { context: { terminalFocus: true, terminalOpen: true } };
+        const options = { context: { ...readThreadShortcutContext(), terminalFocus: true } };
         if (preventTerminalCloseShortcut(event, currentKeybindings)) {
           return false;
         }
@@ -1134,9 +1160,7 @@ function TerminalSessionViewport({
           isTerminalCycleShortcut(event, currentKeybindings, options) ||
           isDiffToggleShortcut(event, currentKeybindings, options) ||
           // Match Sidebar's context, or a key it will reject skips the shell.
-          isThreadNavigationShortcut(event, currentKeybindings, {
-            context: { ...readThreadShortcutContext(), terminalFocus: true },
-          })
+          isThreadNavigationShortcut(event, currentKeybindings, options)
         ) {
           return false;
         }

@@ -327,11 +327,13 @@ export function antigravityQuotaFallbackEnvironment(
       ? { SSL_CERT_FILE: input.caBundlePath }
       : {}),
     ...(input.useFileStorage
-      ? { SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0" }
+      ? {
+          SSH_CONNECTION: baseEnv.SSH_CONNECTION || "127.0.0.1 0 127.0.0.1 0",
+          AGY_ACP_FORCE_FILE_STORAGE: "1",
+        }
       : {}),
     GEMINI_HOME: input.profileDirectory,
     JETSKI_APP_DATA_DIR: "antigravity-acp",
-    AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     PYTHONUNBUFFERED: "1",
     ELECTRON_RUN_AS_NODE: "1",
@@ -351,9 +353,10 @@ const antigravityUserConfigFiles = [
   ["AGENTS.md"],
   ["GEMINI.md"],
   ["config", "skills.json"],
+  ["config", "mcp_config.json"],
 ] as const;
 
-/** Private GEMINI_HOME isolates credentials/hooks/MCP; link global skills and rules from the real ~/.gemini. */
+/** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
@@ -393,11 +396,15 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
       const existing = yield* fs.readLink(link).pipe(
         Effect.map((value): string | undefined => path.resolve(path.dirname(link), value)),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
-        // An empty folder is the harness's placeholder from a launch without the link.
-        // rmdir refuses a non-empty folder, so content added meanwhile is never deleted.
+        // An empty folder or file is the harness's placeholder from a launch without the link
+        // (the CLI writes a 0-byte mcp_config.json). rmdir refuses a non-empty folder.
         Effect.catch((error) =>
           Effect.tryPromise({
-            try: () => NodeFSP.rmdir(link),
+            try: async () => {
+              const info = await NodeFSP.lstat(link);
+              if (info.isFile() && info.size === 0) return NodeFSP.unlink(link);
+              return NodeFSP.rmdir(link);
+            },
             catch: (cause) => new AntigravitySkillLinkError({ link, cause }),
           }).pipe(
             Effect.as(undefined),
@@ -451,7 +458,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
       const target = path.join(input.userHome, ".gemini", ...segments);
       yield* Effect.gen(function* () {
         const current = yield* readOptional(link);
-        if (current !== undefined && current !== copies[key]) {
+        if (current !== undefined && current !== "" && current !== copies[key]) {
           delete copies[key];
           return;
         }

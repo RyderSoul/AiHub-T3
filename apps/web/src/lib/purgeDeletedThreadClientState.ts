@@ -8,12 +8,14 @@ import { clearThreadPreviewState } from "../previewStateStore";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { removeThreadDetailsExpanded } from "../threadDetailsExpandedStore";
 
 function clearDeletedThreadPanelState(ref: ScopedThreadRef): void {
   clearThreadPreviewState(ref);
   useRightPanelStore.getState().removeThread(ref);
   useDiffPanelStore.getState().removeThread(ref);
   usePreviewMiniPlayerStore.getState().removeThread(ref);
+  removeThreadDetailsExpanded(ref);
 }
 
 /**

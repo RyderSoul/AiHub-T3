@@ -1,7 +1,9 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -58,25 +60,28 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean | "keyring";
+  readonly authMethod?: "oauth-personal" | "oauth-business" | "gemini-api-key" | "agent-platform";
+  readonly tokenContent?: string;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
   const profileDirectory = path.join(root, "profile");
+  const authMethod = input.authMethod ?? "oauth-personal";
   if (input.signedIn === "keyring") {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp", "cache"), {
       recursive: true,
     });
     yield* fs.writeFileString(
       path.join(profileDirectory, "antigravity-acp", "cache", "acp-auth-state.json"),
-      JSON.stringify({ methodId: "oauth-personal" }),
+      JSON.stringify({ methodId: authMethod }),
     );
   } else if (input.signedIn !== false) {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
     yield* fs.writeFileString(
       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
-      "instance-token",
+      input.tokenContent ?? "instance-token",
     );
   }
   const executablePath = path.join(root, "agy");
@@ -84,7 +89,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
+    authMethod,
     environment: input.environment ?? { PATH: "/usr/bin:/bin" },
     executable: Effect.succeed({
       executablePath,
@@ -96,7 +101,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
 
 // The fake agy is a POSIX shell script.
 describe("Antigravity usage limits", () => {
-  it.layer(NodeServices.layer)((it) => {
+  it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
@@ -109,13 +114,6 @@ describe("Antigravity usage limits", () => {
         });
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toEqual([
-          {
-            id: "3p-5h",
-            kind: "session",
-            label: "Claude and GPT models · 5-hour",
-            usedPercent: 0,
-            windowDurationMins: 300,
-          },
           {
             id: "gemini-5h",
             kind: "session",
@@ -132,6 +130,58 @@ describe("Antigravity usage limits", () => {
             resetsAt: "2026-12-08T06:54:52.000Z",
             windowDurationMins: 10080,
           },
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT models · 5-hour",
+            usedPercent: 0,
+            windowDurationMins: 300,
+          },
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("groups Gemini 5-hour and weekly ahead of Claude and GPT windows", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const payload = {
+          ...USAGE_OUTPUT,
+          command: {
+            ...USAGE_OUTPUT.command,
+            data: {
+              groups: [
+                {
+                  name: "Claude and GPT models",
+                  buckets: [
+                    {
+                      id: "3p-weekly",
+                      name: "Weekly Limit Remaining",
+                      window: "weekly",
+                      remaining_fraction: 0.6,
+                      reset_time: "2026-12-08T06:54:52Z",
+                    },
+                    {
+                      id: "3p-5h",
+                      name: "Five Hour Limit Remaining",
+                      window: "5h",
+                      remaining_fraction: 0.9,
+                      reset_time: "2026-12-02T20:37:12Z",
+                    },
+                  ],
+                },
+                USAGE_OUTPUT.command.data.groups[0],
+              ],
+            },
+          },
+        };
+        const limits = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
+        });
+        expect(limits.windows.map((window) => [window.id, window.label])).toEqual([
+          ["gemini-5h", "Gemini Models · 5-hour"],
+          ["gemini-weekly", "Gemini Models · Weekly"],
+          ["3p-5h", "Claude and GPT models · 5-hour"],
+          ["3p-weekly", "Claude and GPT models · Weekly"],
         ]);
       }).pipe(Effect.scoped),
     );
@@ -197,17 +247,67 @@ describe("Antigravity usage limits", () => {
               `[ "$1 $2 $3 $4" = "-p /quota --output-format json" ] || exit 9`,
               `[ "$HOME" = "/Users/host-home" ] || exit 8`,
               `[ -z "$SSH_CONNECTION" ] || exit 7`,
+              `[ -z "$AGY_ACP_FORCE_FILE_STORAGE" ] || exit 5`,
               `[ "$JETSKI_APP_DATA_DIR" = "antigravity-acp" ] || exit 6`,
               `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
             ].join("\n"),
           });
           expect(limits.unavailable).toBeUndefined();
+          expect(limits.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
           expect(limits.windows.map((window) => window.id)).toEqual([
-            "3p-5h",
             "gemini-5h",
             "gemini-weekly",
+            "3p-5h",
           ]);
         }).pipe(Effect.scoped),
+    );
+
+    it.effect("emits deterministic credentialFingerprint for file and keyring sign-ins", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const okScript = `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`;
+        const fileA1 = yield* probeWith({ script: okScript, tokenContent: "token-account-a" });
+        const fileA2 = yield* probeWith({ script: okScript, tokenContent: "token-account-a" });
+        const fileB = yield* probeWith({ script: okScript, tokenContent: "token-account-b" });
+        expect(fileA1.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+        expect(fileA1.credentialFingerprint).toBe(fileA2.credentialFingerprint);
+        expect(fileA1.credentialFingerprint).not.toBe(fileB.credentialFingerprint);
+
+        const keyringHostA1 = yield* probeWith({
+          script: okScript,
+          signedIn: "keyring",
+          environment: { PATH: "/usr/bin:/bin", HOME: "/Users/host-home" },
+        }).pipe(Effect.provideService(HostProcess.Hostname, "mac-studio"));
+        const keyringHostA2 = yield* probeWith({
+          script: okScript,
+          signedIn: "keyring",
+          environment: { PATH: "/usr/bin:/bin", HOME: "/Users/host-home" },
+        }).pipe(Effect.provideService(HostProcess.Hostname, "mac-studio"));
+        const keyringHostB = yield* probeWith({
+          script: okScript,
+          signedIn: "keyring",
+          environment: { PATH: "/usr/bin:/bin", HOME: "/Users/host-home" },
+        }).pipe(Effect.provideService(HostProcess.Hostname, "linux-vps"));
+        expect(keyringHostA1.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+        expect(keyringHostA1.credentialFingerprint).toBe(keyringHostA2.credentialFingerprint);
+        expect(keyringHostA1.credentialFingerprint).not.toBe(keyringHostB.credentialFingerprint);
+        expect(keyringHostA1.credentialFingerprint).not.toBe(fileA1.credentialFingerprint);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("requires a profile token file for oauth-business instead of falling back to OS keyring", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          authMethod: "oauth-business",
+          signedIn: "keyring",
+          script: `exit 99`,
+        });
+        expect(limits.unavailable).toEqual({
+          reason: "unsupported",
+          message: "Sign in with Google to see Antigravity limits.",
+        });
+      }).pipe(Effect.scoped),
     );
 
     it.effect(

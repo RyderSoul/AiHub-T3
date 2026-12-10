@@ -670,4 +670,56 @@ describe("selectComposerUsageLimitsCapsule", () => {
     expect(combinedWithInstance!.primary.label).toBe("Monthly");
     expect(combinedWithInstance!.primary.accountLabel).toBe("Work plan");
   });
+
+  it("suppresses only the same-group Antigravity 5h window in single-instance view when weekly is exhausted", () => {
+    const capsule = selectComposerUsageLimitsCapsule({
+      providerInstanceId: antigravityInstanceId,
+      model: "gemini-3.1-pro",
+      providers: [
+        makeProvider({
+          instanceId: antigravityInstanceId,
+          driver: antigravityDriver,
+          usageLimits: makeLimits([
+            {
+              id: "gemini-5h",
+              kind: "session",
+              label: "Gemini Models · 5-hour",
+              usedPercent: 0,
+              windowDurationMins: 300,
+            },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Gemini Models · Weekly",
+              usedPercent: 100,
+              windowDurationMins: 10_080,
+              resetsAt: futureResetLong,
+            },
+            {
+              id: "3p-5h",
+              kind: "session",
+              label: "Claude and GPT models · 5-hour",
+              usedPercent: 10,
+              windowDurationMins: 300,
+              resetsAt: futureResetShort,
+            },
+          ]),
+        }),
+      ],
+      sources: [],
+      now,
+    });
+    expect(capsule).not.toBeNull();
+    const byId = new Map(capsule!.items.map((item) => [item.id, item]));
+    expect(byId.get("gemini-5h")).toMatchObject({
+      remainingPercent: 0,
+      tone: "error",
+      resetsAt: futureResetLong,
+    });
+    expect(byId.get("3p-5h")).toMatchObject({
+      remainingPercent: 90,
+      tone: null,
+      resetsAt: futureResetShort,
+    });
+  });
 });

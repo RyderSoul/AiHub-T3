@@ -85,6 +85,7 @@ function makeDirectHost(
     environmentId,
     label: `Host ${index}`,
     displayUrl: `https://host-${index}.tailnet.ts.net`,
+    pinned: false,
     relayManaged: false,
     entry,
     connection: { phase, error: null, traceId: null },

@@ -7,6 +7,7 @@ import type {
 import {
   type LimitPace,
   type LimitPoolWindow,
+  effectiveUsageWindows,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -205,7 +206,7 @@ export function selectComposerUsageLimitsCapsule(
       items.push(poolWindowToItem(window, now));
     }
   } else if (resolved?.kind === "instance" && limitsNotice(resolved.limits) === null) {
-    for (const window of resolved.limits.windows) {
+    for (const window of effectiveUsageWindows(provider?.driver, resolved.limits, now)) {
       items.push(windowToItem(window, now));
     }
   }

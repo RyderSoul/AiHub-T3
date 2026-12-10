@@ -1,19 +1,24 @@
-import type {
-  AntigravitySettings,
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
+import {
+  ProviderDriverKind,
+  type AntigravitySettings,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { sortUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Digest from "effect/crypto/Digest";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -21,7 +26,6 @@ import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStr
 import {
   clampPercent,
   makeUnavailableUsageLimits,
-  makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
 
 import {
@@ -30,6 +34,7 @@ import {
   resolveAntigravityCaBundle,
 } from "./antigravityAuthSupport.ts";
 import type { AntigravityInstallationError } from "./AntigravityInstallation.ts";
+import { resolveAntigravityUserHome } from "./Drivers/AntigravitySkills.ts";
 
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
@@ -105,6 +110,7 @@ function decodeUsagePayload(stdout: string) {
 function antigravityUsageOutputToLimits(
   stdout: string,
   checkedAt: string,
+  credentialFingerprint?: string,
 ): ServerProviderUsageLimits {
   const decoded = decodeUsagePayload(stdout);
   if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
@@ -137,7 +143,11 @@ function antigravityUsageOutputToLimits(
     }
   }
   return windows.length > 0
-    ? makeUsageLimits({ checkedAt, windows })
+    ? {
+        checkedAt,
+        windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows),
+        ...(credentialFingerprint !== undefined ? { credentialFingerprint } : {}),
+      }
     : makeUnavailableUsageLimits({
         checkedAt,
         reason: "probeFailed",
@@ -191,6 +201,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const caBundlePath = yield* resolveAntigravityCaBundle(
     yield* HostProcess.Platform,
@@ -207,18 +218,49 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-oauth-token",
   );
 
-  const hasCachedOAuthSignIn = fs.readFileString(authStatePath).pipe(
+  const hasCachedPersonalOAuthSignIn = fs.readFileString(authStatePath).pipe(
     Effect.map((raw) => {
       const decoded = decodeCachedAuthState(raw);
-      return (
-        Option.isSome(decoded) &&
-        (decoded.value.methodId === "oauth-personal" || decoded.value.methodId === "oauth-business")
-      );
+      return Option.isSome(decoded) && decoded.value.methodId === "oauth-personal";
     }),
     Effect.orElseSucceed(() => false),
   );
 
-  const probeLegacyQuota = (executablePath: string, hasTokenFile: boolean, checkedAt: string) =>
+  const sha256Hex = (parts: readonly Uint8Array[]): Effect.Effect<string> => {
+    const totalLength = parts.reduce((sum, part) => sum + part.byteLength, 0);
+    const combined = new Uint8Array(totalLength);
+    let offset = 0;
+    for (const part of parts) {
+      combined.set(part, offset);
+      offset += part.byteLength;
+    }
+    return digest.digest(Digest.sha256, combined).pipe(Effect.map(Hex.encode), Effect.orDie);
+  };
+
+  const resolveCredentialFingerprint = (hasTokenFile: boolean): Effect.Effect<string | undefined> =>
+    hasTokenFile
+      ? fs.readFile(tokenPath).pipe(
+          Effect.flatMap((bytes) =>
+            sha256Hex([new TextEncoder().encode("antigravity-file\0"), bytes]),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        )
+      : Effect.gen(function* () {
+          const platform = yield* HostProcess.Platform;
+          const hostname = yield* HostProcess.Hostname;
+          const homeDir = yield* HostProcess.HomeDirectory;
+          const userHome = resolveAntigravityUserHome(platform, input.environment, homeDir);
+          return yield* sha256Hex([
+            new TextEncoder().encode(`antigravity-keyring\0${hostname}\0${userHome}`),
+          ]);
+        });
+
+  const probeLegacyQuota = (
+    executablePath: string,
+    hasTokenFile: boolean,
+    checkedAt: string,
+    credentialFingerprint: string | undefined,
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-antigravity-quota-" });
@@ -265,7 +307,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           });
         }
         if (Number(exitCode) === 0) {
-          const parsed = antigravityUsageOutputToLimits(stdout, checkedAt);
+          const parsed = antigravityUsageOutputToLimits(stdout, checkedAt, credentialFingerprint);
           if (!parsed.unavailable) return parsed;
         }
         return makeUnavailableUsageLimits({
@@ -283,7 +325,11 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
     const hasTokenFile = yield* fs.exists(tokenPath);
-    const hasKeyringSignIn = !hasTokenFile && (yield* hasCachedOAuthSignIn);
+    // Enterprise (`oauth-business`) without a profile token cannot safely fall back to the shared OS keyring.
+    const hasKeyringSignIn =
+      !hasTokenFile &&
+      input.authMethod === "oauth-personal" &&
+      (yield* hasCachedPersonalOAuthSignIn);
     if (!hasTokenFile && !hasKeyringSignIn) {
       yield* fs.remove(usageTokenPath, { force: true });
       return makeUnavailableUsageLimits({
@@ -292,12 +338,18 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: SIGN_IN_MESSAGE,
       });
     }
+    const credentialFingerprint = yield* resolveCredentialFingerprint(hasTokenFile);
     const executable = yield* input.executable;
     if (
       executable.version !== null &&
       compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
     ) {
-      return yield* probeLegacyQuota(executable.executablePath, hasTokenFile, checkedAt);
+      return yield* probeLegacyQuota(
+        executable.executablePath,
+        hasTokenFile,
+        checkedAt,
+        credentialFingerprint,
+      );
     }
     if (hasTokenFile) {
       // Copy each time so the read follows the instance's current sign-in, not an older account.
@@ -308,16 +360,20 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       yield* fs.remove(usageTokenPath, { force: true });
       yield* fs.makeDirectory(usageHome, { recursive: true, mode: 0o700 });
     }
+    const env = antigravityUsageEnvironment(
+      input.environment,
+      hasTokenFile ? usageHome : undefined,
+      caBundlePath,
+    );
+    const resolved = yield* resolveSpawnCommand(executable.executablePath, ["usage", "--json"], {
+      env,
+    });
     const child = yield* spawner.spawn(
-      ChildProcess.make(executable.executablePath, ["usage", "--json"], {
+      ChildProcess.make(resolved.command, resolved.args, {
         cwd: usageHome,
-        env: antigravityUsageEnvironment(
-          input.environment,
-          hasTokenFile ? usageHome : undefined,
-          caBundlePath,
-        ),
+        env,
         extendEnv: false,
-        shell: false,
+        shell: resolved.shell,
         stdin: "ignore",
       }),
     );
@@ -329,7 +385,9 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    if (Number(exitCode) === 0) {
+      return antigravityUsageOutputToLimits(stdout.text, checkedAt, credentialFingerprint);
+    }
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -337,9 +395,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         message: SIGN_IN_MESSAGE,
       });
     }
-    // A PATH or custom executable has no known version until it rejects the subcommand.
+    // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
     if (/unexpected argument "usage"/.test(stderr.text)) {
-      return yield* probeLegacyQuota(executable.executablePath, hasTokenFile, checkedAt);
+      return yield* probeLegacyQuota(
+        executable.executablePath,
+        hasTokenFile,
+        checkedAt,
+        credentialFingerprint,
+      );
     }
     return yield* Effect.logWarning("Antigravity usage read failed.", {
       exitCode: Number(exitCode),

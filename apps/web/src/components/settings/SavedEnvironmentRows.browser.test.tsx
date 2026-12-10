@@ -97,6 +97,7 @@ function makeDirectEnvironment(index: number): EnvironmentPresentation {
     environmentId,
     label: `Host ${index}`,
     displayUrl: `https://host-${index}.tailnet.ts.net`,
+    pinned: false,
     relayManaged: false,
     entry,
     connection: { phase: "connected", error: null, traceId: null },
@@ -143,6 +144,7 @@ describe("SavedBackendListRow and EditDirectEnvironmentDialog", () => {
               onSetActive={onSetActive}
               removingEnvironmentId={null}
               onSetEnabled={() => {}}
+              onSetPinned={() => {}}
               onRemove={() => {}}
               onAddRoute={() => {}}
               onEdit={onEdit}

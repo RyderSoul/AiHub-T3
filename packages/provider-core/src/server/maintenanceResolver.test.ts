@@ -31,7 +31,6 @@ import {
   makeProviderMaintenanceCapabilities,
   normalizeCommandPath,
   npmGlobalPrefixFromCommandPath,
-  parseChocolateyLatestVersion,
   parseHomebrewLatestVersion,
   resolveLatestProviderVersion,
   resolvePackageManagedProviderMaintenance,
@@ -2177,13 +2176,6 @@ it.layer(
     }),
   );
 
-  it("reads the Chocolatey package version from choco search --limit-output", () => {
-    expect(parseChocolateyLatestVersion("claude-code|2.1.304\r\n", "claude-code")).toBe("2.1.304");
-    expect(parseChocolateyLatestVersion("Claude-Code|2.1.304\r\n", "claude-code")).toBe("2.1.304");
-    expect(parseChocolateyLatestVersion("claude-code-other|9.9.9\r\n", "claude-code")).toBeNull();
-    expect(parseChocolateyLatestVersion("", "claude-code")).toBeNull();
-  });
-
   it("recognizes Homebrew kegs and casks from the real executable path", () => {
     expect(
       homebrewOwnershipFromCommandPath("/opt/homebrew/Cellar/claude-code@latest/2.1.0/bin/claude"),
@@ -2849,12 +2841,11 @@ it.layer(
   );
 
   it.effect(
-    "preserves the last known installer version over stale npm history on dual failure, while preferring a live npm fallback",
+    "preserves the last known installer version on subsequent failure without calling the npm registry",
     () =>
       Effect.gen(function* () {
-        const installerResponses: Array<string | null> = [null, "2.0.0", null, null];
+        const installerResponses: Array<string | null> = [null, "2.0.0", null];
         let installerLookupCount = 0;
-        let npmResponse: Response = Response.json({ version: "1.0.0" });
         const capabilities = makeProviderMaintenanceCapabilities({
           provider: driver("packageTool"),
           packageName: "@example/package-tool",
@@ -2866,19 +2857,18 @@ it.layer(
           ),
         });
 
-        const httpClient = HttpClient.make((request) =>
-          Effect.sync(() => HttpClientResponse.fromWeb(request, npmResponse.clone())),
+        const httpClient = HttpClient.make(() =>
+          Effect.die("remote npm registry lookup should be disabled"),
         );
 
-        // Prior npm fallback caches 1.0.0 before the installer later observes 2.0.0.
-        const fromInitialNpm = yield* enrichProviderSnapshotWithVersionAdvisory(
+        const initial = yield* enrichProviderSnapshotWithVersionAdvisory(
           installedPackageToolProvider,
           capabilities,
           { enableProviderUpdateChecks: true },
         ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
-        expect(fromInitialNpm.versionAdvisory).toMatchObject({
-          status: "current",
-          latestVersion: "1.0.0",
+        expect(initial.versionAdvisory).toMatchObject({
+          status: "unknown",
+          latestVersion: null,
         });
 
         yield* invalidateLatestProviderVersion(capabilities);
@@ -2892,30 +2882,15 @@ it.layer(
           latestVersion: "2.0.0",
         });
 
-        // Both installer lookup and npm fallback fail -> prefer installer history (2.0.0) over stale npm (1.0.0).
-        npmResponse = new Response("registry unavailable", { status: 503 });
         yield* invalidateLatestProviderVersion(capabilities);
-        const afterDualFailure = yield* enrichProviderSnapshotWithVersionAdvisory(
+        const afterFailure = yield* enrichProviderSnapshotWithVersionAdvisory(
           installedPackageToolProvider,
           capabilities,
           { enableProviderUpdateChecks: true },
         ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
-        expect(afterDualFailure.versionAdvisory).toMatchObject({
+        expect(afterFailure.versionAdvisory).toMatchObject({
           status: "behind_latest",
           latestVersion: "2.0.0",
-        });
-
-        // Installer lookup fails while live npm succeeds -> prefer the live npm version.
-        npmResponse = Response.json({ version: "2.1.0" });
-        yield* invalidateLatestProviderVersion(capabilities);
-        const afterLiveNpm = yield* enrichProviderSnapshotWithVersionAdvisory(
-          installedPackageToolProvider,
-          capabilities,
-          { enableProviderUpdateChecks: true },
-        ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
-        expect(afterLiveNpm.versionAdvisory).toMatchObject({
-          status: "behind_latest",
-          latestVersion: "2.1.0",
         });
       }).pipe(Effect.provide(ProviderLatestVersions.layer)),
   );

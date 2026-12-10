@@ -71,7 +71,7 @@ export interface SshConnectionInput {
 
 export interface BearerConnectionUpdateInput {
   readonly environmentId: EnvironmentId;
-  readonly label: string;
+  readonly label?: string;
   readonly httpBaseUrl: string;
   readonly pairingCode?: string;
   readonly pairingUrl?: string;
@@ -336,13 +336,13 @@ const updateBearerConnection = Effect.fn(
   const registration = yield* prepareBearerConnectionUpdate({
     input: {
       environmentId: input.environmentId,
-      label: input.label,
+      ...(input.label !== undefined ? { label: input.label } : {}),
       httpBaseUrl: nextHttpBaseUrl,
     },
     entry: Option.fromUndefinedOr(entry),
     credential,
   });
-  yield* registry.register(registration, { useRegistrationLabel: true });
+  yield* registry.register(registration);
   if (hasPairingInput) {
     yield* registry.setCompatibility(input.environmentId, null);
   }
@@ -406,12 +406,15 @@ export const prepareBearerConnectionUpdate = Effect.fn(
     });
   }
 
-  const label = options.input.label.trim();
-  if (label === "") {
-    return yield* new ConnectionBlockedError({
-      reason: "configuration",
-      ...translatableDetail(msg("Environment label cannot be empty.")),
-    });
+  let label = entry.target.label;
+  if (options.input.label !== undefined) {
+    label = options.input.label.trim();
+    if (label === "") {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(msg("Environment label cannot be empty.")),
+      });
+    }
   }
   const httpBaseUrl = yield* Effect.try({
     try: () => normalizeHttpBaseUrl(options.input.httpBaseUrl),
@@ -469,9 +472,6 @@ const provisionSshRegistration = Effect.fn(
     sshTunnelClaim: provisioned.bootstrap.tunnelClaim,
   };
 });
-
-export const prepareSshRegistration = (input: SshConnectionInput) =>
-  provisionSshRegistration(input).pipe(Effect.map(({ registration }) => registration));
 
 const registerSshConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerSshConnection",
