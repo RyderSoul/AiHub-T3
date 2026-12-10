@@ -2,6 +2,7 @@ import {
   ActivityIcon,
   CheckIcon,
   ChevronsUpDownIcon,
+  PinIcon,
   ServerIcon,
   Settings2Icon,
 } from "lucide-react";
@@ -62,6 +63,9 @@ function EnvironmentSwitcherMenuItem({
         />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
+            {environment.pinned ? (
+              <PinIcon className="size-3 shrink-0 fill-current text-muted-foreground" aria-hidden />
+            ) : null}
             <span className="truncate font-medium">{environment.label}</span>
             {probe?.status === "ready" ? (
               <span

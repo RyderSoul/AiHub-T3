@@ -101,8 +101,17 @@ import {
   THUMB_PRESS_CHANNEL,
 } from "./GuestProtocol.ts";
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
+import { withoutPreviewAssetToken } from "./PreviewAssetUrl.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
+
+function previewPinPageUrl(rawUrl: string): string {
+  try {
+    return withoutPreviewAssetToken(rawUrl, new URL(rawUrl).origin);
+  } catch {
+    return rawUrl;
+  }
+}
 
 export type PreviewNavStatus =
   | { kind: "Idle" }
@@ -2567,7 +2576,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             throw new Error("This annotation session has closed.");
           }
           const input = request as Record<string, unknown>;
-          const key = previewPinKey(wc.getURL());
+          const key = previewPinKey(previewPinPageUrl(wc.getURL()));
           if (input.action === "load") return pinStore.load(key);
           if (input.action === "save") {
             const values = decodePreviewPins(input.pins);
@@ -2609,7 +2618,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             } catch {
               return;
             }
-            const key = previewPinKey(wc.getURL());
+            const key = previewPinKey(previewPinPageUrl(wc.getURL()));
             if (payload.pins.some((pin) => pin.pageKey !== key || pin.status !== "unsent")) return;
             pendingPinBatches.set(tabId, { key, ids: payload.pins.map((pin) => pin.id) });
             settle({ annotation: payload, submission: "send" });

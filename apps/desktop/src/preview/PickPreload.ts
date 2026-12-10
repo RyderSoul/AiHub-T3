@@ -2061,8 +2061,22 @@ function mountPinAnnotation(initialSendEnabled: boolean): void {
   const head = make("div", "head");
   const title = make("strong", "", annotationCopy("All annotations"));
   const close = make("button", "");
-  close.innerHTML =
-    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+  close.replaceChildren(
+    createSvg(document, [
+      "svg",
+      {
+        width: "16",
+        height: "16",
+        viewBox: "0 0 16 16",
+        fill: "none",
+        stroke: "currentColor",
+        "stroke-width": "1.5",
+        "stroke-linecap": "round",
+        "aria-hidden": "true",
+      },
+      [["path", { d: "M4 4l8 8M12 4l-8 8" }]],
+    ]),
+  );
   close.setAttribute("aria-label", annotationCopy("Close annotations"));
   head.append(title, close);
   const filters = make("div", "filters");
@@ -2285,7 +2299,7 @@ function mountPinAnnotation(initialSendEnabled: boolean): void {
         chain = pinSelectorChain(target.element),
         element = await captureElement(target.element);
       if (closed) return;
-      const key = previewPinKey(location.href),
+      const key = previewPinKey(withoutPreviewAssetToken(location.href, location.origin)),
         createdAt = new Date().toISOString();
       const parent = target.element.parentElement?.closest("[id],[data-testid]");
       const pin: PreviewPin = {
@@ -2353,7 +2367,7 @@ function mountPinAnnotation(initialSendEnabled: boolean): void {
       previewPinsPayload(
         pins,
         nextId("pin"),
-        location.href,
+        withoutPreviewAssetToken(location.href, location.origin),
         document.title,
         new Date().toISOString(),
       ),

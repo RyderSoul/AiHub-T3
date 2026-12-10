@@ -270,3 +270,90 @@ it("creates, persists, toggles, and sends preview pin annotations", async () => 
     vi.useRealTimers();
   }
 });
+
+it("renders pin overlay without innerHTML and strips preview asset tokens from pin keys and payloads", async () => {
+  vi.useFakeTimers();
+  const originalPath = `${location.pathname}${location.search}${location.hash}`;
+  const assetToken = `${"a".repeat(32)}.${"b".repeat(43)}`;
+  const assetUrl = `/api/assets/${assetToken}/docs/index.html`;
+  history.replaceState(null, "", assetUrl);
+  const innerHtmlSetter = vi.spyOn(Element.prototype, "innerHTML", "set");
+  try {
+    ipcSend.calls.length = 0;
+    ipcInvoke.mockReset();
+    let storedPins: Array<{ readonly pageKey?: string }> = [];
+    ipcInvoke.mockImplementation(async (channel?: unknown, request?: unknown) => {
+      if (channel !== PIN_REQUEST_CHANNEL || typeof request !== "object" || request === null) {
+        return null;
+      }
+      const input = request as { action?: string; pins?: Array<{ readonly pageKey?: string }> };
+      if (input.action === "load") return storedPins;
+      if (input.action === "save") {
+        storedPins = input.pins ?? [];
+        return null;
+      }
+      if (input.action === "capture") return null;
+      return null;
+    });
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    window.matchMedia ??= (() => ({ matches: true }) as MediaQueryList) as typeof window.matchMedia;
+    Element.prototype.scrollIntoView ??= () => {};
+    using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
+
+    const button = document.body.appendChild(document.createElement("button"));
+    button.id = "preview-asset-cta";
+    button.textContent = "Inspect";
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 24, 100, 36));
+
+    for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) {
+      listener({}, undefined, true, undefined, true);
+    }
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(innerHtmlSetter).not.toHaveBeenCalled();
+
+    const shadowRoot = attachShadow.mock.results.at(-1)?.value;
+    if (!(shadowRoot instanceof ShadowRoot)) throw new Error("pin overlay did not start");
+    expect(shadowRoot.querySelector('button[aria-label="Close annotations"] svg')).not.toBeNull();
+
+    button.dispatchEvent(
+      new MouseEvent("click", { clientX: 40, clientY: 36, bubbles: true, cancelable: true }),
+    );
+    const textarea = shadowRoot.querySelector("textarea");
+    const addButton = Array.from(shadowRoot.querySelectorAll("button")).find(
+      (entry) => entry.textContent === "Add",
+    );
+    if (!textarea || !addButton) throw new Error("pin editor controls not found");
+    textarea.value = "Fix spacing";
+    addButton.click();
+
+    await vi.waitFor(() => expect(storedPins).toHaveLength(1));
+    expect(storedPins[0]?.pageKey).not.toContain(assetToken);
+    expect(storedPins[0]?.pageKey).toContain("/api/assets/docs/index.html");
+
+    for (const listener of ipcListeners.get(PIN_COMMAND_CHANNEL) ?? []) {
+      listener({}, "send");
+    }
+    await vi.waitFor(() =>
+      expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(true),
+    );
+    const pickedCall = ipcSend.calls.find(([channel]) => channel === ELEMENT_PICKED_CHANNEL);
+    const payload = pickedCall?.[1] as PreviewAnnotationPayload;
+    expect(payload.pageUrl).not.toContain(assetToken);
+    expect(payload.pageUrl).toContain("/api/assets/docs/index.html");
+
+    for (const listener of ipcListeners.get(PIN_COMMAND_CHANNEL) ?? []) {
+      listener({}, "close");
+    }
+  } finally {
+    innerHtmlSetter.mockRestore();
+    history.replaceState(null, "", originalPath);
+    vi.useRealTimers();
+  }
+});

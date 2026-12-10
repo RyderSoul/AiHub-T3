@@ -4545,6 +4545,7 @@ export default function ChatView(props: ChatViewProps) {
                               className="flex min-w-0 items-center gap-1.5 empty:hidden"
                             >
                               <ComposerUsageLimitsCapsule
+                                environmentId={environmentId}
                                 providerInstanceId={activeProviderInstanceId}
                                 model={activeUsageModel}
                                 providers={providerStatuses}

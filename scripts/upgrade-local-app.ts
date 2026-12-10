@@ -16,8 +16,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
+import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
+
 interface AsarModule {
   readonly extractAll: (archivePath: string, dest: string) => void;
+  readonly listPackage: (archivePath: string) => ReadonlyArray<string>;
   readonly createPackageWithOptions: (
     src: string,
     dest: string,
@@ -138,6 +141,28 @@ async function collectUnpackedPackageDirs(unpackedRoot: string): Promise<Readonl
   return dirs.toSorted();
 }
 
+export function readRequiredServerRuntimeExternals(repoRoot = REPO_ROOT): ReadonlyArray<string> {
+  const pkgPath = NodePath.join(repoRoot, "apps/server/package.json");
+  const parsed = JSON.parse(NodeFS.readFileSync(pkgPath, "utf-8")) as {
+    readonly dependencies?: Readonly<Record<string, string>>;
+  };
+  return Object.keys(selectCliRuntimeExternalDependencies(parsed.dependencies ?? {})).toSorted();
+}
+
+export function findMissingAsarRuntimeExternals(
+  requiredPackages: ReadonlyArray<string>,
+  asarEntries: ReadonlyArray<string>,
+): ReadonlyArray<string> {
+  const normalizedEntries = asarEntries.map((entry) =>
+    entry.replace(/\\/g, "/").replace(/^\/+/, ""),
+  );
+  return requiredPackages.filter((pkg) => {
+    const prefix = `node_modules/${pkg}/`;
+    const exact = `node_modules/${pkg}`;
+    return !normalizedEntries.some((entry) => entry === exact || entry.startsWith(prefix));
+  });
+}
+
 function readBundleIdentifier(infoPlistPath: string): string {
   const res = runCommand("/usr/libexec/PlistBuddy", [
     "-c",
@@ -208,9 +233,17 @@ const runUpgrade = Effect.fn("upgradeLocalApp.runUpgrade")(function* (input: {
     });
   }
 
-  yield* Effect.try({
+  const asar = yield* Effect.try({
     try: () => resolveAsarModule(),
     catch: (cause) => toUpgradeError("Unable to load @electron/asar", cause),
+  });
+  const missingRuntimeExternals = yield* Effect.try({
+    try: () =>
+      findMissingAsarRuntimeExternals(
+        readRequiredServerRuntimeExternals(REPO_ROOT),
+        asar.listPackage(asarPath),
+      ),
+    catch: (cause) => toUpgradeError("Failed to inspect installed app.asar dependencies", cause),
   });
   const bundleId = readBundleIdentifier(infoPlistPath);
   const unpackedDirs = yield* Effect.tryPromise({
@@ -232,8 +265,19 @@ const runUpgrade = Effect.fn("upgradeLocalApp.runUpgrade")(function* (input: {
     yield* Console.log(
       `  unpackedDirs: ${unpackedDirs.length} native package directories preserved`,
     );
+    if (missingRuntimeExternals.length > 0) {
+      yield* Console.log(
+        `  warning:      missing runtime externals in installed app.asar (${missingRuntimeExternals.join(", ")}); full reinstall required`,
+      );
+    }
     yield* Console.log(`  relaunch:     ${input.noRelaunch ? "no (--no-relaunch)" : "yes"}`);
     return;
+  }
+
+  if (missingRuntimeExternals.length > 0) {
+    return yield* new UpgradeLocalAppError({
+      detail: `Installed app bundle is missing runtime external package(s) required by this workspace: ${missingRuntimeExternals.join(", ")}. An in-place dist swap cannot add native/external node_modules; install a full build via GitHub Release or scripts/build-desktop-artifact.ts instead.`,
+    });
   }
 
   if (!input.skipBuild) {
@@ -250,7 +294,6 @@ const runUpgrade = Effect.fn("upgradeLocalApp.runUpgrade")(function* (input: {
     });
   }
 
-  const asar = resolveAsarModule();
   const stagingDir = yield* Effect.tryPromise({
     try: () => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "aihub-local-upgrade-")),
     catch: (cause) => toUpgradeError("Failed to create staging directory", cause),

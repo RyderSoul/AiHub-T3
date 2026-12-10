@@ -10,6 +10,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  selectComposerUsageLimitsAccessPrompt,
   selectComposerUsageLimitsCapsule,
   usageLimitsCapsuleTone,
 } from "./ComposerUsageLimitsCapsule.logic";
@@ -721,5 +722,53 @@ describe("selectComposerUsageLimitsCapsule", () => {
       tone: null,
       resetsAt: futureResetShort,
     });
+  });
+
+  it("returns an access prompt when provider limits require usageAccess and no windows are shown", () => {
+    const needsAccessProvider = makeProvider({
+      instanceId: antigravityInstanceId,
+      driver: antigravityDriver,
+      usageLimits: makeLimits([], { needsUsageAccess: true }),
+    });
+
+    expect(
+      selectComposerUsageLimitsCapsule({
+        providerInstanceId: antigravityInstanceId,
+        model: "gemini-3.1-pro",
+        providers: [needsAccessProvider],
+        sources: [],
+        now,
+      }),
+    ).toBeNull();
+
+    expect(
+      selectComposerUsageLimitsAccessPrompt({
+        providerInstanceId: antigravityInstanceId,
+        model: "gemini-3.1-pro",
+        providers: [needsAccessProvider],
+        sources: [],
+        now,
+      }),
+    ).toEqual({
+      instanceId: antigravityInstanceId,
+      driver: antigravityDriver,
+      limits: needsAccessProvider.usageLimits,
+    });
+
+    expect(
+      selectComposerUsageLimitsAccessPrompt({
+        providerInstanceId: antigravityInstanceId,
+        model: "gemini-3.1-pro",
+        providers: [
+          makeProvider({
+            instanceId: antigravityInstanceId,
+            driver: antigravityDriver,
+            usageLimits: makeLimits([], { unavailable: { reason: "unsupported" } }),
+          }),
+        ],
+        sources: [],
+        now,
+      }),
+    ).toBeNull();
   });
 });

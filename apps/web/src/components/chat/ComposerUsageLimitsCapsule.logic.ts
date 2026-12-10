@@ -1,6 +1,7 @@
 import type {
   ProviderInstanceId,
   ServerProvider,
+  ServerProviderUsageLimits,
   ServerProviderUsageWindow,
   UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
@@ -45,6 +46,12 @@ export interface ComposerUsageLimitsCapsuleState {
   readonly items: readonly ComposerUsageLimitItem[];
   readonly tone: ComposerUsageLimitsTone;
   readonly checkedAt: string | null;
+}
+
+export interface ComposerUsageLimitsAccessPrompt {
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ServerProvider["driver"];
+  readonly limits: ServerProviderUsageLimits;
 }
 
 export interface ComposerUsageLimitsCapsuleInput {
@@ -228,5 +235,24 @@ export function selectComposerUsageLimitsCapsule(
       resolved?.kind === "instance" && limitsNotice(resolved.limits) === null
         ? resolved.limits.checkedAt
         : null,
+  };
+}
+
+export function selectComposerUsageLimitsAccessPrompt(
+  input: ComposerUsageLimitsCapsuleInput,
+): ComposerUsageLimitsAccessPrompt | null {
+  const { providerInstanceId, model, providers, sources, now } = input;
+  if (providerInstanceId === null) return null;
+  const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
+  if (!provider) return null;
+  if (selectComposerUsageLimitsCapsule(input) !== null) return null;
+  const resolved = resolveThreadDetailsLimits(providerInstanceId, model, providers, sources, now);
+  if (resolved?.kind !== "instance" || resolved.limits.needsUsageAccess !== true) {
+    return null;
+  }
+  return {
+    instanceId: provider.instanceId,
+    driver: provider.driver,
+    limits: resolved.limits,
   };
 }

@@ -352,4 +352,21 @@ describe("ComposerUsageLimitsCapsule", () => {
     expect(html).toContain("data-composer-usage-limits-capsule");
     expect(html).toContain("Quota 89%");
   });
+
+  it("renders a setup prompt capsule when provider limits require usageAccess", () => {
+    const html = renderWithGT(
+      <ComposerUsageLimitsCapsule
+        providerInstanceId={claudeInstanceId}
+        model={null}
+        providers={[makeProvider(makeLimits([], { needsUsageAccess: true }))]}
+        sources={[]}
+        now={now}
+        timestampFormat="24-hour"
+        onOpenUsage={vi.fn()}
+      />,
+    );
+    expect(html).toContain("data-composer-usage-limits-access-capsule");
+    expect(html).toContain("Limits");
+    expect(html).toContain("Set up");
+  });
 });

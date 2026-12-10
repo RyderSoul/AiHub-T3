@@ -1,22 +1,28 @@
-import type {
-  ProviderInstanceId,
-  ServerProvider,
-  UsageLimitSourceSnapshots,
+import {
+  AuthProvidersManageScope,
+  type EnvironmentId,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { useGT, useMessages } from "gt-react";
-import { RefreshCwIcon } from "lucide-react";
+import { GaugeIcon, RefreshCwIcon } from "lucide-react";
 import { memo, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { useEnvironmentScope } from "../../state/session";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import {
+  type ComposerUsageLimitsAccessPrompt,
   type ComposerUsageLimitItem,
   type ComposerUsageLimitsCapsuleState,
   type ComposerUsageLimitsTone,
+  selectComposerUsageLimitsAccessPrompt,
   selectComposerUsageLimitsCapsule,
 } from "./ComposerUsageLimitsCapsule.logic";
 
@@ -24,6 +30,7 @@ const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export interface ComposerUsageLimitsCapsuleProps {
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
   readonly providers: readonly ServerProvider[];
@@ -229,7 +236,133 @@ export const ComposerUsageLimitsCapsuleDetails = memo(function ComposerUsageLimi
   );
 });
 
+function ComposerUsageLimitsAccessFallback({
+  prompt,
+  onOpenUsage,
+  popoverSide,
+  popoverAlign,
+}: {
+  readonly prompt: ComposerUsageLimitsAccessPrompt;
+  readonly onOpenUsage?: (() => void) | undefined;
+  readonly popoverSide: "top" | "bottom";
+  readonly popoverAlign: "start" | "center" | "end";
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+  if (onOpenUsage === undefined) return null;
+  const notice = limitsNotice(prompt.limits, m);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            size="micro"
+            variant="ghost-muted"
+            aria-label={notice ?? gt`Usage limits`}
+            data-composer-usage-limits-access-capsule
+          />
+        }
+      >
+        <GaugeIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <span>
+          {gt({ context: "usage limits row label" })`Limits`} ·{" "}
+          {gt({ context: "allow reading an agent's usage limits" })`Set up`}
+        </span>
+      </PopoverTrigger>
+      <PopoverPopup side={popoverSide} align={popoverAlign} sideOffset={8} className="w-72">
+        <section
+          className="space-y-2.5 text-xs text-muted-foreground"
+          data-composer-usage-limits-popover
+          aria-label={gt`Usage limits`}
+        >
+          <div className="font-medium text-foreground">{gt`Usage limits`}</div>
+          {notice ? <p>{notice}</p> : null}
+          <div className="flex items-center justify-end border-t border-border/60 pt-2">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              data-composer-open-usage
+              onClick={() => {
+                setOpen(false);
+                onOpenUsage();
+              }}
+            >
+              <span>{gt`Open usage`}</span>
+            </Button>
+          </div>
+        </section>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+function ComposerUsageLimitsAccessWithScope({
+  environmentId,
+  prompt,
+  onOpenUsage,
+  popoverSide,
+  popoverAlign,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly prompt: ComposerUsageLimitsAccessPrompt;
+  readonly onOpenUsage?: (() => void) | undefined;
+  readonly popoverSide: "top" | "bottom";
+  readonly popoverAlign: "start" | "center" | "end";
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const canAnswer = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+
+  if (!canAnswer) {
+    return (
+      <ComposerUsageLimitsAccessFallback
+        prompt={prompt}
+        onOpenUsage={onOpenUsage}
+        popoverSide={popoverSide}
+        popoverAlign={popoverAlign}
+      />
+    );
+  }
+
+  return (
+    <>
+      <Button
+        type="button"
+        size="micro"
+        variant="ghost-muted"
+        aria-label={limitsNotice(prompt.limits, m) ?? gt`Usage limits`}
+        data-composer-usage-limits-access-capsule
+        onClick={() => setDialogOpen(true)}
+      >
+        <GaugeIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <span>
+          {gt({ context: "usage limits row label" })`Limits`} ·{" "}
+          {gt({ context: "allow reading an agent's usage limits" })`Set up`}
+        </span>
+      </Button>
+      {dialogOpen ? (
+        <UsageAccessDialog
+          prompts={[
+            {
+              environmentId,
+              environmentLabel: "",
+              instanceId: prompt.instanceId,
+              driver: prompt.driver,
+            },
+          ]}
+          onOpenChange={setDialogOpen}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export function ComposerUsageLimitsCapsule({
+  environmentId,
   providerInstanceId,
   model,
   providers,
@@ -245,14 +378,37 @@ export function ComposerUsageLimitsCapsule({
   const gt = useGT();
   const [open, setOpen] = useState(false);
 
-  const state = selectComposerUsageLimitsCapsule({
+  const capsuleInput = {
     providerInstanceId,
     model,
     providers,
     sources,
     now,
-  });
-  if (state === null) return null;
+  };
+  const state = selectComposerUsageLimitsCapsule(capsuleInput);
+  if (state === null) {
+    const accessPrompt = selectComposerUsageLimitsAccessPrompt(capsuleInput);
+    if (accessPrompt === null) return null;
+    if (environmentId != null) {
+      return (
+        <ComposerUsageLimitsAccessWithScope
+          environmentId={environmentId}
+          prompt={accessPrompt}
+          onOpenUsage={onOpenUsage}
+          popoverSide={popoverSide}
+          popoverAlign={popoverAlign}
+        />
+      );
+    }
+    return (
+      <ComposerUsageLimitsAccessFallback
+        prompt={accessPrompt}
+        onOpenUsage={onOpenUsage}
+        popoverSide={popoverSide}
+        popoverAlign={popoverAlign}
+      />
+    );
+  }
 
   const summaryLabel = gt`Quota ${{ percent: state.primary.remainingPercent }}%`;
   const ariaLabel = gt`Usage limits: ${{ label: state.primary.label }} ${{ percent: state.primary.remainingPercent }}% left`;
