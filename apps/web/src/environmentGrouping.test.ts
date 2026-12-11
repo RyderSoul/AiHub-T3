@@ -1,3 +1,4 @@
+import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -169,5 +170,198 @@ describe("environment grouping", () => {
       environmentId: primaryEnvironmentId,
       id: fallbackPrimary.id,
     });
+  });
+
+  it("groups non-Git iCloud-synced folders across environments by normalized path", () => {
+    const localNotes = makeProject({
+      id: ProjectId.make("notes-local"),
+      title: "notes",
+      workspaceRoot: "/Users/alice/Documents/notes",
+      repositoryIdentity: null,
+    });
+    const remoteNotes = makeProject({
+      id: ProjectId.make("notes-remote"),
+      environmentId: remoteEnvironmentId,
+      title: "notes",
+      workspaceRoot: "/Users/bob/Documents/notes",
+      repositoryIdentity: null,
+    });
+    const localWiki = makeProject({
+      id: ProjectId.make("wiki-local"),
+      title: "wiki",
+      workspaceRoot: "/Users/alice/Documents/wiki",
+      repositoryIdentity: null,
+    });
+    const remoteWiki = makeProject({
+      id: ProjectId.make("wiki-remote"),
+      environmentId: remoteEnvironmentId,
+      title: "wiki",
+      workspaceRoot: "/Users/bob/Documents/wiki",
+      repositoryIdentity: null,
+    });
+
+    const snapshots = buildSidebarProjectSnapshots({
+      projects: [localNotes, remoteNotes, localWiki, remoteWiki],
+      settings: { ...defaultGroupingSettings, sidebarGroupFoldersByPath: true },
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: (environmentId) =>
+        environmentId === remoteEnvironmentId ? "Remote Host" : "Local Host",
+    });
+
+    expect(snapshots).toHaveLength(2);
+    const notesGroup = snapshots.find((group) => group.projectKey === "path:~/Documents/notes");
+    const wikiGroup = snapshots.find((group) => group.projectKey === "path:~/Documents/wiki");
+
+    expect(notesGroup).toMatchObject({
+      projectKey: "path:~/Documents/notes",
+      displayName: "notes",
+      groupedProjectCount: 2,
+      environmentPresence: "mixed",
+      remoteEnvironmentLabels: ["Remote Host"],
+    });
+    expect(notesGroup?.memberProjects.map((project) => project.id)).toEqual([
+      localNotes.id,
+      remoteNotes.id,
+    ]);
+
+    expect(wikiGroup).toMatchObject({
+      projectKey: "path:~/Documents/wiki",
+      displayName: "wiki",
+      groupedProjectCount: 2,
+      environmentPresence: "mixed",
+      remoteEnvironmentLabels: ["Remote Host"],
+    });
+    expect(wikiGroup?.memberProjects.map((project) => project.id)).toEqual([
+      localWiki.id,
+      remoteWiki.id,
+    ]);
+
+    const pickerEntriesForRemoteNotes = buildSidebarProjectPickerEntries({
+      groups: snapshots,
+      preferredProjectRef: {
+        environmentId: remoteEnvironmentId,
+        projectId: remoteNotes.id,
+      },
+    });
+    expect(pickerEntriesForRemoteNotes[0]).toMatchObject({
+      isPreferred: true,
+      group: { projectKey: "path:~/Documents/notes" },
+      targetProject: { environmentId: remoteEnvironmentId, id: remoteNotes.id },
+    });
+    expect(pickerEntriesForRemoteNotes[1]).toMatchObject({
+      isPreferred: false,
+      group: { projectKey: "path:~/Documents/wiki" },
+      targetProject: { environmentId: remoteEnvironmentId, id: remoteWiki.id },
+    });
+
+    const pickerEntriesForLocalWiki = buildSidebarProjectPickerEntries({
+      groups: snapshots,
+      preferredProjectRef: {
+        environmentId: primaryEnvironmentId,
+        projectId: localWiki.id,
+      },
+    });
+    expect(pickerEntriesForLocalWiki[0]).toMatchObject({
+      isPreferred: true,
+      group: { projectKey: "path:~/Documents/wiki" },
+      targetProject: { environmentId: primaryEnvironmentId, id: localWiki.id },
+    });
+    expect(pickerEntriesForLocalWiki[1]).toMatchObject({
+      isPreferred: false,
+      group: { projectKey: "path:~/Documents/notes" },
+      targetProject: { environmentId: primaryEnvironmentId, id: localNotes.id },
+    });
+  });
+
+  it("separates non-Git folders when sidebarGroupFoldersByPath is false while explicit projectGroupKey still groups them", () => {
+    const localNotes = makeProject({
+      id: ProjectId.make("notes-local"),
+      title: "notes",
+      workspaceRoot: "/Users/alice/Documents/notes",
+      repositoryIdentity: null,
+    });
+    const remoteNotes = makeProject({
+      id: ProjectId.make("notes-remote"),
+      environmentId: remoteEnvironmentId,
+      title: "notes",
+      workspaceRoot: "/Users/bob/Documents/notes",
+      repositoryIdentity: null,
+    });
+    const localLinked = makeProject({
+      id: ProjectId.make("linked-local"),
+      title: "ops",
+      workspaceRoot: "/Users/alice/notes/ops",
+      repositoryIdentity: null,
+      projectGroupKey: "ops-shared",
+    });
+    const remoteLinked = makeProject({
+      id: ProjectId.make("linked-remote"),
+      environmentId: remoteEnvironmentId,
+      title: "ops",
+      workspaceRoot: "/srv/ops/shared-folder",
+      repositoryIdentity: null,
+      projectGroupKey: "ops-shared",
+    });
+
+    const snapshots = buildSidebarProjectSnapshots({
+      projects: [localNotes, remoteNotes, localLinked, remoteLinked],
+      settings: { ...defaultGroupingSettings, sidebarGroupFoldersByPath: false },
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: (environmentId) =>
+        environmentId === remoteEnvironmentId ? "Remote Host" : "Local Host",
+    });
+
+    expect(snapshots).toHaveLength(3);
+    expect(snapshots.find((group) => group.id === localNotes.id)).toMatchObject({
+      groupedProjectCount: 1,
+      environmentPresence: "local-only",
+    });
+    expect(snapshots.find((group) => group.id === remoteNotes.id)).toMatchObject({
+      groupedProjectCount: 1,
+      environmentPresence: "remote-only",
+    });
+    const linkedGroup = snapshots.find((group) => group.projectKey === "group:ops-shared");
+    expect(linkedGroup).toMatchObject({
+      projectKey: "group:ops-shared",
+      groupedProjectCount: 2,
+      environmentPresence: "mixed",
+    });
+    expect(linkedGroup?.memberProjects.map((project) => project.id)).toEqual([
+      localLinked.id,
+      remoteLinked.id,
+    ]);
+  });
+
+  it("allows per-checkout separate override on non-Git multi-machine groups", () => {
+    const localNotes = makeProject({
+      id: ProjectId.make("notes-local"),
+      title: "notes",
+      workspaceRoot: "/Users/alice/Documents/notes",
+      repositoryIdentity: null,
+    });
+    const remoteNotes = makeProject({
+      id: ProjectId.make("notes-remote"),
+      environmentId: remoteEnvironmentId,
+      title: "notes",
+      workspaceRoot: "/Users/bob/Documents/notes",
+      repositoryIdentity: null,
+    });
+
+    const snapshots = buildSidebarProjectSnapshots({
+      projects: [localNotes, remoteNotes],
+      settings: {
+        sidebarProjectGroupingMode: "repository",
+        sidebarProjectGroupingOverrides: {
+          [derivePhysicalProjectKey(remoteNotes)]: "separate",
+        },
+        sidebarGroupFoldersByPath: true,
+      },
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: (environmentId) =>
+        environmentId === remoteEnvironmentId ? "Remote Host" : "Local Host",
+    });
+
+    expect(snapshots).toHaveLength(2);
+    expect(snapshots.map((group) => group.groupedProjectCount)).toEqual([1, 1]);
   });
 });

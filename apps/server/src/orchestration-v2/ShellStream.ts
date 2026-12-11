@@ -128,11 +128,19 @@ export const loadShellUnlessResumable = Effect.fnUntraced(function* <A, E, R>(in
  * its HTTP snapshot had, and a resume that computes the same one skips its marked snapshot.
  */
 export function projectIdentitiesDigest(
-  projects: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "repositoryIdentity">>,
+  projects: ReadonlyArray<
+    Pick<OrchestrationProjectShell, "id" | "repositoryIdentity" | "projectGroupKey">
+  >,
 ): string {
   const hash = NodeCrypto.createHash("sha256");
   for (const project of projects) {
-    hash.update(JSON.stringify([project.id, project.repositoryIdentity ?? null]));
+    hash.update(
+      JSON.stringify([
+        project.id,
+        project.repositoryIdentity ?? null,
+        project.projectGroupKey ?? null,
+      ]),
+    );
   }
   return hash.digest("base64url");
 }

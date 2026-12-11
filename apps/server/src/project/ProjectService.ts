@@ -228,6 +228,7 @@ export const make = Effect.gen(function* () {
     title: row.title,
     workspaceRoot: row.workspaceRoot,
     repositoryIdentity: enrichment?.repositoryIdentity ?? null,
+    projectGroupKey: enrichment?.projectGroupKey ?? null,
     faviconPath: row.faviconPath ?? enrichment?.faviconPath ?? null,
     defaultModelSelection: row.defaultModelSelection,
     defaultThreadEnvMode: row.defaultThreadEnvMode,
@@ -933,6 +934,7 @@ export const make = Effect.gen(function* () {
       Effect.map((enrichment) => ({
         ...shell,
         repositoryIdentity: enrichment.repositoryIdentity,
+        projectGroupKey: enrichment.projectGroupKey ?? null,
       })),
     );
 
@@ -985,11 +987,15 @@ export const make = Effect.gen(function* () {
         (row) =>
           hydrate(row).pipe(
             Effect.filterOrElse(
-              (project) => project.repositoryIdentity !== null,
+              (project) => project.repositoryIdentity !== null && project.projectGroupKey != null,
               (project) =>
-                projectEnrichment
-                  .readRepositoryIdentity(project.workspaceRoot)
-                  .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+                projectEnrichment.readIdentity(project.workspaceRoot).pipe(
+                  Effect.map(({ repositoryIdentity, projectGroupKey }) => ({
+                    ...project,
+                    repositoryIdentity,
+                    projectGroupKey,
+                  })),
+                ),
             ),
           ),
         { concurrency: 8 },

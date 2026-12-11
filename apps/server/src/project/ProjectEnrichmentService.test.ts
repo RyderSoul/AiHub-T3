@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
@@ -11,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProjectEnrichment from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const identity = (workspaceRoot: string, version = 1): RepositoryIdentity => ({
   canonicalKey: `example.test/v${version}${workspaceRoot}`,
@@ -199,6 +201,89 @@ it.effect(
           "example.test/v1/widgets",
           "a repository identity should still be returned while its refresh is pending",
         );
+      }).pipe(Effect.provide(layer(layerMetadata)));
+    }),
+);
+
+it.effect(
+  "resolves projectGroupKey from T3ProjectFileLoader, publishes on null repo, survives expiry, and clears on invalidate",
+  () =>
+    Effect.gen(function* () {
+      const groupKey = yield* Ref.make<string | null>("icloud-notes");
+      const loaderCalls = yield* Ref.make(0);
+      const releaseRefresh = yield* Deferred.make<void>();
+      const refreshStarted = yield* Deferred.make<void>();
+      const layerMetadata = Layer.mergeAll(
+        Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+          resolve: () => Effect.succeed(null),
+        }),
+        Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+          invalidate: () => Effect.void,
+          resolvePath: () => Effect.succeed(null),
+        }),
+        Layer.succeed(T3ProjectFileLoader.T3ProjectFileLoader, {
+          load: () =>
+            Effect.gen(function* () {
+              if ((yield* Ref.updateAndGet(loaderCalls, (count) => count + 1)) === 2) {
+                yield* Deferred.succeed(refreshStarted, undefined);
+                yield* Deferred.await(releaseRefresh);
+              }
+              const key = yield* Ref.get(groupKey);
+              return key === null ? Option.none() : Option.some({ groupKey: key });
+            }),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+        const changes = yield* service.subscribeChanges;
+
+        yield* service.request("/notes");
+        const initial = yield* PubSub.take(changes);
+        assert.equal(initial.workspaceRoot, "/notes");
+        assert.isTrue(initial.repositoryIdentityResolved);
+        assert.isTrue(initial.projectGroupKeyResolved);
+        assert.isNull(initial.enrichment.repositoryIdentity);
+        assert.equal(initial.enrichment.projectGroupKey, "icloud-notes");
+
+        // Survives cache TTL expiry while refresh is pending.
+        yield* TestClock.adjust(Duration.seconds(61));
+        const expired = yield* service.getAvailable("/notes");
+        assert.equal(expired.projectGroupKey, "icloud-notes");
+
+        yield* Deferred.await(refreshStarted);
+        const refreshing = yield* service.peek("/notes");
+        assert.equal(refreshing.projectGroupKey, "icloud-notes");
+
+        yield* Ref.set(groupKey, "updated-notes");
+        yield* Deferred.succeed(releaseRefresh, undefined);
+        const updated = yield* waitForAvailable(
+          service,
+          "/notes",
+          (value) => value.projectGroupKey === "updated-notes",
+        );
+        assert.equal(updated.projectGroupKey, "updated-notes");
+
+        // Invalidation clears cached projectGroupKey immediately and reloads fresh value.
+        yield* Ref.set(groupKey, null);
+        yield* service.invalidate(["/notes"]);
+        const cleared = yield* service.peek("/notes");
+        assert.isNull(cleared.projectGroupKey);
+        assert.isFalse(cleared.projectGroupKeyResolved);
+
+        const reloaded = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sub = yield* service.subscribeChanges;
+            yield* service.request("/notes");
+            for (;;) {
+              const change = yield* PubSub.take(sub);
+              if (change.workspaceRoot === "/notes" && change.projectGroupKeyResolved) {
+                return change.enrichment;
+              }
+            }
+          }),
+        );
+        assert.isNull(reloaded.projectGroupKey);
       }).pipe(Effect.provide(layer(layerMetadata)));
     }),
 );

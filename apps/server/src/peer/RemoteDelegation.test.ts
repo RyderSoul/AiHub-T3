@@ -59,6 +59,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -104,6 +105,7 @@ interface BoxThread {
   readonly holdRefill: Ref.Ref<boolean>;
   readonly beforeTail: Ref.Ref<Effect.Effect<void>>;
   readonly launched: Ref.Ref<ThreadId | null>;
+  readonly launchedProject: Ref.Ref<ProjectId | null>;
   /** The link session that launched it, as the box stamps it. */
   readonly linkOrigin: Ref.Ref<{ readonly sessionId: string; readonly label: string } | null>;
   /** The parent the launch names, so the thread there can link back to it. */
@@ -168,6 +170,7 @@ const makeBoxThread = Effect.gen(function* () {
     holdRefill: yield* Ref.make(false),
     beforeTail: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     launched: yield* Ref.make<ThreadId | null>(null),
+    launchedProject: yield* Ref.make<ProjectId | null>(null),
     linkOrigin: yield* Ref.make<{ readonly sessionId: string; readonly label: string } | null>(
       null,
     ),
@@ -239,8 +242,8 @@ const boxProjects: ReadonlyArray<Project> = [
   },
 ];
 
-const serveBox = (thread: BoxThread) => {
-  return servePeer(box, boxToolkitLayer(thread));
+const serveBox = (thread: BoxThread, projects: ReadonlyArray<Project> = boxProjects) => {
+  return servePeer(box, boxToolkitLayer(thread, projects));
 };
 
 const boxRunId = RunId.make("run:box");
@@ -248,7 +251,7 @@ const boxLaterRunId = RunId.make("run:box-later");
 const boxQueuedRunId = RunId.make("run:box-queued");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
-const boxToolkitLayer = (thread: BoxThread) => {
+const boxToolkitLayer = (thread: BoxThread, projects: ReadonlyArray<Project> = boxProjects) => {
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -622,6 +625,7 @@ const boxToolkitLayer = (thread: BoxThread) => {
       Ref.get(thread.runless).pipe(
         Effect.flatMap((runless) =>
           Ref.set(thread.launched, input.threadId!).pipe(
+            Effect.andThen(Ref.set(thread.launchedProject, input.projectId)),
             Effect.andThen(Ref.set(thread.linkOrigin, input.linkOrigin ?? null)),
             Effect.andThen(Ref.set(thread.delegatedFrom, input.delegatedFrom ?? null)),
             Effect.andThen(Ref.set(thread.message, input.initialMessage?.text ?? null)),
@@ -709,12 +713,12 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(
       Layer.mock(ProjectService.ProjectService)({
         getById: (id) =>
-          Effect.succeed(Option.fromNullishOr(boxProjects.find((project) => project.id === id))),
+          Effect.succeed(Option.fromNullishOr(projects.find((project) => project.id === id))),
         // More than a page, so finding the project with this repository pages.
         listPage: ({ cursor, limit }) =>
           Effect.succeed({
-            projects: boxProjects.slice(cursor, cursor + limit),
-            nextCursor: cursor + limit < boxProjects.length ? cursor + limit : null,
+            projects: projects.slice(cursor, cursor + limit),
+            nextCursor: cursor + limit < projects.length ? cursor + limit : null,
           }),
       }),
     ),
@@ -778,6 +782,8 @@ const makeLaptop = (
   kept?: Context.Context<Layer.Success<ReturnType<typeof layerLinkingEnvironment>>>,
   /** Runs as each follow attempt here starts, on its follower's fiber. */
   beforeFollow: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+  /** Overrides the laptop project as a non-Git workspace for non-Git project matching tests. */
+  nonGitLocal?: { readonly workspaceRoot: string; readonly groupKey?: string },
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
@@ -825,8 +831,9 @@ const makeLaptop = (
               // A cold enrichment cache: the project itself reports no identity yet.
               getById: () =>
                 Effect.succeedSome({
-                  workspaceRoot: "/home/me/app",
+                  workspaceRoot: nonGitLocal?.workspaceRoot ?? "/home/me/app",
                   repositoryIdentity: null,
+                  projectGroupKey: null,
                 } as never),
             }),
           ),
@@ -834,9 +841,21 @@ const makeLaptop = (
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
               resolve: (cwd) =>
                 Effect.succeed(
-                  cwd === "/home/me/app"
+                  nonGitLocal === undefined && cwd === "/home/me/app"
                     ? ({ canonicalKey: "github.com/acme/app" } as RepositoryIdentity)
                     : null,
+                ),
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(T3ProjectFileLoader.T3ProjectFileLoader, {
+              load: (cwd) =>
+                Effect.succeed(
+                  nonGitLocal !== undefined &&
+                    cwd === nonGitLocal.workspaceRoot &&
+                    nonGitLocal.groupKey !== undefined
+                    ? Option.some({ groupKey: nonGitLocal.groupKey })
+                    : Option.none(),
                 ),
             }),
           ),
@@ -887,7 +906,7 @@ const makeLaptop = (
 const parentThreadId = ThreadId.make("thread:laptop-parent");
 const parentRunId = RunId.make("run:laptop-parent");
 const parentRootNode = NodeId.make("node:laptop-parent:root");
-const parentScope: McpInvocationContext.McpInvocationScope = {
+const parentScope: McpInvocationContext.McpThreadInvocationScope = {
   environmentId: laptop.environmentId,
   requestNamespace: "provider-session:laptop-parent",
   thread: {
@@ -2501,4 +2520,138 @@ it.effect("a task cancelled while the box is unreachable is stopped there after 
       expect(yield* taskResult(after, delegated.taskId)).toMatchObject({ status: "cancelled" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const runNonGitDelegation = (input: {
+  readonly localWorkspaceRoot: string;
+  readonly localGroupKey?: string;
+  readonly remoteProjects: ReadonlyArray<Project>;
+}) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread, input.remoteProjects);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers, undefined, Effect.void, {
+        workspaceRoot: input.localWorkspaceRoot,
+        ...(input.localGroupKey === undefined ? {} : { groupKey: input.localGroupKey }),
+      });
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+      const result = yield* a.remote
+        .delegate(parentScope, {
+          task: "Check non-git matching",
+          role: "review",
+          target: {
+            environmentId: box.environmentId,
+            providerInstanceId: instanceId,
+            model: "gpt-5.4",
+          },
+          mode: "async",
+        })
+        .pipe(Effect.result);
+      return { result, launchedProject: yield* Ref.get(thread.launchedProject) };
+    }),
+  );
+
+const makeRemoteNonGitProject = (
+  id: string,
+  workspaceRoot: string,
+  overrides: Partial<Project> = {},
+): Project => ({
+  id: ProjectId.make(id),
+  title: id,
+  workspaceRoot,
+  repositoryIdentity: null,
+  projectGroupKey: null,
+  defaultModelSelection: null,
+  scripts: [],
+  createdAt: "2026-10-01T00:00:00.000Z",
+  updatedAt: "2026-10-01T00:00:00.000Z",
+  deletedAt: null,
+  ...overrides,
+});
+
+it.effect("non-git project resolves remote peer via t3.json groupKey before path fallback", () =>
+  Effect.gen(function* () {
+    const targetId = ProjectId.make("project:box-grouped");
+    const { result, launchedProject } = yield* runNonGitDelegation({
+      localWorkspaceRoot: "/Users/alice/notes",
+      localGroupKey: "icloud-notes",
+      remoteProjects: [
+        // Same normalized path without groupKey should lose to the explicit groupKey match.
+        makeRemoteNonGitProject("project:box-same-path", "/home/bob/notes"),
+        makeRemoteNonGitProject(targetId, "/srv/synced/notes", {
+          projectGroupKey: "icloud-notes",
+        }),
+      ],
+    });
+    expect(result._tag).toBe("Success");
+    expect(launchedProject).toBe(targetId);
+  }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "non-git project falls back to normalized home-relative path when groupKey is absent",
+  () =>
+    Effect.gen(function* () {
+      const targetId = ProjectId.make("project:box-nongit-path");
+      const { result, launchedProject } = yield* runNonGitDelegation({
+        localWorkspaceRoot: "/Users/alice/notes",
+        remoteProjects: [
+          // A Git project at the same home-relative path must not match a non-Git folder.
+          makeRemoteNonGitProject("project:box-git-at-path", "/home/carol/notes", {
+            repositoryIdentity: {
+              canonicalKey: "github.com/acme/notes",
+              locator: {
+                source: "git-remote",
+                remoteName: "origin",
+                remoteUrl: "git@github.com:acme/notes.git",
+              },
+            },
+          }),
+          makeRemoteNonGitProject(targetId, "C:\\Users\\bob\\notes"),
+        ],
+      });
+      expect(result._tag).toBe("Success");
+      expect(launchedProject).toBe(targetId);
+    }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("non-git project fails with invalid_request on ambiguous matches", () =>
+  Effect.gen(function* () {
+    const ambiguous = yield* runNonGitDelegation({
+      localWorkspaceRoot: "/Users/alice/notes",
+      localGroupKey: "shared-notes",
+      remoteProjects: [
+        makeRemoteNonGitProject("project:box-1", "/srv/notes-1", {
+          projectGroupKey: "shared-notes",
+        }),
+        makeRemoteNonGitProject("project:box-2", "/srv/notes-2", {
+          projectGroupKey: "shared-notes",
+        }),
+      ],
+    });
+    expect(ambiguous.result._tag).toBe("Failure");
+    if (ambiguous.result._tag === "Failure") {
+      expect(ambiguous.result.failure.code).toBe("invalid_request");
+    }
+  }).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("non-git project keeps target_required on 0 matches", () =>
+  Effect.gen(function* () {
+    const missing = yield* runNonGitDelegation({
+      localWorkspaceRoot: "/Users/alice/notes",
+      localGroupKey: "shared-notes",
+      remoteProjects: [makeRemoteNonGitProject("project:box-other", "/srv/other")],
+    });
+    expect(missing.result._tag).toBe("Failure");
+    if (missing.result._tag === "Failure") {
+      expect(missing.result.failure.code).toBe("target_required");
+    }
+  }).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

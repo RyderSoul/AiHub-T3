@@ -137,16 +137,21 @@ const layerTest = Layer.mergeAll(
       peek: () =>
         Effect.succeed({
           repositoryIdentity: null,
+          projectGroupKey: null,
           faviconPath: null,
           repositoryIdentityResolved: false,
+          projectGroupKeyResolved: false,
         }),
       request: () => Effect.void,
       readRepositoryIdentity: () => Effect.succeed(null),
+      readIdentity: () => Effect.succeed({ repositoryIdentity: null, projectGroupKey: null }),
       getAvailable: () =>
         Effect.succeed({
           repositoryIdentity: null,
+          projectGroupKey: null,
           faviconPath: null,
           repositoryIdentityResolved: false,
+          projectGroupKeyResolved: false,
         }),
       invalidate: () => Effect.void,
       refreshRepositoryIdentity: () => Effect.void,

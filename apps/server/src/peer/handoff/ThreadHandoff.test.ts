@@ -52,6 +52,7 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../../project/T3ProjectFileLoader.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
@@ -1226,4 +1227,185 @@ it.live(
         expect((yield* Ref.get(turns)).at(-1)?.text).toContain("SELF_HANDOFF_CONTINUE");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+const inspectNonGitHandoffOptions = (input: {
+  readonly writeLocalT3Json?: string;
+  readonly localWorkspaceRoot?: string;
+  readonly remoteProjects: ReadonlyArray<Project>;
+}) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-nongit-" });
+      const laptopDir = path.join(root, "laptop-non-git");
+      yield* fileSystem.makeDirectory(laptopDir, { recursive: true });
+      if (input.writeLocalT3Json !== undefined) {
+        yield* fileSystem.writeFileString(path.join(laptopDir, "t3.json"), input.writeLocalT3Json);
+      }
+      const localRoot = input.localWorkspaceRoot ?? laptopDir;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(
+        path.join(root, "box-non-git"),
+        path.join(root, "box-state"),
+        turns,
+        input.remoteProjects,
+      );
+      const localProject = projectAt("project:laptop", localRoot);
+      const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+      const core = yield* layerOrchestration("laptop", localRoot, turns).pipe(
+        Layer.provideMerge(
+          ServerSecretStore.layer.pipe(
+            Layer.provideMerge(
+              ServerConfig.layerTest(process.cwd(), { prefix: "t3-handoff-nongit-" }),
+            ),
+          ),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+        Layer.build,
+      );
+      const layerHere = ThreadHandoff.layer.pipe(
+        Layer.provideMerge(PeerForwarding.layer),
+        Layer.provide(HandoffGit.layer),
+        Layer.provide(Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) })),
+        Layer.provide(
+          layerProjects([localProject]).pipe(Layer.provideMerge(RepositoryIdentityResolver.layer)),
+        ),
+        Layer.provide(T3ProjectFileLoader.layer),
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(laptop.environmentId),
+            getDescriptor: Effect.succeed(laptop),
+          }),
+        ),
+        Layer.provide(Layer.succeedContext(linking)),
+        Layer.provide(Layer.succeedContext(core)),
+        Layer.provide(VcsProcess.layer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provideMerge(NodeServices.layer),
+        Layer.fresh,
+      );
+      const here = yield* Layer.build(layerHere);
+      const links = Context.get(linking, PeerLinks.PeerLinks);
+      const orchestrator = Context.get(core, Orchestrator.OrchestratorV2);
+      const handoff = Context.get(here, ThreadHandoff.ThreadHandoff);
+      yield* linkTo(links, b, "full-access");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:create:nongit-handoff"),
+        threadId,
+        projectId: localProject.id,
+        title: "Non-git thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: localRoot,
+      });
+      return yield* handoff.options(threadId);
+    }),
+  );
+
+it.live("handoff options match non-git project by t3.json groupKey", () =>
+  inspectNonGitHandoffOptions({
+    writeLocalT3Json: JSON.stringify({ groupKey: "icloud-notes" }),
+    remoteProjects: [
+      {
+        ...projectAt("project:box-grouped", "/srv/elsewhere/notes"),
+        projectGroupKey: "icloud-notes",
+      },
+    ],
+  }).pipe(
+    Effect.tap((grouped) =>
+      Effect.sync(() => {
+        expect(grouped).toEqual([
+          {
+            environmentId: box.environmentId,
+            label: box.label,
+            projectId: ProjectId.make("project:box-grouped"),
+            reason: null,
+          },
+        ]);
+      }),
+    ),
+    Effect.asVoid,
+    Effect.provide(layerTestHost),
+  ),
+);
+
+it.live("handoff options match non-git project by normalized home-relative path fallback", () =>
+  inspectNonGitHandoffOptions({
+    localWorkspaceRoot: "/Users/alice/notes",
+    remoteProjects: [projectAt("project:box-path", "C:\\Users\\bob\\notes")],
+  }).pipe(
+    Effect.tap((byPath) =>
+      Effect.sync(() => {
+        expect(byPath).toEqual([
+          {
+            environmentId: box.environmentId,
+            label: box.label,
+            projectId: ProjectId.make("project:box-path"),
+            reason: null,
+          },
+        ]);
+      }),
+    ),
+    Effect.asVoid,
+    Effect.provide(layerTestHost),
+  ),
+);
+
+it.live("handoff options report ambiguous non-git matches with projectChoices", () =>
+  inspectNonGitHandoffOptions({
+    localWorkspaceRoot: "/Users/alice/notes",
+    remoteProjects: [
+      projectAt("project:box-a", "/home/bob/notes"),
+      projectAt("project:box-b", "C:\\Users\\carol\\notes"),
+    ],
+  }).pipe(
+    Effect.tap((ambiguous) =>
+      Effect.sync(() => {
+        expect(ambiguous).toMatchObject([
+          {
+            environmentId: box.environmentId,
+            projectId: null,
+            projectSelectionRequired: true,
+            projectChoices: [
+              { id: ProjectId.make("project:box-a") },
+              { id: ProjectId.make("project:box-b") },
+            ],
+          },
+        ]);
+      }),
+    ),
+    Effect.asVoid,
+    Effect.provide(layerTestHost),
+  ),
+);
+
+it.live("handoff options keep projectSelectionRequired when 0 non-git projects match", () =>
+  inspectNonGitHandoffOptions({
+    localWorkspaceRoot: "/Users/alice/notes",
+    remoteProjects: [projectAt("project:box-other", "/srv/other")],
+  }).pipe(
+    Effect.tap((missing) =>
+      Effect.sync(() => {
+        expect(missing).toEqual([
+          {
+            environmentId: box.environmentId,
+            label: box.label,
+            projectId: null,
+            projectSelectionRequired: true,
+            reason: "Choose the destination project for this thread.",
+          },
+        ]);
+      }),
+    ),
+    Effect.asVoid,
+    Effect.provide(layerTestHost),
+  ),
 );

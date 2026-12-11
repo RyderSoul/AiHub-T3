@@ -31,6 +31,7 @@ import {
   guardShellChains,
   omitIdleSubagentShells,
   omitOlderSettledShells,
+  projectIdentitiesDigest,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
@@ -1285,4 +1286,19 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
         ]);
       }),
   );
+});
+
+describe("projectIdentitiesDigest", () => {
+  it("changes when a project's projectGroupKey changes", () => {
+    const id = ProjectId.make("project-non-git");
+    const withoutKey = projectIdentitiesDigest([
+      { id, repositoryIdentity: null, projectGroupKey: null },
+    ]);
+    const omittedKey = projectIdentitiesDigest([{ id, repositoryIdentity: null }]);
+    const withKey = projectIdentitiesDigest([
+      { id, repositoryIdentity: null, projectGroupKey: "shared-notes" },
+    ]);
+    expect(withoutKey).toBe(omittedKey);
+    expect(withKey).not.toBe(withoutKey);
+  });
 });

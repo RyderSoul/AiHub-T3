@@ -91,6 +91,15 @@ export const T3ProjectFile = Schema.Struct({
       T3_PROJECT_FILE_PATH_MAX_LENGTH,
     ),
   ),
+  groupKey: Schema.optionalKey(
+    trimmedNonEmpty(
+      {
+        description:
+          "Stable logical project key used to unify this folder across machines when it has no Git remote (for example an iCloud Drive or synced workspace).",
+      },
+      128,
+    ),
+  ),
   defaultThreadEnvMode: Schema.optionalKey(
     ThreadEnvMode.annotate({
       description:

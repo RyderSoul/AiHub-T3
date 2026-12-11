@@ -38,3 +38,28 @@ effectIt.effect("an icon kind from a newer server shows the default icon", () =>
     assert.strictEqual(broken._tag, "Failure");
   }),
 );
+
+effectIt.effect("OrchestrationProjectShell accepts optional nullable projectGroupKey", () =>
+  Effect.gen(function* () {
+    const base = {
+      id: "project-1",
+      title: "Project",
+      workspaceRoot: "/tmp/project",
+      defaultModelSelection: null,
+      scripts: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const omitted = yield* decodeProjectShell(base);
+    assert.strictEqual(omitted.projectGroupKey, undefined);
+
+    const nulled = yield* decodeProjectShell({ ...base, projectGroupKey: null });
+    assert.isNull(nulled.projectGroupKey);
+
+    const set = yield* decodeProjectShell({ ...base, projectGroupKey: "  shared-notes  " });
+    assert.strictEqual(set.projectGroupKey, "shared-notes");
+
+    const blank = yield* Effect.exit(decodeProjectShell({ ...base, projectGroupKey: "   " }));
+    assert.strictEqual(blank._tag, "Failure");
+  }),
+);

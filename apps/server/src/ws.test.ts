@@ -1417,8 +1417,10 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
     const rowsRead: Array<number> = [];
     const unresolved = {
       repositoryIdentity: null,
+      projectGroupKey: null,
       faviconPath: null,
       repositoryIdentityResolved: false,
+      projectGroupKeyResolved: false,
     };
     const stream = yield* subscribeOrchestrationV2Shell({
       afterSequence: 0,
@@ -1449,7 +1451,12 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
           ? PubSub.publish(changes, {
               workspaceRoot,
               repositoryIdentityResolved: true,
-              enrichment: { ...unresolved, repositoryIdentityResolved: true },
+              projectGroupKeyResolved: true,
+              enrichment: {
+                ...unresolved,
+                repositoryIdentityResolved: true,
+                projectGroupKeyResolved: true,
+              },
             }).pipe(Effect.andThen(TestClock.adjust("25 millis")))
           : Effect.void,
       ),
@@ -1465,6 +1472,91 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
     assert.deepEqual(refresh.resolvedRepositoryIdentityRoots, [workspaceRoot]);
     assert.deepEqual(rowsRead, [64, 2], "startup and refresh project rows read");
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
+  "shell enrichment projects projectGroupKey and emits refreshes for non-git groupKey resolutions",
+  () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectStore.make;
+      const changes = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
+      const at = "2026-10-27T00:00:00.000Z";
+      const workspaceRoot = "/tmp/non-git-enrichment";
+      const projectId = ProjectId.make("project:enrichment:non-git");
+      yield* projects.apply({
+        sequence: 1,
+        eventId: EventId.make(`event:${projectId}`),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: at,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: "Notes",
+          workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+
+      const unresolved = {
+        repositoryIdentity: null,
+        projectGroupKey: null,
+        faviconPath: null,
+        repositoryIdentityResolved: false,
+        projectGroupKeyResolved: false,
+      };
+      const resolved = {
+        repositoryIdentity: null,
+        projectGroupKey: "icloud-notes",
+        faviconPath: null,
+        repositoryIdentityResolved: false,
+        projectGroupKeyResolved: true,
+      };
+      const stream = yield* subscribeOrchestrationV2Shell({
+        afterSequence: 0,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          listActiveSubagentThreadIds: () => Effect.succeed([]),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.provideService(ProjectStore.ProjectStoreV2, projects),
+        Effect.provideService(
+          ProjectService.ProjectService,
+          {} as ProjectService.ProjectService["Service"],
+        ),
+        Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
+          subscribeChanges: PubSub.subscribe(changes),
+          getAvailable: () => Effect.succeed(unresolved),
+        } as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"]),
+      );
+      const [refresh] = yield* stream.pipe(
+        Stream.tap((item) =>
+          item.kind === "synchronized"
+            ? PubSub.publish(changes, {
+                workspaceRoot,
+                repositoryIdentityResolved: false,
+                projectGroupKeyResolved: true,
+                enrichment: resolved,
+              }).pipe(Effect.andThen(TestClock.adjust("25 millis")))
+            : Effect.void,
+        ),
+        Stream.filter((item) => item.kind === "snapshot"),
+        Stream.take(1),
+        Stream.runCollect,
+      );
+      assert.isDefined(refresh);
+      assert.equal(refresh.snapshot.projects[0]?.id, projectId);
+      assert.isNull(refresh.snapshot.projects[0]?.repositoryIdentity ?? null);
+      assert.equal(refresh.snapshot.projects[0]?.projectGroupKey, "icloud-notes");
+      assert.deepEqual(refresh.resolvedRepositoryIdentityRoots, [workspaceRoot]);
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
 it.effect("shell snapshots omit idle children and older settled threads only on request", () =>
@@ -4357,8 +4449,10 @@ it.effect.each([
           getAvailable: () =>
             Effect.succeed({
               repositoryIdentity: identity,
+              projectGroupKey: null,
               faviconPath: null,
               repositoryIdentityResolved: true,
+              projectGroupKeyResolved: true,
             }),
         } as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"]),
         Effect.exit,

@@ -108,6 +108,19 @@ describe("ClientSettings turn throughput toggle", () => {
   });
 });
 
+describe("ClientSettings sidebarGroupFoldersByPath", () => {
+  it("defaults sidebarGroupFoldersByPath to true and accepts boolean patches", () => {
+    expect(DEFAULT_CLIENT_SETTINGS.sidebarGroupFoldersByPath).toBe(true);
+    expect(decodeClientSettings({}).sidebarGroupFoldersByPath).toBe(true);
+    expect(
+      decodeClientSettings({ sidebarGroupFoldersByPath: false }).sidebarGroupFoldersByPath,
+    ).toBe(false);
+    expect(decodeClientSettingsPatch({ sidebarGroupFoldersByPath: false })).toEqual({
+      sidebarGroupFoldersByPath: false,
+    });
+  });
+});
+
 describe("ServerSettings usage price overrides", () => {
   const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
 

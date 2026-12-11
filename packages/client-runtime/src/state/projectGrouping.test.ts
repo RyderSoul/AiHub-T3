@@ -1,13 +1,19 @@
 import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
 import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
+  deriveLogicalProjectKeyFromSettings,
+  deriveNonRepositoryGroupKey,
   derivePhysicalProjectKey,
+  normalizeNonGitWorkspacePath,
   resolveGroupDefaultProject,
+  resolveProjectDisplayTitle,
   resolveScratchProjectScopeKey,
+  selectProjectGroupingSettings,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
 
@@ -100,10 +106,12 @@ function makeProject(
 function settings(
   mode: ProjectGroupingSettings["sidebarProjectGroupingMode"],
   overrides: ProjectGroupingSettings["sidebarProjectGroupingOverrides"] = {},
+  sidebarGroupFoldersByPath?: boolean,
 ): ProjectGroupingSettings {
   return {
     sidebarProjectGroupingMode: mode,
     sidebarProjectGroupingOverrides: overrides,
+    ...(sidebarGroupFoldersByPath === undefined ? {} : { sidebarGroupFoldersByPath }),
   };
 }
 
@@ -315,5 +323,270 @@ describe("project pins and archives", () => {
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
+  });
+});
+
+describe("non-Git cross-device project grouping", () => {
+  const remoteEnvironmentId = EnvironmentId.make("remote");
+
+  it("normalizes standard cross-platform home prefixes and rejects empty or NUL paths", () => {
+    expect(normalizeNonGitWorkspacePath("/Users/alice/Documents/notes/")).toBe("~/Documents/notes");
+    expect(normalizeNonGitWorkspacePath("/users/OTHER/Documents/notes")).toBe("~/Documents/notes");
+    expect(normalizeNonGitWorkspacePath("/home/alice/Documents/notes")).toBe("~/Documents/notes");
+    expect(normalizeNonGitWorkspacePath("/HOME/other/Documents/notes/")).toBe("~/Documents/notes");
+    expect(normalizeNonGitWorkspacePath("C:\\Users\\Alice\\Documents\\notes\\")).toBe(
+      "~/documents/notes",
+    );
+    expect(normalizeNonGitWorkspacePath("d:/Users/Other/Documents/notes")).toBe(
+      "~/documents/notes",
+    );
+    expect(normalizeNonGitWorkspacePath("/Users/alice")).toBe("~");
+    expect(normalizeNonGitWorkspacePath("/home/alice/")).toBe("~");
+    expect(normalizeNonGitWorkspacePath("C:\\Users\\alice\\")).toBe("~");
+    expect(normalizeNonGitWorkspacePath("/srv/ops/wiki/")).toBe("/srv/ops/wiki");
+    expect(normalizeNonGitWorkspacePath("")).toBeNull();
+    expect(normalizeNonGitWorkspacePath("   ")).toBeNull();
+    expect(normalizeNonGitWorkspacePath("/Users/alice/\0bad")).toBeNull();
+  });
+
+  it("derives non-repository group keys with explicit groupKey priority", () => {
+    expect(
+      deriveNonRepositoryGroupKey(
+        { workspaceRoot: "/Users/alice/Documents/notes", projectGroupKey: "  wiki  " },
+        { groupFoldersByPath: true },
+      ),
+    ).toBe("group:wiki");
+    expect(
+      deriveNonRepositoryGroupKey(
+        { workspaceRoot: "/Users/alice/Documents/notes", projectGroupKey: "bad\0key" },
+        { groupFoldersByPath: true },
+      ),
+    ).toBe("path:~/Documents/notes");
+    expect(
+      deriveNonRepositoryGroupKey(
+        { workspaceRoot: "/Users/alice/Documents/notes", projectGroupKey: null },
+        { groupFoldersByPath: false },
+      ),
+    ).toBeNull();
+    expect(
+      deriveNonRepositoryGroupKey(
+        { workspaceRoot: "/Users/alice/Documents/notes", isScratch: true, projectGroupKey: "wiki" },
+        { groupFoldersByPath: true },
+      ),
+    ).toBeNull();
+  });
+
+  it("groups matching non-Git iCloud/synced folders across environments when sidebarGroupFoldersByPath is true", () => {
+    const localNotes = makeProject("notes-local", "/Users/alice/Documents/notes", {
+      title: "notes",
+      repositoryIdentity: null,
+    });
+    const remoteNotes = makeProject("notes-remote", "/Users/other/Documents/notes", {
+      environmentId: remoteEnvironmentId,
+      title: "notes",
+      repositoryIdentity: null,
+    });
+
+    const groups = buildProjectGroups({
+      projects: [localNotes, remoteNotes],
+      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
+      preferredEnvironmentId: environmentId,
+    });
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.key).toBe("path:~/Documents/notes");
+    expect(groups[0]?.label).toBe("notes");
+    expect(groups[0]?.representative.id).toBe("notes-local");
+    expect(groups[0]?.members.map((member) => member.project.id)).toEqual([
+      "notes-local",
+      "notes-remote",
+    ]);
+  });
+
+  it("keeps non-Git folders separate when sidebarGroupFoldersByPath is false or global mode is separate", () => {
+    const localNotes = makeProject("notes-local", "/Users/alice/Documents/notes", {
+      title: "notes",
+      repositoryIdentity: null,
+    });
+    const remoteNotes = makeProject("notes-remote", "/Users/other/Documents/notes", {
+      environmentId: remoteEnvironmentId,
+      title: "notes",
+      repositoryIdentity: null,
+    });
+
+    const byPathDisabled = buildProjectGroups({
+      projects: [localNotes, remoteNotes],
+      settings: settings("repository", {}, false),
+    });
+    expect(byPathDisabled).toHaveLength(2);
+
+    const globalSeparate = buildProjectGroups({
+      projects: [localNotes, remoteNotes],
+      settings: settings("separate", {}, true),
+    });
+    expect(globalSeparate).toHaveLength(2);
+  });
+
+  it("splits one environment's non-Git folder out cleanly via per-checkout separate override", () => {
+    const localNotes = makeProject("notes-local", "/Users/alice/Documents/notes", {
+      title: "notes",
+      repositoryIdentity: null,
+    });
+    const remoteNotes = makeProject("notes-remote", "/Users/other/Documents/notes", {
+      environmentId: remoteEnvironmentId,
+      title: "notes",
+      repositoryIdentity: null,
+    });
+    const linuxNotes = makeProject("notes-linux", "/home/alice/Documents/notes", {
+      environmentId: EnvironmentId.make("linux"),
+      title: "notes",
+      repositoryIdentity: null,
+    });
+
+    const groups = buildProjectGroups({
+      projects: [localNotes, remoteNotes, linuxNotes],
+      settings: settings(
+        "repository",
+        { [derivePhysicalProjectKey(remoteNotes)]: "separate" },
+        true,
+      ),
+    });
+
+    expect(groups).toHaveLength(2);
+    const grouped = groups.find((group) => group.key === "path:~/Documents/notes");
+    const split = groups.find((group) => group.key === derivePhysicalProjectKey(remoteNotes));
+    expect(grouped?.members.map((member) => member.project.id)).toEqual([
+      "notes-local",
+      "notes-linux",
+    ]);
+    expect(split?.members.map((member) => member.project.id)).toEqual(["notes-remote"]);
+  });
+
+  it("unifies folders with completely different paths via explicit projectGroupKey even when sidebarGroupFoldersByPath is false", () => {
+    const localWiki = makeProject("wiki-local", "/Users/alice/Documents/wiki", {
+      title: "wiki",
+      repositoryIdentity: null,
+      projectGroupKey: "wiki",
+    });
+    const serverWiki = makeProject("wiki-server", "/srv/ops/wiki", {
+      environmentId: remoteEnvironmentId,
+      title: "wiki",
+      repositoryIdentity: null,
+      projectGroupKey: "wiki",
+    });
+
+    const groups = buildProjectGroups({
+      projects: [localWiki, serverWiki],
+      settings: settings("repository", {}, false),
+      preferredEnvironmentId: environmentId,
+    });
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.key).toBe("group:wiki");
+    expect(groups[0]?.label).toBe("wiki");
+    expect(groups[0]?.members.map((member) => member.project.id)).toEqual([
+      "wiki-local",
+      "wiki-server",
+    ]);
+
+    const renamedLocal = { ...localWiki, title: "Ops Wiki", hasCustomTitle: true };
+    expect(
+      resolveProjectDisplayTitle(
+        serverWiki,
+        [renamedLocal, serverWiki],
+        settings("repository", {}, false),
+      ),
+    ).toBe("Ops Wiki");
+  });
+
+  it("preserves projectGroupKey from physical siblings when the freshest registration lacks it", () => {
+    const olderWithKey = makeProject("old-wiki", "/srv/ops/wiki", {
+      title: "wiki",
+      repositoryIdentity: null,
+      projectGroupKey: "wiki",
+      updatedAt: "2026-07-01T00:00:00.000Z",
+    });
+    const fresherWithoutKey = makeProject("new-wiki", "/srv/ops/wiki/", {
+      title: "wiki",
+      repositoryIdentity: null,
+      projectGroupKey: null,
+      updatedAt: "2026-07-02T00:00:00.000Z",
+    });
+    const localWiki = makeProject("local-wiki", "/Users/alice/Documents/wiki", {
+      title: "wiki",
+      repositoryIdentity: null,
+      projectGroupKey: "wiki",
+    });
+
+    const groups = buildProjectGroups({
+      projects: [olderWithKey, fresherWithoutKey, localWiki],
+      settings: settings("repository", {}, false),
+    });
+
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.key).toBe("group:wiki");
+    expect(groups[0]?.members.map((member) => member.project.id)).toEqual([
+      "new-wiki",
+      "local-wiki",
+    ]);
+    expect(groups[0]?.memberProjectRefs).toHaveLength(3);
+  });
+
+  it("ensures repositoryIdentity takes precedence over projectGroupKey and path:", () => {
+    const gitRepo = makeProject("git-repo", "/Users/alice/Documents/notes", {
+      repositoryIdentity,
+      projectGroupKey: "notes",
+    });
+    const nonGitSamePathAndKey = makeProject("non-git", "/Users/other/Documents/notes", {
+      environmentId: remoteEnvironmentId,
+      repositoryIdentity: null,
+      projectGroupKey: "notes",
+    });
+
+    const groupedSettings = settings("repository", {}, true);
+    expect(deriveLogicalProjectKeyFromSettings(gitRepo, groupedSettings)).toBe(
+      repositoryIdentity.canonicalKey,
+    );
+    expect(deriveLogicalProjectKeyFromSettings(nonGitSamePathAndKey, groupedSettings)).toBe(
+      "group:notes",
+    );
+
+    const groups = buildProjectGroups({
+      projects: [gitRepo, nonGitSamePathAndKey],
+      settings: groupedSettings,
+    });
+    expect(groups).toHaveLength(2);
+    expect(groups.map((group) => group.key)).toEqual([
+      repositoryIdentity.canonicalKey,
+      "group:notes",
+    ]);
+  });
+
+  it("never merges isScratch projects via path: or group: when groupScratchProjects is false", () => {
+    const localScratch = makeProject("scratch-local", "/Users/alice/.t3/scratch", {
+      title: "No project",
+      isScratch: true,
+      repositoryIdentity: null,
+      projectGroupKey: "scratch-sync",
+    });
+    const remoteScratch = makeProject("scratch-remote", "/Users/other/.t3/scratch", {
+      environmentId: remoteEnvironmentId,
+      title: "No project",
+      isScratch: true,
+      repositoryIdentity: null,
+      projectGroupKey: "scratch-sync",
+    });
+
+    const groups = buildProjectGroups({
+      projects: [localScratch, remoteScratch],
+      groupScratchProjects: false,
+      settings: settings("repository", {}, true),
+    });
+
+    expect(groups).toHaveLength(2);
+    expect(groups.map((group) => group.key)).toEqual([
+      derivePhysicalProjectKey(localScratch),
+      derivePhysicalProjectKey(remoteScratch),
+    ]);
   });
 });

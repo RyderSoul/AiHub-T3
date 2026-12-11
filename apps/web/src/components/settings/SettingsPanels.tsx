@@ -553,6 +553,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
       ? [gt`Project Grouping`]
       : []),
+    ...(settings.sidebarGroupFoldersByPath !== DEFAULT_UNIFIED_SETTINGS.sidebarGroupFoldersByPath
+      ? [gt`Combine non-Git folders by path`]
+      : []),
     ...(settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder
       ? [gt`Project order`]
       : []),
@@ -758,6 +761,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
+      sidebarGroupFoldersByPath: DEFAULT_UNIFIED_SETTINGS.sidebarGroupFoldersByPath,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
@@ -944,6 +948,39 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        {isProjectGroupingEnabled(settings.sidebarProjectGroupingMode) ? (
+          <SettingsRow
+            {...setting("project-grouping-folders")}
+            description={
+              <T>
+                Also combine non-Git folders with matching paths across environments (such as iCloud
+                Drive folders), or link different paths via groupKey in t3.json.
+              </T>
+            }
+            resetAction={
+              settings.sidebarGroupFoldersByPath !==
+              DEFAULT_UNIFIED_SETTINGS.sidebarGroupFoldersByPath ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset non-Git folder grouping to default`}
+                  onClick={() =>
+                    updateSettings({
+                      sidebarGroupFoldersByPath: DEFAULT_UNIFIED_SETTINGS.sidebarGroupFoldersByPath,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.sidebarGroupFoldersByPath}
+                onCheckedChange={(checked) =>
+                  updateSettings({ sidebarGroupFoldersByPath: checked })
+                }
+                aria-label={gt`Combine non-Git folders by path`}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           {...setting("project-order")}
           description={<T>Order of projects in the sidebar project picker and command palette.</T>}

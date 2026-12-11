@@ -13,8 +13,10 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 
 import { withoutParentSpan } from "../serverActivation.ts";
+import { normalizeProjectGroupKey } from "./nonGitProjectMatch.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const DEFAULT_CACHE_CAPACITY = 512;
 const DEFAULT_MAX_PENDING = 512;
@@ -26,14 +28,17 @@ const DEFAULT_FAILURE_TTL = Duration.seconds(5);
 
 export interface ProjectEnrichment {
   readonly repositoryIdentity: RepositoryIdentity | null;
+  readonly projectGroupKey: string | null;
   readonly faviconPath: string | null;
   readonly repositoryIdentityResolved: boolean;
+  readonly projectGroupKeyResolved: boolean;
 }
 
 export interface ProjectEnrichmentChange {
   readonly workspaceRoot: string;
   readonly enrichment: ProjectEnrichment;
   readonly repositoryIdentityResolved: boolean;
+  readonly projectGroupKeyResolved: boolean;
 }
 
 export interface ProjectEnrichmentServiceOptions {
@@ -51,6 +56,10 @@ export class ProjectEnrichmentService extends Context.Service<
     readonly readRepositoryIdentity: (
       workspaceRoot: string,
     ) => Effect.Effect<RepositoryIdentity | null>;
+    readonly readIdentity: (workspaceRoot: string) => Effect.Effect<{
+      readonly repositoryIdentity: RepositoryIdentity | null;
+      readonly projectGroupKey: string | null;
+    }>;
     readonly invalidate: (workspaceRoots: Iterable<string>) => Effect.Effect<void>;
     /** Re-resolves past both identity caches and publishes a found identity, leaving the favicon alone. */
     readonly refreshRepositoryIdentity: (workspaceRoot: string) => Effect.Effect<void>;
@@ -90,26 +99,36 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
 ) {
   const repositoryIdentityResolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
   const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+  const projectFileLoader = Option.getOrUndefined(
+    yield* Effect.serviceOption(T3ProjectFileLoader.T3ProjectFileLoader),
+  );
   const cacheCapacity = Math.max(1, options.cacheCapacity ?? DEFAULT_CACHE_CAPACITY);
   const maxPending = Math.max(1, options.maxPending ?? DEFAULT_MAX_PENDING);
   const concurrency = Math.max(1, options.concurrency ?? DEFAULT_CONCURRENCY);
 
   // Outlives the cache entry so an expired or refreshing identity still reads as its last value.
   const lastRepositoryIdentities = new Map<string, RepositoryIdentity>();
+  const lastProjectGroupKeys = new Map<string, string>();
   // `invalidate` drops a root's in-flight lookup so its late result cannot overwrite a newer one.
   const lookupsInFlight = new Map<string, object>();
-  const rememberRepositoryIdentity = (
-    workspaceRoot: string,
-    repositoryIdentity: RepositoryIdentity | null,
-  ) => {
-    lastRepositoryIdentities.delete(workspaceRoot);
-    if (repositoryIdentity === null) return;
-    if (lastRepositoryIdentities.size >= cacheCapacity) {
-      const oldestRoot = lastRepositoryIdentities.keys().next().value;
-      if (oldestRoot !== undefined) lastRepositoryIdentities.delete(oldestRoot);
+  const rememberValue = <V>(map: Map<string, V>, workspaceRoot: string, value: V | null) => {
+    map.delete(workspaceRoot);
+    if (value === null) return;
+    if (map.size >= cacheCapacity) {
+      const oldestRoot = map.keys().next().value;
+      if (oldestRoot !== undefined) map.delete(oldestRoot);
     }
-    lastRepositoryIdentities.set(workspaceRoot, repositoryIdentity);
+    map.set(workspaceRoot, value);
   };
+
+  const resolveProjectGroupKey = (workspaceRoot: string) =>
+    projectFileLoader === undefined
+      ? Effect.succeed(null)
+      : projectFileLoader
+          .load(workspaceRoot)
+          .pipe(
+            Effect.map((file) => normalizeProjectGroupKey(Option.getOrUndefined(file)?.groupKey)),
+          );
 
   const repositoryIdentityCache = yield* Cache.makeWith(
     (workspaceRoot: string) =>
@@ -117,11 +136,24 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
         const lookup = {};
         lookupsInFlight.set(workspaceRoot, lookup);
         const isCurrent = () => lookupsInFlight.get(workspaceRoot) === lookup;
-        return Effect.exit(repositoryIdentityResolver.resolve(workspaceRoot)).pipe(
+        return Effect.exit(
+          Effect.all(
+            {
+              repositoryIdentity: repositoryIdentityResolver.resolve(workspaceRoot),
+              projectGroupKey: resolveProjectGroupKey(workspaceRoot),
+            },
+            { concurrency: "unbounded" },
+          ),
+        ).pipe(
           Effect.tap((result) =>
             Effect.sync(() => {
               if (Exit.isSuccess(result) && isCurrent()) {
-                rememberRepositoryIdentity(workspaceRoot, result.value);
+                rememberValue(
+                  lastRepositoryIdentities,
+                  workspaceRoot,
+                  result.value.repositoryIdentity,
+                );
+                rememberValue(lastProjectGroupKeys, workspaceRoot, result.value.projectGroupKey);
               }
             }),
           ),
@@ -197,17 +229,23 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
 
   const resolveRepositoryIdentity = Effect.fn("ProjectEnrichmentService.resolveRepositoryIdentity")(
     function* (workspaceRoot: string) {
-      const repositoryIdentity = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
-      yield* logFailure(workspaceRoot, "repositoryIdentity", repositoryIdentity);
+      const identity = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
+      yield* logFailure(workspaceRoot, "repositoryIdentity", identity);
       const faviconPath = yield* Cache.getSuccess(faviconCache, workspaceRoot);
-      const repositoryIdentityResolved = Exit.isSuccess(repositoryIdentity);
+      const resolved = Exit.isSuccess(identity);
+      const resolvedIdentity = availableValue(Option.some(identity));
+      // Clear pending before notifying subscribers so an immediate invalidate+request isn't dropped.
+      yield* removePending(repositoryIdentityLane, workspaceRoot);
       yield* PubSub.publish(changes, {
         workspaceRoot,
-        repositoryIdentityResolved,
+        repositoryIdentityResolved: resolved,
+        projectGroupKeyResolved: resolved,
         enrichment: {
-          repositoryIdentity: availableValue(Option.some(repositoryIdentity)),
+          repositoryIdentity: resolvedIdentity?.repositoryIdentity ?? null,
+          projectGroupKey: resolvedIdentity?.projectGroupKey ?? null,
           faviconPath: availableValue(faviconPath),
-          repositoryIdentityResolved,
+          repositoryIdentityResolved: resolved,
+          projectGroupKeyResolved: resolved,
         },
       });
     },
@@ -271,20 +309,25 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
   // peek/request/getAvailable run per project on every shell read, inside the caller's span; own spans were ~0ms noise.
   const peek: ProjectEnrichmentService["Service"]["peek"] = Effect.fnUntraced(
     function* (workspaceRoot) {
-      const [repositoryIdentity, faviconPath] = yield* Effect.all(
+      const [identity, faviconPath] = yield* Effect.all(
         [
           Cache.getSuccess(repositoryIdentityCache, workspaceRoot),
           Cache.getSuccess(faviconCache, workspaceRoot),
         ] as const,
         { concurrency: "unbounded" },
       );
-      const repositoryIdentityResolved = isSuccessfullyResolved(repositoryIdentity);
+      const resolved = isSuccessfullyResolved(identity);
+      const availableIdentity = availableValue(identity);
       return {
-        repositoryIdentity: repositoryIdentityResolved
-          ? availableValue(repositoryIdentity)
+        repositoryIdentity: resolved
+          ? (availableIdentity?.repositoryIdentity ?? null)
           : (lastRepositoryIdentities.get(workspaceRoot) ?? null),
+        projectGroupKey: resolved
+          ? (availableIdentity?.projectGroupKey ?? null)
+          : (lastProjectGroupKeys.get(workspaceRoot) ?? null),
         faviconPath: availableValue(faviconPath),
-        repositoryIdentityResolved,
+        repositoryIdentityResolved: resolved,
+        projectGroupKeyResolved: resolved,
       };
     },
   );
@@ -315,10 +358,18 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     },
   );
 
+  const readIdentity: ProjectEnrichmentService["Service"]["readIdentity"] = Effect.fn(
+    "ProjectEnrichmentService.readIdentity",
+  )(function* (workspaceRoot) {
+    const resolved = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
+    return Exit.isSuccess(resolved)
+      ? resolved.value
+      : { repositoryIdentity: null, projectGroupKey: null };
+  });
+
   const readRepositoryIdentity: ProjectEnrichmentService["Service"]["readRepositoryIdentity"] =
     Effect.fn("ProjectEnrichmentService.readRepositoryIdentity")(function* (workspaceRoot) {
-      const resolved = yield* Cache.get(repositoryIdentityCache, workspaceRoot);
-      return Exit.isSuccess(resolved) ? resolved.value : null;
+      return (yield* readIdentity(workspaceRoot)).repositoryIdentity;
     });
 
   const invalidate: ProjectEnrichmentService["Service"]["invalidate"] = Effect.fn(
@@ -333,6 +384,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
             Effect.sync(() => {
               lookupsInFlight.delete(workspaceRoot);
               lastRepositoryIdentities.delete(workspaceRoot);
+              lastProjectGroupKeys.delete(workspaceRoot);
             }),
             Cache.invalidate(faviconCache, workspaceRoot),
             // The resolver keeps its own misses, which would outlive a clone filling the folder.
@@ -360,6 +412,7 @@ export const make = Effect.fn("ProjectEnrichmentService.make")(function* (
     request,
     getAvailable,
     readRepositoryIdentity,
+    readIdentity,
     invalidate,
     refreshRepositoryIdentity,
     subscribeChanges: PubSub.subscribe(changes),

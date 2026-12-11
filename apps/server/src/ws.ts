@@ -1357,8 +1357,10 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
               project: {
                 ...project,
                 repositoryIdentity: enrichment.repositoryIdentity,
+                projectGroupKey: enrichment.projectGroupKey ?? null,
               },
-              repositoryIdentityResolved: enrichment.repositoryIdentityResolved,
+              enrichmentResolved:
+                enrichment.repositoryIdentityResolved || enrichment.projectGroupKeyResolved,
             })),
           ),
         { concurrency: 16 },
@@ -1366,7 +1368,7 @@ const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
         Effect.map((enriched) => ({
           projects: enriched.map((entry) => entry.project),
           resolvedRepositoryIdentityRoots: enriched
-            .filter((entry) => entry.repositoryIdentityResolved)
+            .filter((entry) => entry.enrichmentResolved)
             .map((entry) => entry.project.workspaceRoot),
         })),
       ),
@@ -1784,23 +1786,26 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       );
 
     const enrichmentRefreshes = Stream.fromSubscription(enrichmentChanges).pipe(
-      Stream.filter((change) => change.repositoryIdentityResolved),
+      Stream.filter(
+        (change) => change.repositoryIdentityResolved || change.projectGroupKeyResolved,
+      ),
       Stream.groupedWithin(64, Duration.millis(25)),
       Stream.mapEffect((changes) =>
         Effect.gen(function* () {
-          const identities = new Map(
-            Array.from(changes, (change) => [
-              change.workspaceRoot,
-              change.enrichment.repositoryIdentity,
-            ]),
+          const enrichments = new Map(
+            Array.from(changes, (change) => [change.workspaceRoot, change.enrichment]),
           );
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
           const changedProjects = (yield* projects.listShells({
-            workspaceRoots: [...identities.keys()],
-          })).map((project) => ({
-            ...project,
-            repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
-          }));
+            workspaceRoots: [...enrichments.keys()],
+          })).map((project) => {
+            const enrichment = enrichments.get(project.workspaceRoot);
+            return {
+              ...project,
+              repositoryIdentity: enrichment?.repositoryIdentity ?? null,
+              projectGroupKey: enrichment?.projectGroupKey ?? null,
+            };
+          });
           return shellStreamItemFromEnrichmentRefresh({
             snapshot: {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,

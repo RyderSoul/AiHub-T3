@@ -46,9 +46,15 @@ import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import {
+  normalizeNonGitWorkspacePath,
+  normalizeProjectGroupKey,
+  resolveLocalNonGitCriteria,
+} from "../project/nonGitProjectMatch.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -165,6 +171,9 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const projectFileLoader = Option.getOrUndefined(
+    yield* Effect.serviceOption(T3ProjectFileLoader.T3ProjectFileLoader),
+  );
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
@@ -181,7 +190,7 @@ const make = Effect.gen(function* () {
       .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
       .pipe(Effect.map(({ thread, subagents }) => ({ thread, task: subagents[0] })));
 
-  /** The peer's project with this thread's repository, or the one the caller named. */
+  /** The peer's project matching this thread's project, or the one the caller named. */
   const resolveRemoteProject = Effect.fn("RemoteDelegation.resolveRemoteProject")(function* (
     scope: ThreadScope,
     environmentId: EnvironmentId,
@@ -193,16 +202,64 @@ const make = Effect.gen(function* () {
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
-    // The project's own identity is a one-minute cache that reads blank when
-    // cold, so resolve it here, as the other side's t3_project_list does.
-    const key =
-      here === undefined
-        ? undefined
-        : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
-    if (key === undefined) {
+    if (here === undefined) {
       return yield* new OrchestratorMcpFailure({
         code: "target_required",
         message: "Pass target.projectId: this thread's project has no repository to match there.",
+      });
+    }
+    // The project's own identity is a one-minute cache that reads blank when
+    // cold, so resolve it here, as the other side's t3_project_list does.
+    const key = (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
+    if (key === undefined) {
+      const { groupKey: localGroupKey, normalizedPath: localNormalizedPath } =
+        yield* resolveLocalNonGitCriteria({
+          projectFileLoader,
+          workspaceRoot: here.workspaceRoot,
+          cachedProjectGroupKey: here.projectGroupKey,
+        });
+      if (localGroupKey === null && localNormalizedPath === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "target_required",
+          message: "Pass target.projectId: this thread's project has no repository to match there.",
+        });
+      }
+      const groupMatches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
+      const pathMatches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
+      let cursor: number | null = 0;
+      while (cursor !== null) {
+        const listed: Tool.Success<typeof ProjectToolkit.tools.t3_project_list> =
+          yield* forwarding.call(scope, ProjectToolkit.tools.t3_project_list, environmentId, {
+            cursor,
+            limit: 100,
+          });
+        for (const project of listed.projects) {
+          if (
+            localGroupKey !== null &&
+            normalizeProjectGroupKey(project.projectGroupKey) === localGroupKey
+          ) {
+            groupMatches.push(project);
+          } else if (
+            project.repositoryIdentity == null &&
+            localNormalizedPath !== null &&
+            normalizeNonGitWorkspacePath(project.workspaceRoot) === localNormalizedPath
+          ) {
+            pathMatches.push(project);
+          }
+        }
+        cursor = listed.nextCursor;
+      }
+      const matches = groupMatches.length > 0 ? groupMatches : pathMatches;
+      if (matches.length === 1) return matches[0]!.id;
+      if (matches.length === 0) {
+        return yield* new OrchestratorMcpFailure({
+          code: "target_required",
+          message: "Pass target.projectId: this thread's project has no repository to match there.",
+        });
+      }
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `Several projects there match this project: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
       });
     }
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];

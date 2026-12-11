@@ -89,6 +89,7 @@ export const layer = HttpApiBuilder.group(
               Effect.map((enrichment) => ({
                 ...project,
                 repositoryIdentity: enrichment.repositoryIdentity,
+                projectGroupKey: enrichment.projectGroupKey ?? null,
               })),
             ),
           { concurrency: 16 },

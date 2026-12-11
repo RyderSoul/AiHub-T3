@@ -114,8 +114,10 @@ const seedV1Database = Effect.gen(function* () {
 
 const unusedEnrichment = {
   repositoryIdentity: null,
+  projectGroupKey: null,
   faviconPath: null,
   repositoryIdentityResolved: false,
+  projectGroupKeyResolved: false,
 };
 
 const layerRuntime = (dbPath: string) => {

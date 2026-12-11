@@ -37,8 +37,14 @@ import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
+import {
+  normalizeNonGitWorkspacePath,
+  normalizeProjectGroupKey,
+  resolveLocalNonGitCriteria,
+} from "../../project/nonGitProjectMatch.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "../../project/T3ProjectFileLoader.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
@@ -125,6 +131,9 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const projectFileLoader = Option.getOrUndefined(
+    yield* Effect.serviceOption(T3ProjectFileLoader.T3ProjectFileLoader),
+  );
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
   const git = yield* HandoffGit.HandoffGit;
@@ -207,16 +216,81 @@ const make = Effect.gen(function* () {
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
-    // The project's own identity reads blank while its cache is cold.
-    const key =
-      here === undefined
-        ? undefined
-        : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
-    if (key === undefined) {
+    if (here === undefined) {
       return {
         projectId: null,
         projectSelectionRequired: true,
         reason: "Choose the destination project for this thread.",
+      } as const;
+    }
+    // The project's own identity reads blank while its cache is cold.
+    const key = (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
+    if (key === undefined) {
+      const { groupKey: localGroupKey, normalizedPath: localNormalizedPath } =
+        yield* resolveLocalNonGitCriteria({
+          projectFileLoader,
+          workspaceRoot: here.workspaceRoot,
+          cachedProjectGroupKey: here.projectGroupKey,
+        });
+      if (localGroupKey === null && localNormalizedPath === null) {
+        return {
+          projectId: null,
+          projectSelectionRequired: true,
+          reason: "Choose the destination project for this thread.",
+        } as const;
+      }
+      const groupMatchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
+      const pathMatchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();
+      let cursor: number | null = 0;
+      while (cursor !== null) {
+        const page: {
+          readonly projects: ReadonlyArray<
+            ThreadHandoffProjectChoice & {
+              readonly repositoryIdentity?: { readonly canonicalKey: string } | null | undefined;
+              readonly projectGroupKey?: string | null | undefined;
+            }
+          >;
+          readonly nextCursor: number | null;
+        } = yield* forwarding
+          .call(scope, ProjectToolkit.tools.t3_project_list, environmentId, { limit: 100, cursor })
+          .pipe(Effect.mapError(fromRemote));
+        for (const {
+          id,
+          title,
+          workspaceRoot,
+          repositoryIdentity,
+          projectGroupKey,
+        } of page.projects) {
+          if (
+            localGroupKey !== null &&
+            normalizeProjectGroupKey(projectGroupKey) === localGroupKey
+          ) {
+            groupMatchesById.set(id, { id, title, workspaceRoot });
+          } else if (
+            repositoryIdentity == null &&
+            localNormalizedPath !== null &&
+            normalizeNonGitWorkspacePath(workspaceRoot) === localNormalizedPath
+          ) {
+            pathMatchesById.set(id, { id, title, workspaceRoot });
+          }
+        }
+        cursor = page.nextCursor;
+      }
+      const matches =
+        groupMatchesById.size > 0 ? [...groupMatchesById.values()] : [...pathMatchesById.values()];
+      if (matches.length === 1) return { projectId: matches[0]!.id, reason: null } as const;
+      if (matches.length === 0) {
+        return {
+          projectId: null,
+          projectSelectionRequired: true,
+          reason: "Choose the destination project for this thread.",
+        } as const;
+      }
+      return {
+        projectId: null,
+        projectSelectionRequired: true,
+        reason: `Several projects there match this project; pick one: ${matches.map((p) => p.title).join(", ")}.`,
+        projectChoices: matches,
       } as const;
     }
     const matchesById = new Map<ProjectId, ThreadHandoffProjectChoice>();

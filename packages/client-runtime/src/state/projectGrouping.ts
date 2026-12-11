@@ -18,6 +18,7 @@ const SCRATCH_PROJECT_SCOPE_KEY = "\0no-project";
 export interface ProjectGroupingSettings {
   readonly sidebarProjectGroupingMode: SidebarProjectGroupingMode;
   readonly sidebarProjectGroupingOverrides: Record<string, SidebarProjectGroupingMode>;
+  readonly sidebarGroupFoldersByPath?: boolean | undefined;
 }
 
 export type ProjectGroupingMode = SidebarProjectGroupingMode;
@@ -26,6 +27,7 @@ export function selectProjectGroupingSettings(settings: ClientSettings): Project
   return {
     sidebarProjectGroupingMode: settings.sidebarProjectGroupingMode,
     sidebarProjectGroupingOverrides: settings.sidebarProjectGroupingOverrides,
+    sidebarGroupFoldersByPath: settings.sidebarGroupFoldersByPath,
   };
 }
 
@@ -179,14 +181,56 @@ function deriveRepositoryScopedKey(
     : `${canonicalKey}::${relativeProjectPath}`;
 }
 
+const HOME_DIRECTORY_PREFIX_PATTERN = /^(?:\/(?:users|home)|[a-z]:\/users)\/[^/]+(?:(\/.*))?$/i;
+
+export function normalizeNonGitWorkspacePath(workspaceRoot: string): string | null {
+  const normalized = normalizeProjectPathForComparison(workspaceRoot);
+  if (normalized.length === 0 || normalized.includes("\0")) {
+    return null;
+  }
+  const slashNormalized = normalized.replaceAll("\\", "/");
+  const match = HOME_DIRECTORY_PREFIX_PATTERN.exec(slashNormalized);
+  if (match) {
+    const suffix = match[1]?.replace(/^\/+/, "/");
+    return suffix && suffix !== "/" ? `~${suffix}` : "~";
+  }
+  return slashNormalized;
+}
+
+export function deriveNonRepositoryGroupKey(
+  project: Pick<EnvironmentProject, "workspaceRoot" | "isScratch" | "projectGroupKey">,
+  options?: { readonly groupFoldersByPath?: boolean | undefined },
+): string | null {
+  if (project.isScratch) {
+    return null;
+  }
+  const explicitKey = project.projectGroupKey?.trim();
+  if (explicitKey && !explicitKey.includes("\0")) {
+    return `group:${explicitKey}`;
+  }
+  if (options?.groupFoldersByPath) {
+    const normalized = normalizeNonGitWorkspacePath(project.workspaceRoot);
+    if (normalized !== null) {
+      return `path:${normalized}`;
+    }
+  }
+  return null;
+}
+
 function deriveLogicalProjectKey(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    | "environmentId"
+    | "id"
+    | "workspaceRoot"
+    | "repositoryIdentity"
+    | "projectGroupKey"
+    | "isScratch"
   >,
   options?: {
-    readonly groupingMode?: SidebarProjectGroupingMode;
-    readonly groupScratchProjects?: boolean;
+    readonly groupingMode?: SidebarProjectGroupingMode | undefined;
+    readonly groupScratchProjects?: boolean | undefined;
+    readonly groupFoldersByPath?: boolean | undefined;
   },
 ): string {
   if (options?.groupScratchProjects && project.isScratch) return SCRATCH_PROJECT_SCOPE_KEY;
@@ -197,6 +241,7 @@ function deriveLogicalProjectKey(
 
   return (
     deriveRepositoryScopedKey(project, groupingMode) ??
+    deriveNonRepositoryGroupKey(project, { groupFoldersByPath: options?.groupFoldersByPath }) ??
     derivePhysicalProjectKey(project) ??
     scopedProjectKey(scopeProjectRef(project.environmentId, project.id))
   );
@@ -205,7 +250,12 @@ function deriveLogicalProjectKey(
 export function deriveLogicalProjectKeyFromSettings(
   project: Pick<
     EnvironmentProject,
-    "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+    | "environmentId"
+    | "id"
+    | "workspaceRoot"
+    | "repositoryIdentity"
+    | "projectGroupKey"
+    | "isScratch"
   >,
   settings: ProjectGroupingSettings,
   options?: { readonly groupScratchProjects?: boolean },
@@ -213,6 +263,7 @@ export function deriveLogicalProjectKeyFromSettings(
   return deriveLogicalProjectKey(project, {
     groupingMode: resolveProjectGroupingMode(project, settings),
     groupScratchProjects: options?.groupScratchProjects ?? false,
+    groupFoldersByPath: settings.sidebarGroupFoldersByPath ?? false,
   });
 }
 
@@ -238,7 +289,12 @@ export function resolveScratchProjectScopeKey(
   projects: ReadonlyArray<
     Pick<
       EnvironmentProject,
-      "environmentId" | "id" | "workspaceRoot" | "repositoryIdentity" | "isScratch"
+      | "environmentId"
+      | "id"
+      | "workspaceRoot"
+      | "repositoryIdentity"
+      | "projectGroupKey"
+      | "isScratch"
     >
   >,
   settings: ProjectGroupingSettings = {
@@ -396,27 +452,48 @@ function shouldReplacePhysicalProjectWinner<TProject extends EnvironmentProject>
   return freshnessDelta > 0 || (freshnessDelta === 0 && candidate.id > existing.id);
 }
 
+function hasValidProjectGroupKey(projectGroupKey: string | null | undefined): boolean {
+  const trimmed = projectGroupKey?.trim();
+  return Boolean(trimmed && !trimmed.includes("\0"));
+}
+
 function selectProjectIdentitySource<TProject extends EnvironmentProject>(
   projects: ReadonlyArray<TProject>,
   winner: TProject,
 ): TProject {
-  if (winner.repositoryIdentity !== null) {
-    return winner;
-  }
+  let freshestIdentifiedProject: TProject | null =
+    winner.repositoryIdentity != null ? winner : null;
+  let freshestGroupedProject: TProject | null = hasValidProjectGroupKey(winner.projectGroupKey)
+    ? winner
+    : null;
 
-  let freshestIdentifiedProject: TProject | null = null;
   for (const project of projects) {
-    if (project.repositoryIdentity === null) {
-      continue;
-    }
     if (
-      freshestIdentifiedProject === null ||
-      shouldReplacePhysicalProjectWinner(freshestIdentifiedProject, project)
+      winner.repositoryIdentity == null &&
+      project.repositoryIdentity != null &&
+      (freshestIdentifiedProject === null ||
+        shouldReplacePhysicalProjectWinner(freshestIdentifiedProject, project))
     ) {
       freshestIdentifiedProject = project;
     }
+    if (
+      !hasValidProjectGroupKey(winner.projectGroupKey) &&
+      hasValidProjectGroupKey(project.projectGroupKey) &&
+      (freshestGroupedProject === null ||
+        shouldReplacePhysicalProjectWinner(freshestGroupedProject, project))
+    ) {
+      freshestGroupedProject = project;
+    }
   }
-  return freshestIdentifiedProject ?? winner;
+
+  const base = freshestIdentifiedProject ?? winner;
+  if (freshestGroupedProject === null || hasValidProjectGroupKey(base.projectGroupKey)) {
+    return base;
+  }
+  return {
+    ...base,
+    projectGroupKey: freshestGroupedProject.projectGroupKey,
+  };
 }
 
 interface ResolvedPhysicalProject<TProject extends EnvironmentProject> {
@@ -451,6 +528,7 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
     const logicalKey = deriveLogicalProjectKey(identitySource, {
       groupingMode: resolveProjectGroupingMode(winner, settings),
       groupScratchProjects,
+      groupFoldersByPath: settings.sidebarGroupFoldersByPath ?? false,
     });
     resolved.set(physicalProjectKey, { physicalProjectKey, winner, identitySource, logicalKey });
   }
@@ -459,11 +537,17 @@ function resolvePhysicalProjects<TProject extends EnvironmentProject>(
 
 function memberWithResolvedIdentity<TProject extends EnvironmentProject>(
   entry: ResolvedPhysicalProject<TProject>,
-): Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot"> {
+): Pick<
+  EnvironmentProject,
+  "title" | "hasCustomTitle" | "repositoryIdentity" | "projectGroupKey" | "workspaceRoot"
+> {
   return {
     title: entry.winner.title,
     hasCustomTitle: entry.winner.hasCustomTitle,
     repositoryIdentity: entry.identitySource.repositoryIdentity,
+    ...(entry.identitySource.projectGroupKey !== undefined
+      ? { projectGroupKey: entry.identitySource.projectGroupKey }
+      : {}),
     workspaceRoot: entry.winner.workspaceRoot,
   };
 }

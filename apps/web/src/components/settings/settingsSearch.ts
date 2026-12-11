@@ -509,6 +509,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("combine matching repositories environments sidebar")],
   },
   {
+    id: "project-grouping-folders",
+    title: msg("Combine non-Git folders by path"),
+    to: "/settings/general",
+    searchTerms: [msg("icloud synced folders non-git path groupKey environments sidebar")],
+  },
+  {
     id: "navigation-entries",
     title: msg("Navigation entries"),
     to: "/settings/general",

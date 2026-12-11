@@ -1298,8 +1298,10 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             getAvailable: () =>
               Effect.succeed({
                 repositoryIdentity: FLEET_PROJECT_IDENTITY,
+                projectGroupKey: null,
                 faviconPath: null,
                 repositoryIdentityResolved: true,
+                projectGroupKeyResolved: true,
               }),
             subscribeChanges: PubSub.subscribe(changes),
           });

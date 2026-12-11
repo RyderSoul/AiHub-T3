@@ -43,6 +43,7 @@ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
   normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
@@ -1040,4 +1041,60 @@ it.effect(
       });
       assert.equal(yield* service.topologyRevision, 3);
     }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect(
+  "projects t3.json groupKey onto Project, OrchestrationProjectShell, and cold listPage",
+  () =>
+    Effect.gen(function* () {
+      const metadata = Layer.mergeAll(
+        Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+          resolve: () => Effect.succeed(null),
+        }),
+        Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+          invalidate: () => Effect.void,
+          resolvePath: () => Effect.succeed(null),
+        }),
+        Layer.succeed(T3ProjectFileLoader.T3ProjectFileLoader, {
+          load: (workspaceRoot) =>
+            Effect.succeed(
+              workspaceRoot === "/work/non-git-grouped"
+                ? Option.some({ groupKey: "icloud-shared" })
+                : Option.none(),
+            ),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const service = yield* ProjectService.ProjectService;
+        const projectId = ProjectId.make("project:non-git-grouped");
+        yield* sql`INSERT INTO projection_projects ${sql.insert({
+          project_id: projectId,
+          title: "Notes",
+          workspace_root: "/work/non-git-grouped",
+          scripts_json: "[]",
+          created_at: "2026-10-01T00:00:00.000Z",
+          updated_at: "2026-10-01T00:00:00.000Z",
+          deleted_at: null,
+          auto_pull: 0,
+        })}`;
+
+        // Cold listPage resolves projectGroupKey synchronously before returning.
+        const page = yield* service.listPage({ cursor: 0, limit: 10 });
+        assert.equal(page.projects[0]?.id, projectId);
+        assert.isNull(page.projects[0]?.repositoryIdentity ?? null);
+        assert.equal(page.projects[0]?.projectGroupKey, "icloud-shared");
+
+        // Warm cache projects projectGroupKey onto Project and OrchestrationProjectShell.
+        const byId = Option.getOrThrow(yield* service.getById(projectId));
+        assert.equal(byId.projectGroupKey, "icloud-shared");
+
+        const shell = Option.getOrThrow(yield* service.getShell(projectId));
+        assert.equal(shell.projectGroupKey, "icloud-shared");
+
+        const shells = yield* service.listShells({ projectIds: [projectId] });
+        assert.equal(shells[0]?.projectGroupKey, "icloud-shared");
+      }).pipe(Effect.scoped, Effect.provide(layerTestFor(metadata)));
+    }),
 );

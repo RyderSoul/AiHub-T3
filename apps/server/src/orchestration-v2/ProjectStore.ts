@@ -68,6 +68,7 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
     hasCustomTitle: row.hasCustomTitle,
     workspaceRoot: row.workspaceRoot,
     repositoryIdentity: null,
+    projectGroupKey: null,
     defaultModelSelection: row.defaultModelSelection,
     defaultThreadEnvMode: row.defaultThreadEnvMode,
     autoPull: row.autoPull,
