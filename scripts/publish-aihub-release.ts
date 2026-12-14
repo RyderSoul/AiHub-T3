@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- Release script computes SHA256SUMS and invokes build/gh CLI.
+// oxlint-disable effecttsgo/node-builtin-import -- Release script computes SHA256SUMS and invokes build/gh CLI.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -19,11 +19,18 @@ import {
 import { parseSemver } from "@t3tools/shared/semver";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
+import {
+  buildIosAppSourceDocument,
+  parseGitHubReleasesJson,
+  serializeIosAppSourceDocument,
+} from "./lib/ios-app-source.ts";
 import { releasePackageFiles } from "./lib/tagged-source-version.ts";
 import { updateReleasePackageVersions } from "./update-release-package-versions.ts";
 
@@ -277,19 +284,21 @@ const resolveVersionString = Effect.fn("publishAiHubRelease.resolveVersionString
 
 const withAlignedReleaseVersions = Effect.fn("publishAiHubRelease.withAlignedReleaseVersions")(
   function* <A, E, R>(version: string, effect: Effect.Effect<A, E, R>) {
-    const originals = yield* Effect.tryPromise({
-      try: async () =>
-        Promise.all(
-          releasePackageFiles.map(async (relativePath) => {
+    const originals = yield* Effect.forEach(
+      releasePackageFiles,
+      (relativePath) =>
+        Effect.tryPromise({
+          try: async () => {
             const filePath = NodePath.join(REPO_ROOT, relativePath);
             return {
               filePath,
               contents: await NodeFSP.readFile(filePath, "utf-8"),
             };
-          }),
-        ),
-      catch: (cause) => toPublishError("Failed to read release package manifests", cause),
-    });
+          },
+          catch: (cause) => toPublishError("Failed to read release package manifests", cause),
+        }),
+      { concurrency: 4 },
+    );
 
     return yield* updateReleasePackageVersions(version, { rootDir: REPO_ROOT }).pipe(
       Effect.mapError((cause) => toPublishError("Failed to align release package versions", cause)),
@@ -550,6 +559,171 @@ const publishStagedRelease = Effect.fn("publishAiHubRelease.publishStagedRelease
   },
 );
 
+const updateIosAppSource = Effect.fn("publishAiHubRelease.updateIosAppSource")(function* (input: {
+  readonly repo: string;
+  readonly currentTag: Option.Option<string>;
+  readonly currentBuildNumber: Option.Option<string>;
+  readonly outputPath: Option.Option<string>;
+  readonly pushBranch: Option.Option<string>;
+  readonly uploadToRelease: boolean;
+  readonly dryRun: boolean;
+}) {
+  const releasesJson = yield* Effect.try({
+    try: () => {
+      const res = NodeChildProcess.spawnSync(
+        "gh",
+        ["api", `repos/${input.repo}/releases?per_page=30`],
+        { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+      if (res.status !== 0) {
+        throw new Error(res.stderr?.trim() || `gh api exited with ${String(res.status)}`);
+      }
+      return parseGitHubReleasesJson(res.stdout);
+    },
+    catch: (cause) => toPublishError("Failed listing GitHub releases for iOS app source", cause),
+  });
+
+  const branchName = Option.getOrElse(input.pushBranch, () => "ios-repo");
+  const currentTag = Option.getOrUndefined(input.currentTag);
+  const currentBuildNumber = Option.getOrUndefined(input.currentBuildNumber);
+  const fallbackDate = DateTime.formatIso(yield* DateTime.now);
+  const doc = buildIosAppSourceDocument({
+    repo: input.repo,
+    releases: releasesJson,
+    ...(currentTag !== undefined ? { currentTag } : {}),
+    ...(currentBuildNumber !== undefined ? { currentBuildNumber } : {}),
+    sourceBranch: branchName,
+    fallbackDate,
+  });
+
+  if (doc === null) {
+    yield* Console.log(
+      `[release:aihub] Skipping iOS app source update: no published release in ${input.repo} has an .ipa asset yet.`,
+    );
+    return;
+  }
+
+  const serialized = serializeIosAppSourceDocument(doc);
+  if (input.dryRun) {
+    yield* Console.log(serialized);
+    return;
+  }
+
+  const tempDir = yield* Effect.tryPromise({
+    try: () => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "aihub-ios-source-")),
+    catch: (cause) => toPublishError("Failed creating temp directory for iOS app source", cause),
+  });
+
+  yield* Effect.ensuring(
+    Effect.gen(function* () {
+      const targetPath = Option.match(input.outputPath, {
+        onNone: () => NodePath.join(tempDir, "appsource.json"),
+        onSome: (explicit) => NodePath.resolve(REPO_ROOT, explicit),
+      });
+      yield* Effect.tryPromise({
+        try: async () => {
+          await NodeFSP.mkdir(NodePath.dirname(targetPath), { recursive: true });
+          await NodeFSP.writeFile(targetPath, serialized, "utf-8");
+        },
+        catch: (cause) => toPublishError(`Failed writing ${targetPath}`, cause),
+      });
+
+      if (input.uploadToRelease && currentTag !== undefined) {
+        yield* Console.log(
+          `[release:aihub] Uploading appsource.json to release ${currentTag} in ${input.repo}...`,
+        );
+        yield* runOrFail("gh", [
+          "release",
+          "upload",
+          currentTag,
+          targetPath,
+          "--repo",
+          input.repo,
+          "--clobber",
+        ]);
+      }
+
+      if (Option.isSome(input.pushBranch)) {
+        const repoDir = NodePath.join(tempDir, "repo");
+        const remoteUrl = `https://github.com/${input.repo}.git`;
+        yield* Effect.tryPromise({
+          try: async () => {
+            await NodeFSP.mkdir(repoDir, { recursive: true });
+            await NodeFSP.writeFile(NodePath.join(repoDir, "appsource.json"), serialized, "utf-8");
+          },
+          catch: (cause) => toPublishError("Failed staging ios-repo branch directory", cause),
+        });
+        const runGit = (args: ReadonlyArray<string>) =>
+          Effect.try({
+            try: () => {
+              const res = NodeChildProcess.spawnSync("git", args, {
+                cwd: repoDir,
+                stdio: "inherit",
+                env: {
+                  ...process.env,
+                  GIT_TERMINAL_PROMPT: "0",
+                },
+              });
+              if (res.status !== 0) {
+                throw new Error(`git ${args.join(" ")} failed (${res.status ?? "signal"})`);
+              }
+            },
+            catch: (cause) => toPublishError("Failed publishing ios-repo branch", cause),
+          });
+        yield* runGit(["init", "-b", branchName]);
+        yield* runGit(["config", "user.name", "github-actions[bot]"]);
+        yield* runGit([
+          "config",
+          "user.email",
+          "41898282+github-actions[bot]@users.noreply.github.com",
+        ]);
+        yield* runGit(["add", "appsource.json"]);
+        const latestVersion = doc.apps[0]?.version ?? "latest";
+        yield* runGit([
+          "commit",
+          "-m",
+          `chore(ios-source): update appsource.json (${currentTag ?? latestVersion})`,
+        ]);
+        const ghTokenOption = Option.orElse(
+          yield* Config.Redacted("GH_TOKEN").pipe(
+            Config.option,
+            Effect.orElseSucceed(() => Option.none<Redacted.Redacted<string>>()),
+          ),
+          () => Option.none<Redacted.Redacted<string>>(),
+        );
+        const githubTokenOption = yield* Config.Redacted("GITHUB_TOKEN").pipe(
+          Config.option,
+          Effect.orElseSucceed(() => Option.none<Redacted.Redacted<string>>()),
+        );
+        const hasGitHubToken = Option.match(
+          Option.orElse(ghTokenOption, () => githubTokenOption),
+          {
+            onNone: () => false,
+            onSome: (token) => Redacted.value(token).trim().length > 0,
+          },
+        );
+        const pushArgs = hasGitHubToken
+          ? [
+              "-c",
+              "credential.helper=!f() { echo username=x-access-token; echo password=${GH_TOKEN:-$GITHUB_TOKEN}; }; f",
+              "push",
+              "--force",
+              remoteUrl,
+              `HEAD:refs/heads/${branchName}`,
+            ]
+          : ["push", "--force", remoteUrl, `HEAD:refs/heads/${branchName}`];
+        yield* runGit(pushArgs);
+        yield* Console.log(
+          `[release:aihub] Published iOS app source at https://raw.githubusercontent.com/${input.repo}/${branchName}/appsource.json`,
+        );
+      }
+    }),
+    Effect.promise(() =>
+      NodeFSP.rm(tempDir, { recursive: true, force: true }).catch(() => undefined),
+    ),
+  );
+});
+
 const runBuildAndMaybePublish = Effect.fn("publishAiHubRelease.runBuildAndMaybePublish")(
   function* (input: {
     readonly buildVersion: Option.Option<string>;
@@ -798,6 +972,45 @@ const publishSubcommand = Command.make(
   ),
 );
 
+const updateIosSourceSubcommand = Command.make(
+  "update-ios-source",
+  {
+    repo: Flag.String("repo").pipe(
+      Flag.withDescription("Target GitHub repository (<owner>/<repo>)."),
+      Flag.withDefault("RyderSoul/AiHub-T3"),
+    ),
+    currentTag: Flag.String("release-tag").pipe(
+      Flag.withDescription("Release tag currently being published (e.g. v0.1.16-aihub.1)."),
+      Flag.optional,
+    ),
+    currentBuildNumber: Flag.String("build-number").pipe(
+      Flag.withDescription("Numeric build number embedded in the current iOS IPA."),
+      Flag.optional,
+    ),
+    outputPath: Flag.String("output").pipe(
+      Flag.withDescription("Optional local file path to write appsource.json."),
+      Flag.optional,
+    ),
+    pushBranch: Flag.String("push-branch").pipe(
+      Flag.withDescription("Optional branch name to force-push appsource.json to (e.g. ios-repo)."),
+      Flag.optional,
+    ),
+    uploadToRelease: Flag.Boolean("upload-to-release").pipe(
+      Flag.withDescription("Also upload appsource.json to the specified --release-tag."),
+      Flag.withDefault(false),
+    ),
+    dryRun: Flag.Boolean("dry-run").pipe(
+      Flag.withDescription("Print generated appsource.json without writing or pushing."),
+      Flag.withDefault(false),
+    ),
+  },
+  (input) => updateIosAppSource(input),
+).pipe(
+  Command.withDescription(
+    "Generate and publish an AltStore / AllSign compatible appsource.json for iOS IPA releases.",
+  ),
+);
+
 const publishAiHubReleaseCommand = Command.make(
   "publish-aihub-release",
   {
@@ -871,7 +1084,7 @@ const publishAiHubReleaseCommand = Command.make(
   Command.withDescription(
     "Build unsigned macOS/Linux desktop installers and Linux CLI archives, and publish to GitHub Releases.",
   ),
-  Command.withSubcommands([resolveVersionSubcommand, publishSubcommand]),
+  Command.withSubcommands([resolveVersionSubcommand, publishSubcommand, updateIosSourceSubcommand]),
 );
 
 if (import.meta.main) {

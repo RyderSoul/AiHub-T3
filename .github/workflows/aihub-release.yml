@@ -665,3 +665,18 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --build-version "${RELEASE_VERSION}" \
             --assets-dir release-assets
+
+      - name: Update iOS app source (AllSign / AltStore)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          node scripts/publish-aihub-release.ts update-ios-source \
+            --repo "${GITHUB_REPOSITORY}" \
+            --release-tag "${RELEASE_TAG}" \
+            --build-number "${BUILD_NUMBER}" \
+            --upload-to-release \
+            --push-branch ios-repo
