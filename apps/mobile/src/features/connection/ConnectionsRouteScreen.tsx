@@ -19,6 +19,7 @@ export function ConnectionsRouteScreen() {
   const gt = useGT();
   const {
     connectedEnvironments,
+    onProbeEnvironment,
     onReconnectEnvironment,
     onRemoveEnvironmentPress,
     onSetEnvironmentEnabled,
@@ -84,6 +85,7 @@ export function ConnectionsRouteScreen() {
                 draftUrls={draftUrls}
                 onDraftUrlChange={handleDraftUrlChange}
                 onToggle={handleToggle}
+                onProbe={onProbeEnvironment}
                 onReconnect={onReconnectEnvironment}
                 onRemove={onRemoveEnvironmentPress}
                 onSetEnabled={onSetEnvironmentEnabled}
@@ -110,6 +112,7 @@ export function ConnectionsRouteScreen() {
                 draftUrls={draftUrls}
                 onDraftUrlChange={handleDraftUrlChange}
                 onToggle={handleToggle}
+                onProbe={onProbeEnvironment}
                 onReconnect={onReconnectEnvironment}
                 onRemove={onRemoveEnvironmentPress}
                 onSetEnabled={onSetEnvironmentEnabled}

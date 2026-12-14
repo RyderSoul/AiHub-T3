@@ -146,6 +146,9 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
+    "aihub-t3://",
+    "aihub-t3-dev://",
+    "aihub-t3-preview://",
     "t3code://",
     "t3code-dev://",
     "t3code-preview://",

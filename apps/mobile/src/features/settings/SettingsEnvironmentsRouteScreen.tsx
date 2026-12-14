@@ -33,6 +33,7 @@ export function SettingsEnvironmentsRouteScreen() {
   const gt = useGT();
   const {
     connectedEnvironments,
+    onProbeEnvironment,
     onReconnectEnvironment,
     onRemoveEnvironmentPress,
     onSetEnvironmentEnabled,
@@ -83,7 +84,12 @@ export function SettingsEnvironmentsRouteScreen() {
   };
   const handleUpdateEnvironment = (
     environmentId: EnvironmentId,
-    updates: { readonly displayUrl: string },
+    updates: {
+      readonly displayUrl: string;
+      readonly label?: string;
+      readonly pairingCode?: string;
+      readonly pairingUrl?: string;
+    },
   ) => {
     if (!SHOWCASE_ENABLED) return onUpdateEnvironment(environmentId, updates);
     const actualEnvironment = environmentSections.localEnvironments.find(
@@ -156,6 +162,7 @@ export function SettingsEnvironmentsRouteScreen() {
               expandedId={null}
               onToggle={openEnvironment}
               opensDetails
+              onProbe={onProbeEnvironment}
               onReconnect={onReconnectEnvironment}
               onRemove={onRemoveEnvironmentPress}
               onSetEnabled={onSetEnvironmentEnabled}
@@ -181,6 +188,7 @@ export function SettingsEnvironmentsRouteScreen() {
               expandedId={null}
               onToggle={openEnvironment}
               opensDetails
+              onProbe={onProbeEnvironment}
               onReconnect={onReconnectEnvironment}
               onRemove={onRemoveEnvironmentPress}
               onSetEnabled={onSetEnvironmentEnabled}

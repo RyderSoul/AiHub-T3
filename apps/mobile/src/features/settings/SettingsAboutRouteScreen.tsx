@@ -5,18 +5,18 @@ import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { useDeadlinePassed } from "../../lib/clock";
+import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import {
-  type AppUpdateCheckState,
-  isAppUpdateCheckAvailable,
-  registerHiddenUpdateTap,
-  runAppUpdateCheck,
-} from "../updates/app-updates";
+  AIHUB_RELEASES_URL,
+  checkMobileGitHubRelease,
+  type MobileReleaseCheckResult,
+} from "../updates/github-release-check";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -42,90 +42,65 @@ export function SettingsAboutRouteScreen() {
 
 function AppSettingsSection() {
   const gt = useGT();
-  const [checkState, setCheckState] = useState<{
-    readonly state: AppUpdateCheckState;
-    // "Up to date" is a confirmation that fades back to idle.
-    readonly settledUntil: number | null;
-  }>({ state: "idle", settledUntil: null });
-  const confirmationExpired = useDeadlinePassed(checkState.settledUntil);
-  const updateState =
-    checkState.state === "current" && confirmationExpired ? "idle" : checkState.state;
-  const updateInFlight = useRef(false);
-  const hiddenUpdateTapCount = useRef(0);
+  const [checking, setChecking] = useState(false);
+  const [releaseResult, setReleaseResult] = useState<MobileReleaseCheckResult | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const checkInFlight = useRef(false);
 
-  const version = Constants.expoConfig?.version ?? "0.0.0";
+  const aihubReleaseTag =
+    typeof Constants.expoConfig?.extra?.aihubReleaseTag === "string" &&
+    Constants.expoConfig.extra.aihubReleaseTag.trim().length > 0
+      ? Constants.expoConfig.extra.aihubReleaseTag.trim()
+      : null;
+  const version = aihubReleaseTag ?? Constants.expoConfig?.version ?? "0.0.0";
   // Match app.config.ts's production fallback to avoid mislabeling builds as development.
   const variant = (Constants.expoConfig?.extra?.appVariant as string | undefined) ?? "production";
   const variantLabel = variant === "production" ? "" : capitalize(variant);
-  // EAS assigns build numbers remotely; only the installed binary knows its own.
   const build = Application.nativeBuildVersion;
   const versionWithBuild = build ? `${version} (${build})` : version;
   const versionLabel = variantLabel ? `${versionWithBuild} · ${variantLabel}` : versionWithBuild;
-  const updateCheckAvailable = isAppUpdateCheckAvailable();
-  const busy =
-    updateState === "checking" || updateState === "downloading" || updateState === "restarting";
 
-  async function checkForUpdate() {
-    // disabled updates next render; the ref blocks same-frame double taps.
-    if (updateInFlight.current) return;
-    updateInFlight.current = true;
-    // Failures arrive through onFailure; the settled result only matters for unlocking.
-    await settlePromise(() =>
-      runAppUpdateCheck({
-        applyMode: "immediate",
-        onFailure: (message) => Dialog.alert(gt`Update failed`, message),
-        onStateChange: (state) =>
-          setCheckState({
-            state,
-            settledUntil: state === "current" ? Date.now() + 3000 : null,
-          }),
-      }),
-    );
-    updateInFlight.current = false;
-  }
-
-  function handleVersionPress() {
-    if (!updateCheckAvailable || updateInFlight.current) return;
-    const tap = registerHiddenUpdateTap(hiddenUpdateTapCount.current);
-    hiddenUpdateTapCount.current = tap.nextCount;
-    if (tap.shouldCheck) {
-      void checkForUpdate();
+  async function handleCheckRelease() {
+    if (checkInFlight.current) return;
+    checkInFlight.current = true;
+    setChecking(true);
+    setCheckError(null);
+    const result = await settlePromise(() => checkMobileGitHubRelease(aihubReleaseTag));
+    checkInFlight.current = false;
+    setChecking(false);
+    if (result._tag === "Failure") {
+      const message =
+        result.cause instanceof Error ? result.cause.message : gt`Could not reach GitHub Releases.`;
+      setCheckError(message);
+      return;
+    }
+    setReleaseResult(result.value);
+    if (result.value.hasUpdate && result.value.latestTag) {
+      Dialog.alert(
+        gt`Update available`,
+        Platform.OS === "ios"
+          ? gt`AiHub-T3 ${{ version: result.value.latestTag }} is available on GitHub Releases. Download the IPA and sign it to update.`
+          : gt`AiHub-T3 ${{ version: result.value.latestTag }} is available on GitHub Releases. Download the APK to update.`,
+        [
+          { text: gt`Later`, style: "cancel" },
+          {
+            text: gt`Open Releases`,
+            onPress: () => void tryOpenExternalUrl(result.value.releaseUrl),
+          },
+        ],
+      );
     }
   }
 
-  const statusLabel =
-    updateState === "checking"
-      ? gt`Checking…`
-      : updateState === "downloading"
-        ? gt`Downloading…`
-        : updateState === "ready"
-          ? gt`Update ready`
-          : updateState === "restarting"
-            ? gt`Restarting…`
-            : updateState === "current"
-              ? gt`Up to date`
-              : null;
-
-  const versionRow = (
-    <View className="flex-row items-center gap-4 p-4">
-      <SymbolView
-        name="info.circle"
-        size={22}
-        tintColorClassName="accent-icon"
-        type="monochrome"
-        weight="regular"
-      />
-      <Text className="flex-1 text-lg text-foreground">
-        <T>Version</T>
-      </Text>
-      <View className="items-end">
-        <Text className="text-lg text-foreground-muted">{versionLabel}</Text>
-        {statusLabel ? (
-          <Text className="text-xs text-foreground-muted/70">{statusLabel}</Text>
-        ) : null}
-      </View>
-    </View>
-  );
+  const statusLabel = checking
+    ? gt`Checking…`
+    : checkError
+      ? checkError
+      : releaseResult?.hasUpdate && releaseResult.latestTag
+        ? gt`${{ version: releaseResult.latestTag }} available`
+        : releaseResult
+          ? gt`Up to date`
+          : null;
 
   return (
     <SettingsSection title={gt({ context: "settings section about this mobile app" })`App`}>
@@ -136,19 +111,38 @@ function AppSettingsSection() {
         label={gt`Open source licenses`}
         target="SettingsOpenSourceLicenses"
       />
-      <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
-      {updateCheckAvailable ? (
-        <Pressable
-          accessibilityLabel={gt`Version ${{ version: versionLabel }}`}
-          accessibilityRole="text"
-          disabled={busy}
-          onPress={handleVersionPress}
-        >
-          {versionRow}
-        </Pressable>
-      ) : (
-        versionRow
-      )}
+      <SettingsActionRow
+        icon="arrow.down.circle"
+        label={gt`Check for updates`}
+        loading={checking}
+        disabled={checking}
+        onPress={() => void handleCheckRelease()}
+      />
+      {releaseResult?.hasUpdate ? (
+        <SettingsActionRow
+          icon="arrow.up.right.circle"
+          label={gt`Download from GitHub Releases`}
+          onPress={() => void tryOpenExternalUrl(releaseResult.releaseUrl || AIHUB_RELEASES_URL)}
+        />
+      ) : null}
+      <View className="flex-row items-center gap-4 border-t border-border-subtle p-4">
+        <SymbolView
+          name="info.circle"
+          size={22}
+          tintColorClassName="accent-icon"
+          type="monochrome"
+          weight="regular"
+        />
+        <Text className="flex-1 text-lg text-foreground">
+          <T>Version</T>
+        </Text>
+        <View className="items-end">
+          <Text className="text-lg text-foreground-muted">{versionLabel}</Text>
+          {statusLabel ? (
+            <Text className="text-xs text-foreground-muted/70">{statusLabel}</Text>
+          ) : null}
+        </View>
+      </View>
     </SettingsSection>
   );
 }

@@ -118,9 +118,13 @@ describe("publish-aihub-release helpers", () => {
     expect(isChecksummedAsset("AiHub-T3-0.1.14-aihub.8-amd64.deb")).toBe(true);
     expect(isChecksummedAsset("t3-0.1.14-aihub.8-linux-x64.tar.gz")).toBe(true);
     expect(isChecksummedAsset("AiHub-T3-0.1.14-aihub.8-arm64.zip")).toBe(true);
+    expect(isChecksummedAsset("AiHub-T3-0.1.15-aihub.3-ios-unsigned.ipa")).toBe(true);
+    expect(isChecksummedAsset("AiHub-T3-0.1.15-aihub.3-android-arm64-v8a.apk")).toBe(true);
     expect(isChecksummedAsset("latest-linux.yml")).toBe(false);
     expect(isChecksummedAsset("AiHub-T3-x86_64.AppImage.blockmap")).toBe(false);
 
+    expect(isPublishableReleaseAsset("AiHub-T3-0.1.15-aihub.3-ios-unsigned.ipa")).toBe(true);
+    expect(isPublishableReleaseAsset("AiHub-T3-0.1.15-aihub.3-android-arm64-v8a.apk")).toBe(true);
     expect(isPublishableReleaseAsset("latest-linux.yml")).toBe(true);
     expect(isPublishableReleaseAsset("latest-linux-arm64.yml")).toBe(true);
     expect(isPublishableReleaseAsset("AiHub-T3-x86_64.AppImage.blockmap")).toBe(true);

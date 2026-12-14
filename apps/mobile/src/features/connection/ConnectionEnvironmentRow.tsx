@@ -3,7 +3,11 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
+import {
+  type EnvironmentHealthProbeResult,
+  hasSavedBearerRoute,
+  hostFreezeNotice,
+} from "@t3tools/client-runtime/connection";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,6 +17,7 @@ import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { m as resolveMessage } from "../../i18n/messages";
 
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { Button } from "../../components/ui/Button";
@@ -26,6 +31,7 @@ import { ConnectionDiagnosisDetails, useConnectionDiagnosis } from "./Connection
 import { ConnectionFormField } from "./ConnectionFormField";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { environmentStatusText } from "./environmentStatusText";
+import { parsePairingUrl } from "./pairing";
 import type { MessageResolver } from "../../i18n/messages";
 
 function connectionStatusLabel(
@@ -57,16 +63,29 @@ export function ConnectionEnvironmentRow(props: {
   readonly onRemove: (environmentId: EnvironmentId) => void;
   readonly onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   readonly onSetPinned?: (environmentId: EnvironmentId, pinned: boolean) => void;
+  readonly onProbe?: (
+    environmentId: EnvironmentId,
+    httpBaseUrl?: string,
+  ) => Promise<AtomCommandResult<EnvironmentHealthProbeResult, unknown>>;
   readonly draftUrl?: string | undefined;
   readonly onDraftUrlChange?: (environmentId: EnvironmentId, url: string | undefined) => void;
   readonly onUpdate: (
     environmentId: EnvironmentId,
-    updates: { readonly displayUrl: string },
+    updates: {
+      readonly displayUrl: string;
+      readonly label?: string;
+      readonly pairingCode?: string;
+      readonly pairingUrl?: string;
+    },
   ) => Promise<AtomCommandResult<unknown, unknown>>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [localUrl, setLocalUrl] = useState(props.environment.displayUrl);
+  const [labelInput, setLabelInput] = useState(props.environment.environmentLabel);
+  const [repairInput, setRepairInput] = useState("");
+  const [probing, setProbing] = useState(false);
+  const [probeResult, setProbeResult] = useState<EnvironmentHealthProbeResult | null>(null);
   const url = props.draftUrl ?? localUrl;
   const setUrl = (nextUrl: string) => {
     setLocalUrl(nextUrl);
@@ -95,13 +114,57 @@ export function ConnectionEnvironmentRow(props: {
     enabled &&
     (props.environment.connectionState === "connecting" ||
       props.environment.connectionState === "reconnecting");
+
+  const handleProbe = async () => {
+    if (!props.onProbe || probing) return;
+    setProbing(true);
+    const trimmedUrl = url.trim();
+    const result = await props.onProbe(
+      props.environment.environmentId,
+      trimmedUrl.length > 0 ? trimmedUrl : undefined,
+    );
+    setProbing(false);
+    if (AsyncResult.isSuccess(result)) {
+      setProbeResult(result.value);
+      return;
+    }
+    const cause = Cause.squash(result.cause);
+    setProbeResult({
+      ok: false,
+      httpBaseUrl: trimmedUrl || props.environment.displayUrl,
+      rttMs: 0,
+      error:
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
+          : gt`Probe failed.`,
+    });
+  };
+
   const handleSave = async () => {
     const trimmedUrl = url.trim();
+    const trimmedLabel = labelInput.trim();
+    const trimmedRepair = repairInput.trim();
+    let pairingCode: string | undefined;
+    let pairingUrl: string | undefined;
+    let resolvedDisplayUrl = trimmedUrl;
+    if (trimmedRepair.length > 0) {
+      const parsed = parsePairingUrl(trimmedRepair);
+      if (parsed.host && parsed.code) {
+        pairingUrl = trimmedRepair;
+        if (!resolvedDisplayUrl) resolvedDisplayUrl = parsed.host;
+      } else {
+        pairingCode = trimmedRepair;
+      }
+    }
     const result = await props.onUpdate(props.environment.environmentId, {
-      displayUrl: trimmedUrl,
+      displayUrl: resolvedDisplayUrl,
+      ...(trimmedLabel.length > 0 ? { label: trimmedLabel } : {}),
+      ...(pairingCode !== undefined ? { pairingCode } : {}),
+      ...(pairingUrl !== undefined ? { pairingUrl } : {}),
     });
     if (AsyncResult.isSuccess(result)) {
-      setLocalUrl(trimmedUrl);
+      setLocalUrl(resolvedDisplayUrl);
+      setRepairInput("");
       props.onDraftUrlChange?.(props.environment.environmentId, undefined);
       props.onToggle();
       return;
@@ -189,7 +252,51 @@ export function ConnectionEnvironmentRow(props: {
               {`${freeze.title}. ${freeze.description}`}
             </Text>
           ) : null}
+          {probeResult ? (
+            <Text
+              className={cn(
+                "text-xs tabular-nums",
+                probeResult.ok ? "text-adaptive-emerald-600-400" : "text-danger-foreground",
+              )}
+              numberOfLines={props.expanded ? undefined : 1}
+            >
+              {probeResult.ok
+                ? probeResult.environmentMismatch
+                  ? gt`Reachable · ${{ rtt: probeResult.rttMs }} ms (different host)`
+                  : gt`Reachable · ${{ rtt: probeResult.rttMs }} ms`
+                : gt`Probe failed: ${{ error: probeResult.error }}`}
+            </Text>
+          ) : null}
         </Pressable>
+
+        {props.onProbe && !props.environment.isRelayManaged ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Ping ${{ environment: props.environment.environmentLabel }}`}
+            disabled={probing}
+            onPress={() => {
+              void handleProbe();
+            }}
+            className="min-h-10 min-w-10 items-center justify-center rounded-xl active:opacity-65 disabled:opacity-40"
+          >
+            {probing ? (
+              <AppActivityIndicator size="small" />
+            ) : (
+              <SymbolView
+                name="wifi"
+                size={15}
+                tintColorClassName={
+                  probeResult?.ok
+                    ? "accent-emerald-500"
+                    : probeResult && !probeResult.ok
+                      ? "accent-danger-foreground"
+                      : "accent-icon-subtle"
+                }
+                type="monochrome"
+              />
+            )}
+          </Pressable>
+        ) : null}
 
         {props.onSetPinned ? (
           <Pressable
@@ -261,15 +368,33 @@ export function ConnectionEnvironmentRow(props: {
               {gt`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`}
             </Text>
           ) : (
-            <ConnectionFormField
-              label="URL"
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              placeholder="192.168.1.100:8080"
-              value={url}
-              onChangeText={setUrl}
-            />
+            <View className="gap-2.5">
+              <ConnectionFormField
+                label={gt`Label`}
+                autoCapitalize="words"
+                autoCorrect={false}
+                placeholder={gt`Mac Studio / Home VPS`}
+                value={labelInput}
+                onChangeText={setLabelInput}
+              />
+              <ConnectionFormField
+                label="URL"
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                placeholder="192.168.1.100:3773"
+                value={url}
+                onChangeText={setUrl}
+              />
+              <ConnectionFormField
+                label={gt`Re-pair code or URL (optional)`}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder={gt`Paste pairing code or full pairing URL`}
+                value={repairInput}
+                onChangeText={setRepairInput}
+              />
+            </View>
           )}
 
           {Platform.OS === "android" ? (

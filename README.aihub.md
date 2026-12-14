@@ -99,13 +99,15 @@ There is no cap on the number of direct remote hosts (`BearerConnectionTarget`) 
 
 AiHub-T3 supports local Bark push and generic Webhook notifications configured under **Settings -> Notifications** for turn-completion/attention events without routing through external SaaS relays.
 
-## 5. Multi-Platform Releases (macOS + Linux)
+## 5. Multi-Platform Releases (macOS + Linux + iOS + Android)
 
 Pushing a tag matching `v*-aihub.*` (or manually dispatching **AiHub-T3 Release** in GitHub Actions) builds and publishes:
 
 - macOS Desktop: `.dmg`, `.zip`, `latest-mac.yml`
 - Linux Desktop (`x64` & `arm64`): `.AppImage`, `.deb`, `latest-linux.yml`, `latest-linux-arm64.yml`
 - Linux Headless CLI (`x64` & `arm64`): `t3-<version>-linux-x64.tar.gz`, `t3-<version>-linux-arm64.tar.gz`
+- iOS Mobile: `AiHub-T3-<version>-ios-unsigned.ipa` (default `sideload` profile without extensions for single-cert signing tools like GBox/ESign/AltStore; set `ios_signing_profile=full` for Widgets + Share Extension)
+- Android Mobile: `AiHub-T3-<version>-android-arm64-v8a.apk` (optionally signed with persistent `AIHUB_ANDROID_KEYSTORE_*` GitHub Secrets)
 - Unified `SHA256SUMS` covering all published binaries and archives
 
-You can also dispatch `.github/workflows/aihub-release.yml` for a single platform (`macos`, `linux`, `linux-x64`, `linux-arm64`) or attach Linux assets to an existing release version; `scripts/publish-aihub-release.ts publish` merges new entries into the existing `SHA256SUMS` automatically.
+You can also dispatch `.github/workflows/aihub-release.yml` for a single platform (`desktop`, `mobile`, `macos`, `linux`, `linux-x64`, `linux-arm64`, `ios`, `android`) or attach new assets to an existing release version; `scripts/publish-aihub-release.ts publish` merges new entries into the existing `SHA256SUMS` automatically.

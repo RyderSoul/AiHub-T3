@@ -15,10 +15,14 @@ on:
         type: choice
         options:
           - all
+          - desktop
+          - mobile
           - macos
           - linux
           - linux-x64
           - linux-arm64
+          - ios
+          - android
       arch:
         description: "macOS architecture"
         required: false
@@ -27,6 +31,23 @@ on:
         options:
           - arm64
           - x64
+      ios_signing_profile:
+        description: "iOS signing profile (sideload omits extensions for single-cert tools like GBox/ESign; full keeps Widgets & Share)"
+        required: false
+        default: "sideload"
+        type: choice
+        options:
+          - sideload
+          - full
+      android_abi:
+        description: "Android ABI architecture for APK"
+        required: false
+        default: "arm64-v8a"
+        type: choice
+        options:
+          - arm64-v8a
+          - arm64-v8a,armeabi-v7a
+          - arm64-v8a,x86_64
       runner:
         description: "GitHub-hosted macOS runner"
         required: false
@@ -62,6 +83,8 @@ jobs:
       tag: ${{ steps.resolve.outputs.tag }}
       build_macos: ${{ steps.plan.outputs.build_macos }}
       build_linux: ${{ steps.plan.outputs.build_linux }}
+      build_ios: ${{ steps.plan.outputs.build_ios }}
+      build_android: ${{ steps.plan.outputs.build_android }}
       linux_matrix: ${{ steps.plan.outputs.linux_matrix }}
     steps:
       # Avoid actions/checkout's submodule cleanup failing on orphaned gitlinks in .repos/.
@@ -113,28 +136,66 @@ jobs:
             all)
               echo "build_macos=true" >> "$GITHUB_OUTPUT"
               echo "build_linux=true" >> "$GITHUB_OUTPUT"
+              echo "build_ios=true" >> "$GITHUB_OUTPUT"
+              echo "build_android=true" >> "$GITHUB_OUTPUT"
               echo "linux_matrix=[${x64},${arm64}]" >> "$GITHUB_OUTPUT"
+              ;;
+            desktop)
+              echo "build_macos=true" >> "$GITHUB_OUTPUT"
+              echo "build_linux=true" >> "$GITHUB_OUTPUT"
+              echo "build_ios=false" >> "$GITHUB_OUTPUT"
+              echo "build_android=false" >> "$GITHUB_OUTPUT"
+              echo "linux_matrix=[${x64},${arm64}]" >> "$GITHUB_OUTPUT"
+              ;;
+            mobile)
+              echo "build_macos=false" >> "$GITHUB_OUTPUT"
+              echo "build_linux=false" >> "$GITHUB_OUTPUT"
+              echo "build_ios=true" >> "$GITHUB_OUTPUT"
+              echo "build_android=true" >> "$GITHUB_OUTPUT"
+              echo "linux_matrix=[${x64}]" >> "$GITHUB_OUTPUT"
               ;;
             macos)
               echo "build_macos=true" >> "$GITHUB_OUTPUT"
               echo "build_linux=false" >> "$GITHUB_OUTPUT"
+              echo "build_ios=false" >> "$GITHUB_OUTPUT"
+              echo "build_android=false" >> "$GITHUB_OUTPUT"
               # Keep a valid non-empty matrix JSON even when build_linux is skipped.
               echo "linux_matrix=[${x64}]" >> "$GITHUB_OUTPUT"
               ;;
             linux)
               echo "build_macos=false" >> "$GITHUB_OUTPUT"
               echo "build_linux=true" >> "$GITHUB_OUTPUT"
+              echo "build_ios=false" >> "$GITHUB_OUTPUT"
+              echo "build_android=false" >> "$GITHUB_OUTPUT"
               echo "linux_matrix=[${x64},${arm64}]" >> "$GITHUB_OUTPUT"
               ;;
             linux-x64)
               echo "build_macos=false" >> "$GITHUB_OUTPUT"
               echo "build_linux=true" >> "$GITHUB_OUTPUT"
+              echo "build_ios=false" >> "$GITHUB_OUTPUT"
+              echo "build_android=false" >> "$GITHUB_OUTPUT"
               echo "linux_matrix=[${x64}]" >> "$GITHUB_OUTPUT"
               ;;
             linux-arm64)
               echo "build_macos=false" >> "$GITHUB_OUTPUT"
               echo "build_linux=true" >> "$GITHUB_OUTPUT"
+              echo "build_ios=false" >> "$GITHUB_OUTPUT"
+              echo "build_android=false" >> "$GITHUB_OUTPUT"
               echo "linux_matrix=[${arm64}]" >> "$GITHUB_OUTPUT"
+              ;;
+            ios)
+              echo "build_macos=false" >> "$GITHUB_OUTPUT"
+              echo "build_linux=false" >> "$GITHUB_OUTPUT"
+              echo "build_ios=true" >> "$GITHUB_OUTPUT"
+              echo "build_android=false" >> "$GITHUB_OUTPUT"
+              echo "linux_matrix=[${x64}]" >> "$GITHUB_OUTPUT"
+              ;;
+            android)
+              echo "build_macos=false" >> "$GITHUB_OUTPUT"
+              echo "build_linux=false" >> "$GITHUB_OUTPUT"
+              echo "build_ios=false" >> "$GITHUB_OUTPUT"
+              echo "build_android=true" >> "$GITHUB_OUTPUT"
+              echo "linux_matrix=[${x64}]" >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "Unsupported platforms selection: ${PLATFORMS}" >&2
@@ -366,15 +427,205 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  build_ios:
+    name: Build iOS IPA (${{ inputs.ios_signing_profile || 'sideload' }})
+    needs: [prepare]
+    if: needs.prepare.outputs.build_ios == 'true'
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: 60
+    env:
+      LANG: en_US.UTF-8
+      NODE_OPTIONS: --max-old-space-size=8192
+      APP_VARIANT: production
+      EXPO_NO_GIT_STATUS: "1"
+      T3CODE_MOBILE_PLATFORM: ios
+      T3CODE_IOS_SIGNING_PROFILE: ${{ inputs.ios_signing_profile || 'sideload' }}
+      T3CODE_MOBILE_VERSION: ${{ needs.prepare.outputs.version }}
+      T3CODE_AIHUB_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      T3CODE_MOBILE_BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Prebuild iOS native project
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v pod >/dev/null 2>&1 || brew install cocoapods
+          cd apps/mobile
+          vp exec expo prebuild --clean --platform ios --no-install
+          printf 'export NODE_BINARY=%q\n' "$(command -v node)" > ios/.xcode.env.local
+          cd ios
+          pod install
+
+      - name: Build unsigned Release IPA
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          PROFILE: ${{ inputs.ios_signing_profile || 'sideload' }}
+        run: |
+          set -euo pipefail
+          cd apps/mobile/ios
+          workspace="$(find . -maxdepth 1 -name '*.xcworkspace' -print -quit)"
+          if [[ -z "$workspace" ]]; then
+            echo "No .xcworkspace found in apps/mobile/ios" >&2
+            exit 1
+          fi
+          scheme="$(basename "$workspace" .xcworkspace)"
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+          app_path="$(find "$RUNNER_TEMP/ios-build/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' -print -quit)"
+          if [[ -z "$app_path" ]]; then
+            echo "Built .app bundle not found in Release-iphoneos" >&2
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/ipa-stage/Payload" "$GITHUB_WORKSPACE/release-ios"
+          cp -R "$app_path" "$RUNNER_TEMP/ipa-stage/Payload/"
+          suffix="ios-unsigned.ipa"
+          if [[ "$PROFILE" == "full" ]]; then
+            suffix="ios-full-unsigned.ipa"
+          fi
+          ipa_name="AiHub-T3-${RELEASE_VERSION}-${suffix}"
+          (cd "$RUNNER_TEMP/ipa-stage" && zip -qry "$GITHUB_WORKSPACE/release-ios/${ipa_name}" Payload)
+          ls -lh "$GITHUB_WORKSPACE/release-ios/${ipa_name}"
+
+      - name: Upload iOS release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aihub-release-ios-${{ inputs.ios_signing_profile || 'sideload' }}
+          path: release-ios/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  build_android:
+    name: Build Android APK (${{ inputs.android_abi || 'arm64-v8a' }})
+    needs: [prepare]
+    if: needs.prepare.outputs.build_android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+      APP_VARIANT: production
+      EXPO_NO_GIT_STATUS: "1"
+      T3CODE_MOBILE_PLATFORM: android
+      T3CODE_MOBILE_VERSION: ${{ needs.prepare.outputs.version }}
+      T3CODE_AIHUB_RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      T3CODE_MOBILE_BUILD_NUMBER: ${{ github.run_number }}
+      ANDROID_ABI: ${{ inputs.android_abi || 'arm64-v8a' }}
+    steps:
+      - name: Checkout
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 origin "$CHECKOUT_REF"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Prebuild and assemble Android Release APK
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          KEYSTORE_BASE64: ${{ secrets.AIHUB_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.AIHUB_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AIHUB_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.AIHUB_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cd apps/mobile
+          vp exec expo prebuild --clean --platform android --no-install
+          cd android
+          printf '\norg.gradle.daemon=false\norg.gradle.workers.max=2\n' >> gradle.properties
+          ./gradlew app:assembleRelease "-PreactNativeArchitectures=${ANDROID_ABI}"
+
+          raw_apk="$(find app/build/outputs/apk/release -maxdepth 2 -name '*.apk' -print -quit)"
+          if [[ -z "$raw_apk" ]]; then
+            echo "Built Android release APK not found" >&2
+            exit 1
+          fi
+
+          mkdir -p "$GITHUB_WORKSPACE/release-android"
+          abi_slug="${ANDROID_ABI//,/-}"
+          target_apk="$GITHUB_WORKSPACE/release-android/AiHub-T3-${RELEASE_VERSION}-android-${abi_slug}.apk"
+          cp "$raw_apk" "$target_apk"
+
+          if [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" ]]; then
+            keystore_path="$RUNNER_TEMP/aihub-release.keystore"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+            apksigner="$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+            "$apksigner" sign \
+              --ks "$keystore_path" \
+              --ks-pass "pass:${KEYSTORE_PASSWORD}" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "pass:${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" \
+              "$target_apk"
+            rm -f "$keystore_path"
+          fi
+          ls -lh "$target_apk"
+
+      - name: Upload Android release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aihub-release-android-${{ inputs.android_abi || 'arm64-v8a' }}
+          path: release-android/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   publish:
     name: Publish GitHub Release
-    needs: [prepare, build_macos, build_linux]
+    needs: [prepare, build_macos, build_linux, build_ios, build_android]
     if: |
       always() && !cancelled() &&
       needs.prepare.result == 'success' &&
       (needs.build_macos.result == 'success' || needs.build_macos.result == 'skipped') &&
       (needs.build_linux.result == 'success' || needs.build_linux.result == 'skipped') &&
-      (needs.build_macos.result == 'success' || needs.build_linux.result == 'success')
+      (needs.build_ios.result == 'success' || needs.build_ios.result == 'skipped') &&
+      (needs.build_android.result == 'success' || needs.build_android.result == 'skipped') &&
+      (needs.build_macos.result == 'success' || needs.build_linux.result == 'success' || needs.build_ios.result == 'success' || needs.build_android.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

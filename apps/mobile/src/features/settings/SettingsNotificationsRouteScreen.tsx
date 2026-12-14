@@ -25,7 +25,6 @@ import { Linking, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { m as resolveMessage } from "../../i18n/messages";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import {
   createEnvironmentCommand,
   isAtomCommandInterrupted,
@@ -66,6 +65,9 @@ import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
+import { RemotePushNotificationsSection } from "./RemotePushNotificationsSection";
+import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { resolveAgentAwarenessPlatformPresentation } from "./SettingsRouteScreen.logic";
 
 const updateLiveActivityPreference = createEnvironmentCommand(connectionAtomRuntime, {
@@ -189,16 +191,20 @@ function useNotificationsReady(): boolean {
 
 export function SettingsNotificationsRouteScreen() {
   const gt = useGT();
+  const insets = useSafeAreaInsets();
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const { selectedTargets } = useSettingsEnvironmentFilter();
   if (!hasCloudPublicConfig()) {
     return (
-      <SettingsScreen title={gt`Notifications`}>
+      <SettingsScreen title={gt`Notifications`} menus={[environmentMenu]}>
         <ScrollView
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerClassName="px-5 pt-4"
+          showsVerticalScrollIndicator={false}
+          className="flex-1"
+          contentContainerClassName="gap-6 px-5 pt-4"
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         >
-          <Text className="text-base text-foreground-muted">
-            {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
-          </Text>
+          <RemotePushNotificationsSection targets={selectedTargets} />
         </ScrollView>
       </SettingsScreen>
     );

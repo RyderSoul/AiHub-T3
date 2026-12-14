@@ -186,8 +186,15 @@ export function useRemoteConnections() {
     controller.setEnvironmentPinned(environmentId, pinned);
   const onUpdateEnvironment = (
     environmentId: EnvironmentId,
-    updates: { readonly displayUrl: string },
+    updates: {
+      readonly displayUrl: string;
+      readonly label?: string;
+      readonly pairingCode?: string;
+      readonly pairingUrl?: string;
+    },
   ) => controller.updateEnvironment(environmentId, updates);
+  const onProbeEnvironment = (environmentId: EnvironmentId, httpBaseUrl?: string) =>
+    controller.probeEnvironment(environmentId, httpBaseUrl);
 
   const onRemoveEnvironmentPress = (environmentId: EnvironmentId) => {
     const environment = connectedEnvironments.find(
@@ -245,6 +252,7 @@ export function useRemoteConnections() {
     onSetEnvironmentEnabled,
     onSetEnvironmentPinned,
     onUpdateEnvironment,
+    onProbeEnvironment,
     onRemoveEnvironmentPress,
   };
 }

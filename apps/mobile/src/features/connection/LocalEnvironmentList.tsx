@@ -18,6 +18,7 @@ export function LocalEnvironmentList({
 }: Pick<
   EnvironmentRowProps,
   | "onDraftUrlChange"
+  | "onProbe"
   | "onReconnect"
   | "onRemove"
   | "onSetEnabled"

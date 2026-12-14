@@ -58,6 +58,11 @@ import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
+import {
+  MagpieLedgerSection,
+  UsageProjectsSection,
+  UsageThroughputSection,
+} from "./UsageMetricsSections";
 import type { UsageChartMetric } from "./usageChartData";
 import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
 
@@ -422,7 +427,19 @@ function UsageScreen(props: {
                           columns={width >= 900 ? 6 : wide ? 3 : 2}
                         />
                         <CostSection merged={merged} wide={wide} />
+                        <UsageProjectsSection projects={merged.projects} metric={metric} />
+                        <UsageThroughputSection throughput={merged.throughput} />
                         <ModelsSection merged={merged} metric={metric} columns={wide ? 2 : 1} />
+                        <MagpieLedgerSection
+                          environmentId={
+                            selectedEnvironments.find((env) => env.isConnected)?.environmentId ??
+                            null
+                          }
+                          environmentLabel={
+                            selectedEnvironments.find((env) => env.isConnected)?.label ?? null
+                          }
+                          windowDays={windowDays}
+                        />
                       </UsageUpdating>
                     </>
                   )}

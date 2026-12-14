@@ -226,6 +226,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 environment={environment}
                 expanded={connectionExpanded}
                 onToggle={() => setConnectionExpanded((value) => !value)}
+                onProbe={connections.onProbeEnvironment}
                 onReconnect={connections.onReconnectEnvironment}
                 onRemove={connections.onRemoveEnvironmentPress}
                 onSetEnabled={connections.onSetEnvironmentEnabled}

@@ -191,7 +191,9 @@ export function isChecksummedAsset(fileName: string): boolean {
     lower.endsWith(".dmg") ||
     lower.endsWith(".appimage") ||
     lower.endsWith(".deb") ||
-    lower.endsWith(".tar.gz")
+    lower.endsWith(".tar.gz") ||
+    lower.endsWith(".ipa") ||
+    lower.endsWith(".apk")
   );
 }
 

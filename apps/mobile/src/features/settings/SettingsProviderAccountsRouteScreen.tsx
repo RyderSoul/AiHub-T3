@@ -37,6 +37,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { ProviderFallbackAndSafetySection } from "./ProviderFallbackSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
@@ -59,25 +60,34 @@ export function SettingsProviderAccountsRouteScreen() {
             <T>Select a connected environment.</T>
           </Text>
         ) : (
-          selectedTargets.map((environment) => (
-            <SettingsSection key={environment.environmentId} title={environment.label}>
-              {!permittedEnvironments.has(environment.environmentId) ? (
-                <View className="gap-1 p-4">
-                  <Text className="text-base text-foreground">
-                    <T>Limited permissions</T>
-                  </Text>
-                  <Text className="text-sm text-foreground-muted">
-                    {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
-                  </Text>
-                </View>
-              ) : (
-                <EnvironmentProviders
+          selectedTargets.map((environment) => {
+            const environmentProviders = managedProviders(environment, providersByEnvironment);
+            return (
+              <View key={environment.environmentId} className="gap-4">
+                <SettingsSection title={environment.label}>
+                  {!permittedEnvironments.has(environment.environmentId) ? (
+                    <View className="gap-1 p-4">
+                      <Text className="text-base text-foreground">
+                        <T>Limited permissions</T>
+                      </Text>
+                      <Text className="text-sm text-foreground-muted">
+                        {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
+                      </Text>
+                    </View>
+                  ) : (
+                    <EnvironmentProviders
+                      environment={environment}
+                      providers={environmentProviders}
+                    />
+                  )}
+                </SettingsSection>
+                <ProviderFallbackAndSafetySection
                   environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
+                  providers={environmentProviders}
                 />
-              )}
-            </SettingsSection>
-          ))
+              </View>
+            );
+          })
         )}
       </ScreenScrollView>
     </SettingsScreen>

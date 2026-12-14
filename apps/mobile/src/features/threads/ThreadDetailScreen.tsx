@@ -207,6 +207,7 @@ import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
+import { ThreadTelemetryCapsules } from "./ThreadTelemetryCapsules";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
@@ -1147,6 +1148,16 @@ function ThreadDetailBody(
           },
     );
   const dismissUsageLimits = () => setUsageLimitsPanel(null);
+  const toggleUsageLimits = () =>
+    setUsageLimitsPanel((current) =>
+      current !== null && current.key === usageLimitsKey
+        ? null
+        : {
+            key: usageLimitsKey,
+            threadKey: selectedThreadKey,
+            now: Date.now(),
+          },
+    );
   // Late sends clear only their originating thread's limits panel.
   const clearUsageLimitsFor = (threadKey: string) =>
     setUsageLimitsPanel((current) =>
@@ -2101,6 +2112,16 @@ function ThreadDetailBody(
                     </View>
                   ) : (
                     <>
+                      {!props.draftMode ? (
+                        <ThreadTelemetryCapsules
+                          environmentId={props.environmentId}
+                          threadId={props.selectedThread.id}
+                          modelSelection={props.selectedThread.modelSelection}
+                          serverConfig={props.serverConfig}
+                          contentMaxWidth={contentMaxWidth}
+                          onOpenUsageLimits={toggleUsageLimits}
+                        />
+                      ) : null}
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}

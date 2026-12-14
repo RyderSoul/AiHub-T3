@@ -22,13 +22,31 @@ const localRequest = Effect.gen(function* () {
     !request.headers.forwarded
   );
 });
+
+const authorizeArtifactWallRequest = Effect.fnUntraced(function* () {
+  const isLocal = yield* localRequest;
+  const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+  if (!isLocal && session.method !== "bearer-access-token") {
+    return yield* Effect.fail("remote_cookie_forbidden" as const);
+  }
+  return session;
+});
+
+const authorizeArtifactWallFileRequest = Effect.fnUntraced(function* () {
+  const isLocal = yield* localRequest;
+  if (isLocal) return;
+  const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+  if (session.method !== "bearer-access-token") {
+    return yield* Effect.fail("remote_cookie_forbidden" as const);
+  }
+});
+
 export const routes = Layer.mergeAll(
   HttpRouter.add(
     "GET",
     "/api/artifact-wall/list",
     Effect.gen(function* () {
-      if (!(yield* localRequest)) return HttpServerResponse.empty({ status: 403 });
-      yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
+      yield* authorizeArtifactWallRequest();
       const request = yield* HttpServerRequest.HttpServerRequest;
       const url = Option.getOrThrow(HttpServerRequest.toURL(request));
       const threadId = url.searchParams.get("threadId");
@@ -42,6 +60,10 @@ export const routes = Layer.mergeAll(
         { headers: { "cache-control": "no-store" } },
       );
     }).pipe(
+      Effect.catchIf(
+        (error) => error === "remote_cookie_forbidden",
+        () => Effect.succeed(HttpServerResponse.empty({ status: 403 })),
+      ),
       Effect.catchTags({
         EnvironmentAuthInvalidError: () =>
           Effect.succeed(HttpServerResponse.empty({ status: 401 })),
@@ -55,7 +77,7 @@ export const routes = Layer.mergeAll(
     "GET",
     "/api/artifact-wall/file/:id",
     Effect.gen(function* () {
-      if (!(yield* localRequest)) return HttpServerResponse.empty({ status: 403 });
+      yield* authorizeArtifactWallFileRequest();
       const params = yield* HttpRouter.params;
       const request = yield* HttpServerRequest.HttpServerRequest;
       const wall = yield* ArtifactWall.ArtifactWall;

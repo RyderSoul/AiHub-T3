@@ -16,6 +16,7 @@ import { useMemo } from "react";
 import { environmentCatalog } from "../../connection/catalog";
 import {
   connectPairingUrl as connectPairingUrlAtom,
+  probeEnvironmentConnection,
   updateBearerConnection,
 } from "../../connection/onboarding";
 import { useWorkspaceEnvironments } from "../../state/workspace";
@@ -39,6 +40,9 @@ export function useConnectionController() {
     reportFailure: false,
   });
   const updateBearer = useAtomCommand(updateBearerConnection, { reportFailure: false });
+  const probeEnvironmentMutation = useAtomCommand(probeEnvironmentConnection, {
+    reportFailure: false,
+  });
   const registerEnvironment = useAtomCommand(environmentCatalog.register, "environment register");
   const removeEnvironmentMutation = useAtomCommand(environmentCatalog.remove, "environment remove");
   const setEnvironmentEnabledMutation = useAtomCommand(
@@ -96,11 +100,24 @@ export function useConnectionController() {
     setEnvironmentPinnedMutation({ environmentId, pinned });
   const updateEnvironment = (
     environmentId: EnvironmentId,
-    updates: { readonly displayUrl: string },
+    updates: {
+      readonly displayUrl: string;
+      readonly label?: string;
+      readonly pairingCode?: string;
+      readonly pairingUrl?: string;
+    },
   ) =>
     updateBearer({
       environmentId,
       httpBaseUrl: updates.displayUrl,
+      ...(updates.label !== undefined ? { label: updates.label } : {}),
+      ...(updates.pairingCode !== undefined ? { pairingCode: updates.pairingCode } : {}),
+      ...(updates.pairingUrl !== undefined ? { pairingUrl: updates.pairingUrl } : {}),
+    });
+  const probeEnvironment = (environmentId: EnvironmentId, httpBaseUrl?: string) =>
+    probeEnvironmentMutation({
+      environmentId,
+      ...(httpBaseUrl !== undefined ? { httpBaseUrl } : {}),
     });
 
   return {
@@ -119,6 +136,7 @@ export function useConnectionController() {
     setEnvironmentEnabled,
     setEnvironmentPinned,
     updateEnvironment,
+    probeEnvironment,
     refreshRelayEnvironments,
   };
 }

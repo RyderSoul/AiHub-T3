@@ -169,6 +169,15 @@ export function buildComposerSlashCommandItems(
       description: resolve(msg("Start a fresh session")),
     });
   }
+  if ("xswarm".includes(query)) {
+    items.push({
+      id: "cmd:xswarm",
+      type: "slash-command",
+      command: "xswarm",
+      label: "/xswarm",
+      description: resolve(msg("Coordinate a cross-model agent team on a shared board")),
+    });
+  }
   for (const command of input.selectedProviderStatus?.slashCommands ?? []) {
     if (!command.name.toLowerCase().includes(query)) continue;
     if (command.name === "clear" && input.offersFreshSession) continue;

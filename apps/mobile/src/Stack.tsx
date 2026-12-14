@@ -70,6 +70,8 @@ import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
+import { ThreadArtifactWallSheet } from "./features/threads/ThreadArtifactWallSheet";
+import { ThreadSwarmSheet } from "./features/threads/ThreadSwarmSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
 import { ThreadWorkspaceSheet } from "./features/threads/ThreadWorkspaceSheet";
@@ -220,6 +222,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   NewTaskRepositories: msg("Repositories"),
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
+  ThreadSwarm: msg("Swarm board"),
+  ThreadArtifacts: msg("Artifacts"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
@@ -816,6 +820,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadAgents: createNativeStackScreen({
       screen: ThreadAgentsSheet,
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
+    }),
+    ThreadSwarm: createNativeStackScreen({
+      screen: ThreadSwarmSheet,
+      options: sheetRoute({ detent: 0.75, androidMaxDetent: 0.95 }),
+    }),
+    ThreadArtifacts: createNativeStackScreen({
+      screen: ThreadArtifactWallSheet,
+      options: sheetRoute({ detent: 0.75, androidMaxDetent: 0.95 }),
     }),
     LinkedThread: createNativeStackScreen({
       screen: LinkedThreadSheet,

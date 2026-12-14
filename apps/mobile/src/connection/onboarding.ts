@@ -35,9 +35,27 @@ export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime
     mode: "serial",
     key: (input: { readonly environmentId: EnvironmentId }) => input.environmentId,
   },
-  execute: (input: { readonly environmentId: EnvironmentId; readonly httpBaseUrl: string }) =>
+  execute: (input: {
+    readonly environmentId: EnvironmentId;
+    readonly httpBaseUrl: string;
+    readonly label?: string;
+    readonly pairingCode?: string;
+    readonly pairingUrl?: string;
+  }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.updateBearer(input)),
+    ),
+});
+
+export const probeEnvironmentConnection = createRuntimeCommand(connectionAtomRuntime, {
+  label: "mobile:connection:probe-environment",
+  execute: (input: {
+    readonly environmentId?: EnvironmentId;
+    readonly httpBaseUrl?: string;
+    readonly timeoutMs?: number;
+  }) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.probe(input)),
     ),
 });
 

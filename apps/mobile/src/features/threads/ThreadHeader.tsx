@@ -1,6 +1,7 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import { AuthOrchestrationOperateScope, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
@@ -37,12 +38,14 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
   const environmentId = EnvironmentId.make(String(props.gitControls.environmentId));
+  const threadId = ThreadId.make(String(props.gitControls.threadId));
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
@@ -59,6 +62,24 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
+  if (!props.draft) {
+    actions.push(
+      {
+        accessibilityLabel: gt`Swarm board`,
+        icon: "person.2",
+        overflowOnly: true,
+        onPress: () =>
+          navigation.dispatch(StackActions.push("ThreadSwarm", { environmentId, threadId })),
+      },
+      {
+        accessibilityLabel: gt`Artifacts`,
+        icon: "square.grid.2x2",
+        overflowOnly: true,
+        onPress: () =>
+          navigation.dispatch(StackActions.push("ThreadArtifacts", { environmentId, threadId })),
+      },
+    );
+  }
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
     actions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
