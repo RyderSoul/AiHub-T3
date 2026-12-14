@@ -58,6 +58,8 @@ it.each([
     expect(config.extra?.relay?.url).toBeNull();
     expect(config.extra?.clerk?.publishableKey).toBeNull();
     expect(config.extra?.observability?.tracesUrl).toBeNull();
+    expect(config.extra?.eas?.projectId).toBe("00000000-0000-0000-0000-000000000000");
+    expect(config.extra?.eas?.observe?.endpointUrl).toBe("https://observe.invalid");
     expect(config.extra?.iosSigningProfile).toBe("sideload");
     expect(config.plugins).toContain("./plugins/withoutIosPersonalTeamCapabilities.cjs");
   },

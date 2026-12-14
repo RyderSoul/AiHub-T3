@@ -545,6 +545,9 @@ const config: ExpoConfig = {
       tracesToken: null,
     },
     eas: {
+      // expo-observe Android throws checkNotNull(projectId) in ObservabilityManager.init;
+      // endpointUrl uses RFC 6761 `.invalid` and observe.ts turns dispatching off at launch.
+      projectId: "00000000-0000-0000-0000-000000000000",
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
