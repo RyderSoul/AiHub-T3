@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Fallback worktree removal invokes git and fs directly.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -216,17 +216,20 @@ export const forceRemoveWorktreeDirectory = Effect.fn(
 
   const existedBefore = yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
   const taskFoldersOption = yield* Effect.serviceOption(TaskFolders.TaskFolders);
-  if (
-    Option.isSome(taskFoldersOption) &&
-    typeof taskFoldersOption.value.removeIfTaskFolder === "function"
-  ) {
-    yield* Effect.suspend(() =>
-      taskFoldersOption.value.removeIfTaskFolder({
-        path: target,
-        force: true,
-        projectCommands: "request-not-permitted",
-      }),
-    ).pipe(Effect.ignoreCause());
+  if (Option.isSome(taskFoldersOption)) {
+    const taskFolder = yield* taskFoldersOption.value
+      .find(target)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (taskFolder !== null) {
+      yield* taskFoldersOption.value
+        .remove({
+          root: taskFolder.root,
+          force: true,
+          forget: true,
+          projectCommands: "request-not-permitted",
+        })
+        .pipe(Effect.ignoreCause());
+    }
   }
 
   const gitOption = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);

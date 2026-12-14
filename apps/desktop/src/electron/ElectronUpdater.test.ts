@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Tests Linux AppImage fd cleanup during relaunch.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests Linux AppImage fd cleanup during relaunch.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";

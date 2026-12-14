@@ -53,11 +53,6 @@ class UnauthenticatedQuotaProbeError extends Schema.TaggedError<UnauthenticatedQ
 
 const isUnauthenticatedQuotaProbeError = Schema.is(UnauthenticatedQuotaProbeError);
 
-const CachedAuthState = Schema.Struct({
-  methodId: Schema.optional(Schema.String),
-});
-const decodeCachedAuthState = Schema.decodeUnknownOption(Schema.fromJsonString(CachedAuthState));
-
 const UsageBucket = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),
@@ -81,6 +76,9 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+const decodeTokenEmail = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
+);
 
 const WINDOWS: Record<
   string,
@@ -209,21 +207,12 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   );
   const acpDir = path.join(input.profileDirectory, "antigravity-acp");
   const tokenPath = path.join(acpDir, "antigravity-oauth-token");
-  const authStatePath = path.join(acpDir, "cache", "acp-auth-state.json");
   const usageHome = path.join(input.profileDirectory, "usage-home");
   const usageTokenPath = path.join(
     usageHome,
     ".gemini",
     "antigravity-cli",
     "antigravity-oauth-token",
-  );
-
-  const hasCachedPersonalOAuthSignIn = fs.readFileString(authStatePath).pipe(
-    Effect.map((raw) => {
-      const decoded = decodeCachedAuthState(raw);
-      return Option.isSome(decoded) && decoded.value.methodId === "oauth-personal";
-    }),
-    Effect.orElseSucceed(() => false),
   );
 
   const sha256Hex = (parts: readonly Uint8Array[]): Effect.Effect<string> => {
@@ -325,18 +314,16 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
     const hasTokenFile = yield* fs.exists(tokenPath);
-    // Enterprise (`oauth-business`) without a profile token cannot safely fall back to the shared OS keyring.
-    const hasKeyringSignIn =
-      !hasTokenFile &&
-      input.authMethod === "oauth-personal" &&
-      (yield* hasCachedPersonalOAuthSignIn);
-    if (!hasTokenFile && !hasKeyringSignIn) {
+    if (!hasTokenFile) {
       yield* fs.remove(usageTokenPath, { force: true });
-      return makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "unsupported",
-        message: SIGN_IN_MESSAGE,
-      });
+      // Enterprise (`oauth-business`) without a profile token cannot safely fall back to the shared OS keyring.
+      if (input.authMethod !== "oauth-personal") {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
     }
     const credentialFingerprint = yield* resolveCredentialFingerprint(hasTokenFile);
     const executable = yield* input.executable;
@@ -427,6 +414,17 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ),
       ),
     ),
+    // Only the address is decoded, so the same account merges across machines and instances.
+    accountEmail:
+      input.authMethod === "oauth-personal" || input.authMethod === "oauth-business"
+        ? fs.readFileString(tokenPath).pipe(
+            Effect.map(
+              (text) =>
+                Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : Effect.undefined,
     // Sign-out removes the copied credential with the instance's own.
     clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
   };

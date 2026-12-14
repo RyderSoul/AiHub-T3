@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Tests use Node's glob matcher to verify electron-builder exclusions.
+// oxlint-disable effecttsgo/node-builtin-import -- Tests use Node's glob matcher to verify electron-builder exclusions.
 import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 
@@ -27,13 +27,11 @@ import {
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   preflightMacDesktopBuild,
-  preflightWindowsDesktopBuild,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
-  resolveBuildOptions,
   stageResourceMonitor,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,

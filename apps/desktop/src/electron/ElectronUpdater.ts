@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Resolves app-update.yml and pending-updates beside Electron paths.
+// oxlint-disable effecttsgo/node-builtin-import -- Resolves app-update.yml and pending-updates beside Electron paths.
 import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";

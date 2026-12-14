@@ -163,6 +163,7 @@ function makeHarness() {
               return true;
             }),
           openSystemSettings: () => Effect.succeed(false),
+          showItemInFolder: () => Effect.void,
         }),
       );
 
