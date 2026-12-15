@@ -10026,6 +10026,7 @@
   "e284d76bb8a2f715": [["used"], " tokens sur ", ["max"]],
   "861d821b6f30ad27": [["used"], " tokens used"],
   "7216845e914058ae": [["remaining"], " left"],
+  "6c78895b0a15bf32": ["Model window ", ["max"]],
   "a52171c7045d0a0c": ["Le cache de prompt expire dans ", ["duration"]],
   "2c164238f1d8ba4c": "Aperçu de la session",
   "52f4f7615b52f17a": "Tours et étapes",
@@ -10086,7 +10087,25 @@
   "a68d5d74846411f7": "Compact context",
   "5933fca88a9e6e44": "Contexte",
   "a3d24bd02aba89e9": "Context window: no usage reported yet",
+  "ed1d4812cbc28cc7": [
+    "Context window: ",
+    ["used"],
+    " of ",
+    ["max"],
+    " (",
+    ["percent"],
+    "%) · Cache ",
+    ["cachePercent"],
+    "%"
+  ],
   "09c914e225d93896": ["Context window: ", ["used"], " of ", ["max"], " (", ["percent"], "%)"],
+  "51b84a8b3294fb0e": [
+    "Context window: ",
+    ["used"],
+    " tokens used · Cache ",
+    ["cachePercent"],
+    "%"
+  ],
   "475d530897e2f4c8": ["Context window: ", ["used"], " tokens used"],
   "4d6e99a8f2d89906": "Ouvrir les paramètres des fournisseurs",
   "4a2910e1cc245da8": "Aucun fournisseur disponible",

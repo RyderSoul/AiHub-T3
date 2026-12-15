@@ -225,6 +225,51 @@ describe("selectComposerContextCapsule", () => {
       promptCacheExpiresAt: null,
     });
   });
+
+  it("uses autoCompactThreshold as the effective cap when a harness compacts well below maxTokens", () => {
+    const result = selectComposerContextCapsule({
+      contextWindow: snapshot({
+        usedTokens: 225_000,
+        maxTokens: 1_048_576,
+        usedPercentage: 21.46,
+        remainingTokens: 823_576,
+        autoCompactThreshold: 512_000,
+      }),
+      liveTokenUsage: null,
+      projection: null,
+      reportsContextWindow: true,
+    });
+
+    expect(result).toMatchObject({
+      kind: "active",
+      usedTokens: 225_000,
+      maxTokens: 512_000,
+      modelMaxTokens: 1_048_576,
+      remainingTokens: 287_000,
+      percentage: 44,
+      tone: null,
+      autoCompactThreshold: 512_000,
+      thresholdPercentage: null,
+    });
+
+    const nearCompact = selectComposerContextCapsule({
+      contextWindow: snapshot({
+        usedTokens: 465_000,
+        maxTokens: 1_048_576,
+        usedPercentage: 44.3,
+        autoCompactThreshold: 512_000,
+      }),
+      liveTokenUsage: null,
+      projection: null,
+      reportsContextWindow: true,
+    });
+    expect(nearCompact).toMatchObject({
+      kind: "active",
+      maxTokens: 512_000,
+      percentage: 91,
+      tone: "error",
+    });
+  });
 });
 
 describe("selectSessionStats", () => {

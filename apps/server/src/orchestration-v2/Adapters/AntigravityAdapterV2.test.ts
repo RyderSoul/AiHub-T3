@@ -5442,10 +5442,12 @@ describe("AntigravityAdapterV2 context window reporting", () => {
         assert.deepInclude(thread1.providerThread.contextUsage, {
           usedTokens: 18_500,
           maxTokens: 1_000_000,
+          autoCompactThreshold: 512_000,
         });
         assert.deepInclude(turn1.providerTurn.tokenUsage, {
           usedTokens: 18_500,
           maxTokens: 1_000_000,
+          autoCompactThreshold: 512_000,
           inputTokens: 18_000,
           cachedInputTokens: 6_000,
           outputTokens: 500,

@@ -126,15 +126,41 @@ export function deriveMobileContextCapsule(
     providerThread,
   );
   if (snapshot === null) return null;
-  const percentage = snapshot.usedPercentage === null ? null : Math.round(snapshot.usedPercentage);
+  const rawMaxTokens = snapshot.maxTokens ?? null;
+  const autoCompactThreshold =
+    snapshot.autoCompactThreshold != null && snapshot.autoCompactThreshold > 0
+      ? snapshot.autoCompactThreshold
+      : null;
+  const usesCompactionCap =
+    rawMaxTokens !== null &&
+    autoCompactThreshold !== null &&
+    autoCompactThreshold < rawMaxTokens &&
+    autoCompactThreshold <= rawMaxTokens * 0.75;
+  const maxTokens = usesCompactionCap ? autoCompactThreshold : rawMaxTokens;
+  const remainingTokens =
+    maxTokens !== null ? Math.max(0, Math.round(maxTokens - snapshot.usedTokens)) : null;
+  const percentage =
+    maxTokens !== null
+      ? Math.round(
+          Math.max(
+            0,
+            Math.min(
+              100,
+              !usesCompactionCap && snapshot.usedPercentage !== null
+                ? snapshot.usedPercentage
+                : (snapshot.usedTokens / maxTokens) * 100,
+            ),
+          ),
+        )
+      : null;
   let completedRounds = 0;
   for (const run of projection.runs) {
     if (COMPLETED_ROUND_STATUSES.has(run.status)) completedRounds += 1;
   }
   return {
     usedTokens: snapshot.usedTokens,
-    maxTokens: snapshot.maxTokens ?? null,
-    remainingTokens: snapshot.remainingTokens,
+    maxTokens,
+    remainingTokens,
     percentage,
     tone: contextTone(percentage),
     inputTokens: snapshot.lastInputTokens ?? snapshot.inputTokens ?? null,

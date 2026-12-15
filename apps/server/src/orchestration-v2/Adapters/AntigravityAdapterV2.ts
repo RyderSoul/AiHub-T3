@@ -134,6 +134,38 @@ export interface AntigravityAdapterV2Options {
  * any metadata window reported by the ACP runtime and falling back to known
  * Antigravity / Gemini model defaults.
  */
+// Antigravity summarizes 1M-window Gemini sessions once occupancy reaches ~512k tokens.
+const ANTIGRAVITY_GEMINI_AUTO_COMPACT_THRESHOLD = 512_000;
+
+export function antigravityAutoCompactThreshold(input: {
+  readonly selection: ModelSelection;
+  readonly session: AcpSessionRuntime.AcpSessionRuntimeStartResult;
+  readonly maxTokens: number | undefined;
+  readonly instanceId?: ProviderInstanceId | undefined;
+}): number | undefined {
+  if (input.maxTokens === undefined || input.maxTokens < 1_000_000) {
+    return undefined;
+  }
+  if (
+    input.instanceId !== undefined &&
+    input.selection.instanceId !== undefined &&
+    input.selection.instanceId !== input.instanceId
+  ) {
+    return undefined;
+  }
+  const rawSelectionModel =
+    input.selection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : input.selection.model.trim();
+  const sessionModelId = resolveAcpSessionModelId(
+    input.session.sessionSetupResult,
+    input.session.initializeResult,
+  );
+  const effectiveModelId = (rawSelectionModel || sessionModelId)?.trim().toLowerCase() ?? "";
+  if (!effectiveModelId.includes("gemini")) {
+    return undefined;
+  }
+  return ANTIGRAVITY_GEMINI_AUTO_COMPACT_THRESHOLD;
+}
+
 export function antigravityModelContextWindow(
   selection: ModelSelection,
   session: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -439,6 +471,13 @@ export function makeAntigravityAcpAdapterFlavor(
     geminiPromptUsage: true,
     getModelContextWindow: (selection, session) =>
       antigravityModelContextWindow(selection, session, options.instanceId),
+    getAutoCompactThreshold: ({ selection, session, maxTokens }) =>
+      antigravityAutoCompactThreshold({
+        selection,
+        session,
+        maxTokens,
+        instanceId: options.instanceId,
+      }),
     ...(profileDirectory === undefined
       ? {}
       : {

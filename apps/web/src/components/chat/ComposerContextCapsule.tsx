@@ -27,6 +27,10 @@ import { useVisibleTurnClock } from "./TurnThroughputStatus";
 
 const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const DUAL_OUTER_RADIUS = 7;
+const DUAL_OUTER_CIRCUMFERENCE = 2 * Math.PI * DUAL_OUTER_RADIUS;
+const DUAL_INNER_RADIUS = 3.8;
+const DUAL_INNER_CIRCUMFERENCE = 2 * Math.PI * DUAL_INNER_RADIUS;
 
 const ACTIVE_RUN_STATUS_LABELS: Readonly<Partial<Record<OrchestrationV2RunStatus, string>>> = {
   preparing: msg("Preparing"),
@@ -55,6 +59,16 @@ function toneBarClass(tone: ComposerContextTone): string {
   return "bg-foreground/80";
 }
 
+function contextRingToneClass(tone: ComposerContextTone): string {
+  if (tone === "error") return "text-error-foreground";
+  if (tone === "warning") return "text-warning-foreground";
+  return "text-muted-foreground";
+}
+
+function visualRingPercentage(percentage: number | null): number {
+  return percentage === null || percentage <= 0 ? 0 : Math.min(100, Math.max(4, percentage));
+}
+
 function ContextProgressRing({
   percentage,
   tone,
@@ -62,21 +76,14 @@ function ContextProgressRing({
   readonly percentage: number | null;
   readonly tone: ComposerContextTone;
 }) {
-  const visualPercentage =
-    percentage === null || percentage <= 0 ? 0 : Math.min(100, Math.max(4, percentage));
+  const visualPercentage = visualRingPercentage(percentage);
   const dashOffset = RING_CIRCUMFERENCE * (1 - visualPercentage / 100);
 
   return (
     <svg
       viewBox="0 0 16 16"
-      className={cn(
-        "size-3.5 shrink-0 -rotate-90",
-        tone === "error"
-          ? "text-error-foreground"
-          : tone === "warning"
-            ? "text-warning-foreground"
-            : "text-muted-foreground",
-      )}
+      className={cn("size-4 shrink-0 -rotate-90", contextRingToneClass(tone))}
+      data-context-ring="single"
       aria-hidden
     >
       <circle
@@ -101,6 +108,79 @@ function ContextProgressRing({
           strokeDashoffset={dashOffset}
         />
       ) : null}
+    </svg>
+  );
+}
+
+function ContextConcentricRing({
+  percentage,
+  tone,
+  cacheHitPercent,
+}: {
+  readonly percentage: number | null;
+  readonly tone: ComposerContextTone;
+  readonly cacheHitPercent: number;
+}) {
+  const outerVisual = visualRingPercentage(percentage);
+  const innerVisual = visualRingPercentage(cacheHitPercent);
+  const outerDashOffset = DUAL_OUTER_CIRCUMFERENCE * (1 - outerVisual / 100);
+  const innerDashOffset = DUAL_INNER_CIRCUMFERENCE * (1 - innerVisual / 100);
+
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      className="size-4 shrink-0 -rotate-90"
+      data-context-ring="dual"
+      aria-hidden
+    >
+      <g className={contextRingToneClass(tone)} data-context-ring-layer="outer">
+        <circle
+          cx="9"
+          cy="9"
+          r={DUAL_OUTER_RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.22}
+          strokeWidth="2"
+        />
+        {outerVisual > 0 ? (
+          <circle
+            cx="9"
+            cy="9"
+            r={DUAL_OUTER_RADIUS}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray={DUAL_OUTER_CIRCUMFERENCE}
+            strokeDashoffset={outerDashOffset}
+          />
+        ) : null}
+      </g>
+      <g className="text-success" data-context-ring-layer="inner">
+        <circle
+          cx="9"
+          cy="9"
+          r={DUAL_INNER_RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.22}
+          strokeWidth="2"
+        />
+        {innerVisual > 0 ? (
+          <circle
+            cx="9"
+            cy="9"
+            r={DUAL_INNER_RADIUS}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray={DUAL_INNER_CIRCUMFERENCE}
+            strokeDashoffset={innerDashOffset}
+          />
+        ) : null}
+      </g>
     </svg>
   );
 }
@@ -234,6 +314,9 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
             {state.autoCompactThreshold !== null ? (
               <p className="text-2xs text-muted-foreground/90">
                 {formatContextWindowCompactionMessage(state.autoCompactThreshold, m, locale)}
+                {state.modelMaxTokens !== undefined
+                  ? ` · ${gt`Model window ${{ max: formatContextWindowTokens(state.modelMaxTokens, formattingLocale) }}`}`
+                  : null}
               </p>
             ) : null}
             {promptCacheRemainingMs > 0 ? (
@@ -366,7 +449,12 @@ export const ComposerContextCapsuleDetails = memo(function ComposerContextCapsul
       {showSessionTokens ? (
         <div className="space-y-2 border-t border-border/60 pt-2.5" data-composer-session-tokens>
           <div className="flex items-center justify-between gap-2">
-            <span className="font-medium text-foreground/85">{gt`Session tokens & cache`}</span>
+            <span className="inline-flex items-center gap-1.5 font-medium text-foreground/85">
+              {session.cacheHitPercent !== null && session.cacheHitPercent > 0 ? (
+                <span className="size-1.5 shrink-0 rounded-full bg-success" aria-hidden />
+              ) : null}
+              <span>{gt`Session tokens & cache`}</span>
+            </span>
             {session.cacheHitPercent !== null ? (
               <Badge size="sm" variant={session.cacheHitPercent >= 50 ? "success" : "secondary"}>
                 <span className="tabular-nums">
@@ -571,12 +659,23 @@ export function ComposerContextCapsule({
         ? `${formatContextWindowTokens(state.usedTokens, formattingLocale)} / ${formatContextWindowTokens(state.maxTokens, formattingLocale)} · ${state.percentage}%`
         : formatContextWindowTokens(state.usedTokens, formattingLocale);
 
+  const cacheHitPercent =
+    state.kind === "active" &&
+    state.triggerCacheHitPercent !== null &&
+    state.triggerCacheHitPercent > 0
+      ? state.triggerCacheHitPercent
+      : null;
+
   const ariaLabel =
     state.kind === "idle"
       ? gt`Context window: no usage reported yet`
       : state.maxTokens !== null && state.percentage !== null
-        ? gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} of ${{ max: formatContextWindowTokens(state.maxTokens, formattingLocale) }} (${{ percent: state.percentage }}%)`
-        : gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} tokens used`;
+        ? cacheHitPercent !== null
+          ? gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} of ${{ max: formatContextWindowTokens(state.maxTokens, formattingLocale) }} (${{ percent: state.percentage }}%) · Cache ${{ cachePercent: cacheHitPercent }}%`
+          : gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} of ${{ max: formatContextWindowTokens(state.maxTokens, formattingLocale) }} (${{ percent: state.percentage }}%)`
+        : cacheHitPercent !== null
+          ? gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} tokens used · Cache ${{ cachePercent: cacheHitPercent }}%`
+          : gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} tokens used`;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -587,15 +686,24 @@ export function ComposerContextCapsule({
             size="micro"
             variant="ghost-muted"
             aria-label={ariaLabel}
+            title={ariaLabel}
             data-composer-context-capsule
             data-context-tone={state.kind === "active" ? (state.tone ?? "neutral") : "idle"}
           />
         }
       >
-        <ContextProgressRing
-          percentage={state.kind === "active" ? state.rawPercentage : null}
-          tone={state.kind === "active" ? state.tone : null}
-        />
+        {state.kind === "active" && cacheHitPercent !== null ? (
+          <ContextConcentricRing
+            percentage={state.rawPercentage}
+            tone={state.tone}
+            cacheHitPercent={cacheHitPercent}
+          />
+        ) : (
+          <ContextProgressRing
+            percentage={state.kind === "active" ? state.rawPercentage : null}
+            tone={state.kind === "active" ? state.tone : null}
+          />
+        )}
         <span
           className={cn(
             "tabular-nums",
@@ -605,14 +713,6 @@ export function ComposerContextCapsule({
         >
           {summaryLabel}
         </span>
-        {state.kind === "active" &&
-        state.triggerCacheHitPercent !== null &&
-        state.triggerCacheHitPercent > 0 ? (
-          <span className="hidden text-muted-foreground/85 tabular-nums sm:inline">
-            {"· "}
-            {gt`Cache ${{ percent: state.triggerCacheHitPercent }}%`}
-          </span>
-        ) : null}
       </PopoverTrigger>
       <PopoverPopup side={popoverSide} align={popoverAlign} sideOffset={8} width="lg">
         <ComposerContextCapsuleDetails

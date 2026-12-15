@@ -9361,6 +9361,7 @@
   "e284d76bb8a2f715": ["토큰 ", ["max"], "개 중 ", ["used"], "개"],
   "861d821b6f30ad27": [["used"], " tokens used"],
   "7216845e914058ae": [["remaining"], " left"],
+  "6c78895b0a15bf32": ["Model window ", ["max"]],
   "a52171c7045d0a0c": ["프롬프트 캐시 만료까지 ", ["duration"]],
   "2c164238f1d8ba4c": "세션 개요",
   "52f4f7615b52f17a": "라운드 및 단계",
@@ -9418,7 +9419,25 @@
   "a68d5d74846411f7": "Compact context",
   "5933fca88a9e6e44": "컨텍스트",
   "a3d24bd02aba89e9": "Context window: no usage reported yet",
+  "ed1d4812cbc28cc7": [
+    "Context window: ",
+    ["used"],
+    " of ",
+    ["max"],
+    " (",
+    ["percent"],
+    "%) · Cache ",
+    ["cachePercent"],
+    "%"
+  ],
   "09c914e225d93896": ["Context window: ", ["used"], " of ", ["max"], " (", ["percent"], "%)"],
+  "51b84a8b3294fb0e": [
+    "Context window: ",
+    ["used"],
+    " tokens used · Cache ",
+    ["cachePercent"],
+    "%"
+  ],
   "475d530897e2f4c8": ["Context window: ", ["used"], " tokens used"],
   "4d6e99a8f2d89906": "제공자 설정 열기",
   "4a2910e1cc245da8": "사용 가능한 제공자 없음",

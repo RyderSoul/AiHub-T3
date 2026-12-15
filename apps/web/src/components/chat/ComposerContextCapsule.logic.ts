@@ -69,6 +69,7 @@ export type ComposerContextCapsuleState =
       readonly kind: "active";
       readonly usedTokens: number;
       readonly maxTokens: number | null;
+      readonly modelMaxTokens?: number | undefined;
       readonly remainingTokens: number | null;
       readonly percentage: number | null;
       readonly rawPercentage: number | null;
@@ -477,21 +478,38 @@ export function selectComposerContextCapsule(
   }
 
   const usedTokens = Math.max(0, contextWindow.usedTokens);
-  const maxTokens =
+  const rawMaxTokens =
     contextWindow.maxTokens != null && contextWindow.maxTokens > 0 ? contextWindow.maxTokens : null;
-  const remainingTokens =
-    maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null;
-  const rawPercentage =
-    maxTokens !== null
-      ? Math.max(0, Math.min(100, contextWindow.usedPercentage ?? (usedTokens / maxTokens) * 100))
-      : null;
-  const percentage = rawPercentage !== null ? Math.round(rawPercentage) : null;
   const autoCompactThreshold =
     contextWindow.autoCompactThreshold != null && contextWindow.autoCompactThreshold > 0
       ? contextWindow.autoCompactThreshold
       : null;
+  const usesCompactionCap =
+    rawMaxTokens !== null &&
+    autoCompactThreshold !== null &&
+    autoCompactThreshold < rawMaxTokens &&
+    autoCompactThreshold <= rawMaxTokens * 0.75;
+  const maxTokens = usesCompactionCap ? autoCompactThreshold : rawMaxTokens;
+  const remainingTokens =
+    maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null;
+  const rawPercentage =
+    maxTokens !== null
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            !usesCompactionCap && contextWindow.usedPercentage != null
+              ? contextWindow.usedPercentage
+              : (usedTokens / maxTokens) * 100,
+          ),
+        )
+      : null;
+  const percentage = rawPercentage !== null ? Math.round(rawPercentage) : null;
   const thresholdPercentage =
-    maxTokens !== null && autoCompactThreshold !== null && autoCompactThreshold < maxTokens
+    !usesCompactionCap &&
+    maxTokens !== null &&
+    autoCompactThreshold !== null &&
+    autoCompactThreshold < maxTokens
       ? (autoCompactThreshold / maxTokens) * 100
       : null;
   const breakdown = selectLatestTurnTokenBreakdown({
@@ -505,6 +523,7 @@ export function selectComposerContextCapsule(
     kind: "active",
     usedTokens,
     maxTokens,
+    ...(usesCompactionCap ? { modelMaxTokens: rawMaxTokens } : {}),
     remainingTokens,
     percentage,
     rawPercentage,

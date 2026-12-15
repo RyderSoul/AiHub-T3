@@ -628,6 +628,11 @@ export interface AcpAdapterV2Flavor {
     selection: ModelSelection,
     session: AcpSessionRuntime.AcpSessionRuntimeStartResult,
   ) => number | undefined;
+  readonly getAutoCompactThreshold?: (input: {
+    readonly selection: ModelSelection;
+    readonly session: AcpSessionRuntime.AcpSessionRuntimeStartResult;
+    readonly maxTokens: number | undefined;
+  }) => number | undefined;
   readonly applyModelSelection?: (input: {
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
     readonly startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult;
@@ -3675,21 +3680,47 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             resolveAcpSessionModelId(setup.sessionSetupResult, setup.initializeResult);
           return extractAcpModelContextWindow(rawModelId, setup);
         });
+        const resolveAutoCompactThreshold = Effect.fnUntraced(function* (
+          sessionId: string,
+          maxTokens: number | undefined,
+        ) {
+          if (flavor.getAutoCompactThreshold === undefined) return undefined;
+          if (sessionId !== (yield* Ref.get(activeSessionId))) return undefined;
+          const selection = yield* Ref.get(activeSelection);
+          const setup = yield* Ref.get(activeSessionSetup);
+          if (selection === null || setup === null) return undefined;
+          return flavor.getAutoCompactThreshold({ selection, session: setup, maxTokens });
+        });
         const withModelContextWindow = Effect.fnUntraced(function* (
           sessionId: string,
           usage: ThreadTokenUsageSnapshot,
           windowOptions?: { readonly preserveExplicitMaxTokens?: boolean },
         ) {
-          if (
+          const explicitMaxTokens =
             windowOptions?.preserveExplicitMaxTokens === true &&
             usage.maxTokens !== undefined &&
             usage.maxTokens !== null &&
             usage.maxTokens > 0
-          ) {
-            return usage;
-          }
-          const maxTokens = yield* resolveModelContextWindow(sessionId);
-          return maxTokens === undefined ? usage : { ...usage, maxTokens };
+              ? usage.maxTokens
+              : undefined;
+          const resolvedMaxTokens =
+            explicitMaxTokens ?? (yield* resolveModelContextWindow(sessionId)) ?? usage.maxTokens;
+          const autoCompactThreshold =
+            usage.autoCompactThreshold !== undefined && usage.autoCompactThreshold > 0
+              ? usage.autoCompactThreshold
+              : yield* resolveAutoCompactThreshold(
+                  sessionId,
+                  resolvedMaxTokens !== null ? resolvedMaxTokens : undefined,
+                );
+          return {
+            ...usage,
+            ...(resolvedMaxTokens !== undefined && resolvedMaxTokens !== null
+              ? { maxTokens: resolvedMaxTokens }
+              : {}),
+            ...(autoCompactThreshold !== undefined && autoCompactThreshold > 0
+              ? { autoCompactThreshold }
+              : {}),
+          };
         });
         const publishProviderThreadState = Effect.fnUntraced(function* (
           sessionId: string,

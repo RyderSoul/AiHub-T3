@@ -91,8 +91,27 @@ describe("ComposerContextCapsule", () => {
       />,
     );
     expect(neutralHtml).toContain('data-context-tone="neutral"');
+    expect(neutralHtml).toContain('data-context-ring="dual"');
+    expect(neutralHtml).toContain('data-context-ring-layer="inner"');
+    expect(neutralHtml).toContain("text-success");
     expect(neutralHtml).toContain("19k / 1m · 2%");
     expect(neutralHtml).toContain("Cache 33%");
+
+    const compactionCappedHtml = renderWithGT(
+      <ComposerContextCapsule
+        contextWindow={snapshot({
+          usedTokens: 225_000,
+          maxTokens: 1_048_576,
+          usedPercentage: 21.46,
+          autoCompactThreshold: 512_000,
+        })}
+        liveTokenUsage={null}
+        projection={null}
+        reportsContextWindow
+      />,
+    );
+    expect(compactionCappedHtml).toContain('data-context-ring="dual"');
+    expect(compactionCappedHtml).toContain("225k / 512k · 44%");
 
     const warningHtml = renderWithGT(
       <ComposerContextCapsule
