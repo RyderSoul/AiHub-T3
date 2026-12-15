@@ -11121,6 +11121,17 @@
   "0424f7ef1bbd30f8": "Лимиты",
   "4dd4656ecbf1e048": "Настроить",
   "ff72b125d855b59a": ["Квота ", ["percent"], "%"],
+  "6b0273912a1c7736": [
+    "Usage limits: ",
+    ["outerLabel"],
+    " ",
+    ["outerPercent"],
+    "% left, ",
+    ["innerLabel"],
+    " ",
+    ["innerPercent"],
+    "% left"
+  ],
   "e1c938f3b4d18f43": ["Лимиты использования: ", ["label"], ", осталось ", ["percent"], "%"],
   "348af08b0abfeedd": "Добавьте проект",
   "4c363d865e9f082e": "Выберите проект",

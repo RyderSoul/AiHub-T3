@@ -9608,6 +9608,17 @@
   "0424f7ef1bbd30f8": "한도",
   "4dd4656ecbf1e048": "설정",
   "ff72b125d855b59a": ["할당량 ", ["percent"], "%"],
+  "6b0273912a1c7736": [
+    "Usage limits: ",
+    ["outerLabel"],
+    " ",
+    ["outerPercent"],
+    "% left, ",
+    ["innerLabel"],
+    " ",
+    ["innerPercent"],
+    "% left"
+  ],
   "e1c938f3b4d18f43": ["사용량 한도: ", ["label"], " ", ["percent"], "% 남음"],
   "348af08b0abfeedd": "프로젝트 추가",
   "4c363d865e9f082e": "프로젝트 선택",

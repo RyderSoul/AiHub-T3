@@ -369,4 +369,47 @@ describe("ComposerUsageLimitsCapsule", () => {
     expect(html).toContain("Limits");
     expect(html).toContain("Set up");
   });
+
+  it("renders concentric dual rings distinguishing 5h (outer) and 1w (inner) with per-ring tones", () => {
+    const html = renderWithGT(
+      <ComposerUsageLimitsCapsule
+        providerInstanceId={claudeInstanceId}
+        model={null}
+        providers={[
+          makeProvider(
+            makeLimits([
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 84,
+                windowDurationMins: 300,
+                resetsAt: resetSameDay,
+              },
+              {
+                id: "seven_day",
+                kind: "weekly",
+                label: "Weekly",
+                usedPercent: 27,
+                windowDurationMins: 10_080,
+                resetsAt: resetLaterDay,
+              },
+            ]),
+          ),
+        ]}
+        sources={[]}
+        now={now}
+        timestampFormat="24-hour"
+      />,
+    );
+
+    expect(html).toContain('data-quota-ring="dual"');
+    expect(html).toContain('data-quota-ring-layer="outer"');
+    expect(html).toContain('data-quota-ring-layer="inner"');
+    expect(html).toContain("text-warning-foreground");
+    expect(html).toContain("text-violet-600 dark:text-violet-400");
+    expect(html).toContain("16%");
+    expect(html).toContain("73%");
+    expect(html).toContain("Usage limits: Session 16% left, Weekly 73% left");
+  });
 });

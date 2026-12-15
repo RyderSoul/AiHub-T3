@@ -10172,6 +10172,17 @@
   "0424f7ef1bbd30f8": "Gränser",
   "4dd4656ecbf1e048": "Konfigurera",
   "ff72b125d855b59a": ["Kvot ", ["percent"], " %"],
+  "6b0273912a1c7736": [
+    "Usage limits: ",
+    ["outerLabel"],
+    " ",
+    ["outerPercent"],
+    "% left, ",
+    ["innerLabel"],
+    " ",
+    ["innerPercent"],
+    "% left"
+  ],
   "e1c938f3b4d18f43": ["Användningsgränser: ", ["label"], " ", ["percent"], " % kvar"],
   "348af08b0abfeedd": "Lägg till ett projekt",
   "4c363d865e9f082e": "Välj ett projekt",

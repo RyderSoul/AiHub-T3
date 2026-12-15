@@ -9388,6 +9388,17 @@
   "0424f7ef1bbd30f8": "限制",
   "4dd4656ecbf1e048": "设置",
   "ff72b125d855b59a": ["额度 ", ["percent"], "%"],
+  "6b0273912a1c7736": [
+    "用量限制：",
+    ["outerLabel"],
+    " 剩余 ",
+    ["outerPercent"],
+    "%，",
+    ["innerLabel"],
+    " 剩余 ",
+    ["innerPercent"],
+    "%"
+  ],
   "e1c938f3b4d18f43": ["用量限制：", ["label"], " 剩余 ", ["percent"], "%"],
   "348af08b0abfeedd": "添加项目",
   "4c363d865e9f082e": "选择项目",

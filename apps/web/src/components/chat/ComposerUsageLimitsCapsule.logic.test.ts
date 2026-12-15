@@ -195,6 +195,8 @@ describe("selectComposerUsageLimitsCapsule", () => {
     expect(geminiState).not.toBeNull();
     expect(geminiState!.primary.id).toBe("gemini_weekly");
     expect(geminiState!.primary.remainingPercent).toBe(40);
+    expect(geminiState!.dualRing?.outer.id).toBe("gemini_5h");
+    expect(geminiState!.dualRing?.inner.id).toBe("gemini_weekly");
     expect(geminiState!.tone).toBeNull();
     expect(geminiState!.items.map((item) => item.id)).toEqual([
       "gemini_5h",
@@ -770,5 +772,62 @@ describe("selectComposerUsageLimitsCapsule", () => {
         now,
       }),
     ).toBeNull();
+  });
+
+  it("pairs session (outer) and weekly (inner) into dualRing only when both slots exist", () => {
+    const dualState = selectComposerUsageLimitsCapsule({
+      providerInstanceId: claudeInstanceId,
+      model: null,
+      providers: [
+        makeProvider({
+          usageLimits: makeLimits([
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent: 15,
+              windowDurationMins: 300,
+              resetsAt: futureResetShort,
+            },
+            {
+              id: "seven_day",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 27,
+              windowDurationMins: 10_080,
+              resetsAt: futureResetLong,
+            },
+          ]),
+        }),
+      ],
+      sources: [],
+      now,
+    });
+    expect(dualState?.dualRing?.outer.id).toBe("five_hour");
+    expect(dualState?.dualRing?.outer.remainingPercent).toBe(85);
+    expect(dualState?.dualRing?.inner.id).toBe("seven_day");
+    expect(dualState?.dualRing?.inner.remainingPercent).toBe(73);
+
+    const singleState = selectComposerUsageLimitsCapsule({
+      providerInstanceId: claudeInstanceId,
+      model: null,
+      providers: [
+        makeProvider({
+          usageLimits: makeLimits([
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent: 15,
+              windowDurationMins: 300,
+              resetsAt: futureResetShort,
+            },
+          ]),
+        }),
+      ],
+      sources: [],
+      now,
+    });
+    expect(singleState?.dualRing).toBeUndefined();
   });
 });

@@ -9711,6 +9711,17 @@
   "0424f7ef1bbd30f8": "上限",
   "4dd4656ecbf1e048": "設定する",
   "ff72b125d855b59a": ["クォータ ", ["percent"], "%"],
+  "6b0273912a1c7736": [
+    "Usage limits: ",
+    ["outerLabel"],
+    " ",
+    ["outerPercent"],
+    "% left, ",
+    ["innerLabel"],
+    " ",
+    ["innerPercent"],
+    "% left"
+  ],
   "e1c938f3b4d18f43": ["使用量の上限: ", ["label"], " 残り ", ["percent"], "%"],
   "348af08b0abfeedd": "プロジェクトを追加",
   "4c363d865e9f082e": "プロジェクトを選択",

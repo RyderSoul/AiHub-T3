@@ -10290,6 +10290,17 @@
   "0424f7ef1bbd30f8": "Limites",
   "4dd4656ecbf1e048": "Configurer",
   "ff72b125d855b59a": ["Quota ", ["percent"], " %"],
+  "6b0273912a1c7736": [
+    "Usage limits: ",
+    ["outerLabel"],
+    " ",
+    ["outerPercent"],
+    "% left, ",
+    ["innerLabel"],
+    " ",
+    ["innerPercent"],
+    "% left"
+  ],
   "e1c938f3b4d18f43": ["Limites d’utilisation : ", ["label"], " ", ["percent"], " % restant"],
   "348af08b0abfeedd": "Ajouter un projet",
   "4c363d865e9f082e": "Choisir un projet",

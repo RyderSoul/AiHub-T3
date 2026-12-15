@@ -20,7 +20,9 @@ import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import {
   type ComposerUsageLimitsAccessPrompt,
   type ComposerUsageLimitItem,
+  type ComposerUsageLimitWindowSlot,
   type ComposerUsageLimitsCapsuleState,
+  type ComposerUsageLimitsDualRing,
   type ComposerUsageLimitsTone,
   selectComposerUsageLimitsAccessPrompt,
   selectComposerUsageLimitsCapsule,
@@ -28,6 +30,10 @@ import {
 
 const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+const DUAL_OUTER_RADIUS = 7;
+const DUAL_OUTER_CIRCUMFERENCE = 2 * Math.PI * DUAL_OUTER_RADIUS;
+const DUAL_INNER_RADIUS = 3.8;
+const DUAL_INNER_CIRCUMFERENCE = 2 * Math.PI * DUAL_INNER_RADIUS;
 
 export interface ComposerUsageLimitsCapsuleProps {
   readonly environmentId?: EnvironmentId | null | undefined;
@@ -44,9 +50,11 @@ export interface ComposerUsageLimitsCapsuleProps {
   readonly popoverAlign?: "start" | "center" | "end" | undefined;
 }
 
-function toneBarClass(tone: ComposerUsageLimitsTone): string {
+function toneBarClass(tone: ComposerUsageLimitsTone, slot?: ComposerUsageLimitWindowSlot): string {
   if (tone === "error") return "bg-error";
   if (tone === "warning") return "bg-warning";
+  if (slot === "session") return "bg-sky-600 dark:bg-sky-400";
+  if (slot === "weekly") return "bg-violet-600 dark:bg-violet-400";
   return "bg-foreground/80";
 }
 
@@ -56,6 +64,18 @@ function toneTextClass(tone: ComposerUsageLimitsTone): string | undefined {
   return undefined;
 }
 
+function slotRingClass(slot: ComposerUsageLimitWindowSlot, tone: ComposerUsageLimitsTone): string {
+  if (tone === "error") return "text-error-foreground";
+  if (tone === "warning") return "text-warning-foreground";
+  return slot === "session"
+    ? "text-sky-600 dark:text-sky-400"
+    : "text-violet-600 dark:text-violet-400";
+}
+
+function visualRingPercent(remainingPercent: number): number {
+  return remainingPercent <= 0 ? 0 : Math.min(100, Math.max(4, remainingPercent));
+}
+
 function QuotaProgressRing({
   remainingPercent,
   tone,
@@ -63,13 +83,14 @@ function QuotaProgressRing({
   readonly remainingPercent: number;
   readonly tone: ComposerUsageLimitsTone;
 }) {
-  const visualPercentage = remainingPercent <= 0 ? 0 : Math.min(100, Math.max(4, remainingPercent));
+  const visualPercentage = visualRingPercent(remainingPercent);
   const dashOffset = RING_CIRCUMFERENCE * (1 - visualPercentage / 100);
 
   return (
     <svg
       viewBox="0 0 16 16"
       className={cn("size-3.5 shrink-0 -rotate-90", toneTextClass(tone) ?? "text-muted-foreground")}
+      data-quota-ring="single"
       aria-hidden
     >
       <circle
@@ -98,25 +119,103 @@ function QuotaProgressRing({
   );
 }
 
+function QuotaConcentricRing({ outer, inner }: ComposerUsageLimitsDualRing) {
+  const outerVisual = visualRingPercent(outer.remainingPercent);
+  const innerVisual = visualRingPercent(inner.remainingPercent);
+  const outerDashOffset = DUAL_OUTER_CIRCUMFERENCE * (1 - outerVisual / 100);
+  const innerDashOffset = DUAL_INNER_CIRCUMFERENCE * (1 - innerVisual / 100);
+
+  return (
+    <svg
+      viewBox="0 0 18 18"
+      className="size-4 shrink-0 -rotate-90"
+      data-quota-ring="dual"
+      aria-hidden
+    >
+      <g className={slotRingClass("session", outer.tone)} data-quota-ring-layer="outer">
+        <circle
+          cx="9"
+          cy="9"
+          r={DUAL_OUTER_RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.22}
+          strokeWidth="2"
+        />
+        {outerVisual > 0 ? (
+          <circle
+            cx="9"
+            cy="9"
+            r={DUAL_OUTER_RADIUS}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray={DUAL_OUTER_CIRCUMFERENCE}
+            strokeDashoffset={outerDashOffset}
+          />
+        ) : null}
+      </g>
+      <g className={slotRingClass("weekly", inner.tone)} data-quota-ring-layer="inner">
+        <circle
+          cx="9"
+          cy="9"
+          r={DUAL_INNER_RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity={0.22}
+          strokeWidth="2"
+        />
+        {innerVisual > 0 ? (
+          <circle
+            cx="9"
+            cy="9"
+            r={DUAL_INNER_RADIUS}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray={DUAL_INNER_CIRCUMFERENCE}
+            strokeDashoffset={innerDashOffset}
+          />
+        ) : null}
+      </g>
+    </svg>
+  );
+}
+
 function UsageLimitItemRow({
   item,
   now,
   timestampFormat,
+  showSlotIndicator,
 }: {
   readonly item: ComposerUsageLimitItem;
   readonly now: number;
   readonly timestampFormat: TimestampFormat;
+  readonly showSlotIndicator: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
   const resetsAtMs = item.resetsAt !== null ? Date.parse(item.resetsAt) : Number.NaN;
   const hasFutureReset = item.resetsAt !== null && Number.isFinite(resetsAtMs) && resetsAtMs > now;
   const fillWidth = item.remainingPercent > 0 ? `max(${item.remainingPercent}%, 4px)` : "0%";
+  const indicatorSlot = showSlotIndicator ? item.slot : undefined;
 
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {indicatorSlot !== undefined ? (
+            <span
+              className={cn(
+                "size-1.5 shrink-0 rounded-full",
+                toneBarClass(item.tone, indicatorSlot),
+              )}
+              data-quota-slot-dot={indicatorSlot}
+              aria-hidden
+            />
+          ) : null}
           <span className="truncate font-medium text-foreground/85">{item.label}</span>
           {item.accountLabel ? (
             <span className="truncate text-2xs text-muted-foreground">{item.accountLabel}</span>
@@ -135,7 +234,10 @@ function UsageLimitItemRow({
       <div className="relative h-1.5 w-full rounded-full bg-muted-foreground/20">
         {item.remainingPercent > 0 ? (
           <div
-            className={cn("h-full rounded-full transition-[width]", toneBarClass(item.tone))}
+            className={cn(
+              "h-full rounded-full transition-[width]",
+              toneBarClass(item.tone, indicatorSlot),
+            )}
             style={{ width: fillWidth }}
           />
         ) : null}
@@ -195,6 +297,7 @@ export const ComposerUsageLimitsCapsuleDetails = memo(function ComposerUsageLimi
             item={item}
             now={now}
             timestampFormat={timestampFormat}
+            showSlotIndicator={state.dualRing !== undefined}
           />
         ))}
       </div>
@@ -410,8 +513,11 @@ export function ComposerUsageLimitsCapsule({
     );
   }
 
+  const dualRing = state.dualRing;
   const summaryLabel = gt`Quota ${{ percent: state.primary.remainingPercent }}%`;
-  const ariaLabel = gt`Usage limits: ${{ label: state.primary.label }} ${{ percent: state.primary.remainingPercent }}% left`;
+  const ariaLabel = dualRing
+    ? gt`Usage limits: ${{ outerLabel: dualRing.outer.label }} ${{ outerPercent: dualRing.outer.remainingPercent }}% left, ${{ innerLabel: dualRing.inner.label }} ${{ innerPercent: dualRing.inner.remainingPercent }}% left`
+    : gt`Usage limits: ${{ label: state.primary.label }} ${{ percent: state.primary.remainingPercent }}% left`;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -422,13 +528,36 @@ export function ComposerUsageLimitsCapsule({
             size="micro"
             variant="ghost-muted"
             aria-label={ariaLabel}
+            title={ariaLabel}
             data-composer-usage-limits-capsule
             data-usage-limits-tone={state.tone ?? "neutral"}
           />
         }
       >
-        <QuotaProgressRing remainingPercent={state.primary.remainingPercent} tone={state.tone} />
-        <span className={cn("tabular-nums", toneTextClass(state.tone))}>{summaryLabel}</span>
+        {dualRing !== undefined ? (
+          <>
+            <QuotaConcentricRing outer={dualRing.outer} inner={dualRing.inner} />
+            <span className="inline-flex items-center gap-0.5 tabular-nums">
+              <span className={toneTextClass(dualRing.outer.tone)}>
+                {dualRing.outer.remainingPercent}%
+              </span>
+              <span className="text-muted-foreground/45" aria-hidden>
+                /
+              </span>
+              <span className={toneTextClass(dualRing.inner.tone)}>
+                {dualRing.inner.remainingPercent}%
+              </span>
+            </span>
+          </>
+        ) : (
+          <>
+            <QuotaProgressRing
+              remainingPercent={state.primary.remainingPercent}
+              tone={state.tone}
+            />
+            <span className={cn("tabular-nums", toneTextClass(state.tone))}>{summaryLabel}</span>
+          </>
+        )}
       </PopoverTrigger>
       <PopoverPopup side={popoverSide} align={popoverAlign} sideOffset={8} className="w-80">
         <ComposerUsageLimitsCapsuleDetails

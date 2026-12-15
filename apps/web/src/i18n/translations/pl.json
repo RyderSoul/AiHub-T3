@@ -11195,6 +11195,17 @@
   "0424f7ef1bbd30f8": "Limity",
   "4dd4656ecbf1e048": "Skonfiguruj",
   "ff72b125d855b59a": ["Quota ", ["percent"], "%"],
+  "6b0273912a1c7736": [
+    "Usage limits: ",
+    ["outerLabel"],
+    " ",
+    ["outerPercent"],
+    "% left, ",
+    ["innerLabel"],
+    " ",
+    ["innerPercent"],
+    "% left"
+  ],
   "e1c938f3b4d18f43": ["Usage limits: ", ["label"], " ", ["percent"], "% left"],
   "348af08b0abfeedd": "Dodaj projekt",
   "4c363d865e9f082e": "Wybierz projekt",

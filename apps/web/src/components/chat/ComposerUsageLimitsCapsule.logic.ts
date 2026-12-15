@@ -23,9 +23,12 @@ import {
 } from "./ThreadDetailsUsage.logic";
 
 export type ComposerUsageLimitsTone = "error" | "warning" | null;
+export type ComposerUsageLimitWindowSlot = "session" | "weekly";
 
 export interface ComposerUsageLimitItem {
   readonly id: string;
+  readonly kind?: ServerProviderUsageWindow["kind"] | undefined;
+  readonly slot?: ComposerUsageLimitWindowSlot | undefined;
   readonly label: string;
   readonly remainingPercent: number;
   readonly tone: ComposerUsageLimitsTone;
@@ -41,8 +44,14 @@ export interface ComposerUsageLimitItem {
   readonly providerIds?: readonly string[] | undefined;
 }
 
+export interface ComposerUsageLimitsDualRing {
+  readonly outer: ComposerUsageLimitItem;
+  readonly inner: ComposerUsageLimitItem;
+}
+
 export interface ComposerUsageLimitsCapsuleState {
   readonly primary: ComposerUsageLimitItem;
+  readonly dualRing?: ComposerUsageLimitsDualRing | undefined;
   readonly items: readonly ComposerUsageLimitItem[];
   readonly tone: ComposerUsageLimitsTone;
   readonly checkedAt: string | null;
@@ -68,6 +77,29 @@ export function usageLimitsCapsuleTone(remaining: number): ComposerUsageLimitsTo
   return null;
 }
 
+const SESSION_WINDOW_ID_PATTERN = /(?:^|[-_])(5h|five_hour|session|primary)(?:$|[-_])/i;
+const WEEKLY_WINDOW_ID_PATTERN = /(?:^|[-_])(7d|1w|seven_day|weekly|secondary)(?:$|[-_])/i;
+const SESSION_MAX_DURATION_MINS = 1_440;
+const WEEKLY_MAX_DURATION_MINS = 15_000;
+
+export function resolveUsageLimitWindowSlot(input: {
+  readonly id: string;
+  readonly kind?: ServerProviderUsageWindow["kind"] | undefined;
+  readonly windowDurationMins?: number | undefined;
+}): ComposerUsageLimitWindowSlot | undefined {
+  if (input.kind === "session") return "session";
+  if (input.kind === "weekly") return "weekly";
+  if (input.kind === "monthly") return undefined;
+  if (input.windowDurationMins !== undefined && input.windowDurationMins > 0) {
+    if (input.windowDurationMins <= SESSION_MAX_DURATION_MINS) return "session";
+    if (input.windowDurationMins <= WEEKLY_MAX_DURATION_MINS) return "weekly";
+    return undefined;
+  }
+  if (SESSION_WINDOW_ID_PATTERN.test(input.id)) return "session";
+  if (WEEKLY_WINDOW_ID_PATTERN.test(input.id)) return "weekly";
+  return undefined;
+}
+
 function windowToItem(
   window: ServerProviderUsageWindow,
   now: number,
@@ -77,8 +109,16 @@ function windowToItem(
   },
 ): ComposerUsageLimitItem {
   const remaining = remainingPercent(window);
+  const id = overrides?.id ?? window.id;
+  const slot = resolveUsageLimitWindowSlot({
+    id,
+    kind: window.kind,
+    windowDurationMins: window.windowDurationMins,
+  });
   return {
-    id: overrides?.id ?? window.id,
+    id,
+    kind: window.kind,
+    ...(slot !== undefined ? { slot } : {}),
     label: window.label,
     remainingPercent: remaining,
     tone: usageLimitsCapsuleTone(remaining),
@@ -100,8 +140,15 @@ function poolWindowToItem(window: LimitPoolWindow, now: number): ComposerUsageLi
   const firstWindow = window.members[0]?.window;
   const next = nextPoolReset(window, now);
   const from = poolSources(window);
+  const slot = resolveUsageLimitWindowSlot({
+    id: window.id,
+    kind: window.kind,
+    windowDurationMins: firstWindow?.windowDurationMins,
+  });
   return {
     id: window.id,
+    kind: window.kind,
+    ...(slot !== undefined ? { slot } : {}),
     label: window.label,
     remainingPercent: window.remainingPercent,
     tone: usageLimitsCapsuleTone(window.remainingPercent),
@@ -199,6 +246,19 @@ function pickPrimaryItem(
   return best;
 }
 
+function selectDualRing(
+  relevant: readonly ComposerUsageLimitItem[],
+  now: number,
+): ComposerUsageLimitsDualRing | undefined {
+  const sessionItems = relevant.filter((item) => item.slot === "session");
+  if (sessionItems.length === 0) return undefined;
+  const outer = pickPrimaryItem(sessionItems, now);
+  const weeklyItems = relevant.filter((item) => item.id !== outer.id && item.slot === "weekly");
+  if (weeklyItems.length === 0) return undefined;
+  const inner = pickPrimaryItem(weeklyItems, now);
+  return { outer, inner };
+}
+
 export function selectComposerUsageLimitsCapsule(
   input: ComposerUsageLimitsCapsuleInput,
 ): ComposerUsageLimitsCapsuleState | null {
@@ -227,8 +287,10 @@ export function selectComposerUsageLimitsCapsule(
 
   const relevant = filterRelevantItems(items, provider?.driver ?? null, model);
   const primary = pickPrimaryItem(relevant, now);
+  const dualRing = selectDualRing(relevant, now);
   return {
     primary,
+    ...(dualRing !== undefined ? { dualRing } : {}),
     items,
     tone: usageLimitsCapsuleTone(primary.remainingPercent),
     checkedAt:

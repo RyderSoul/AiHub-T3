@@ -10256,6 +10256,17 @@
   "0424f7ef1bbd30f8": "Limites",
   "4dd4656ecbf1e048": "Configurar",
   "ff72b125d855b59a": ["Cota ", ["percent"], "%"],
+  "6b0273912a1c7736": [
+    "Usage limits: ",
+    ["outerLabel"],
+    " ",
+    ["outerPercent"],
+    "% left, ",
+    ["innerLabel"],
+    " ",
+    ["innerPercent"],
+    "% left"
+  ],
   "e1c938f3b4d18f43": ["Limites de uso: ", ["label"], " ", ["percent"], "% restante"],
   "348af08b0abfeedd": "Adicione um projeto",
   "4c363d865e9f082e": "Escolha um projeto",
