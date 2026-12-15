@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+/* oxlint-disable effecttsgo/node-builtin-import -- HMAC-SHA256 webhook signing uses node:crypto. */
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -101,6 +101,8 @@ function signWebhookBody(secret: string, rawBody: string | Uint8Array): string {
   return `sha256=${mac.digest("hex")}`;
 }
 
+const NOTIFICATION_DEEP_LINK_SCHEME = "aihub-t3";
+
 function buildNotificationDeepLink(environmentId?: string, threadId?: string): string {
   if (
     environmentId !== undefined &&
@@ -110,9 +112,10 @@ function buildNotificationDeepLink(environmentId?: string, threadId?: string): s
   ) {
     return promptLinkDeepLink(
       `/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`,
+      NOTIFICATION_DEEP_LINK_SCHEME,
     );
   }
-  return "t3code://";
+  return `${NOTIFICATION_DEEP_LINK_SCHEME}://`;
 }
 
 function truncateText(value: string, maxLength: number): string {

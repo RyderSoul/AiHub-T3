@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off
+/* oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- Local mock HTTP push server and raw HTTP auth checks use node:http, node:crypto, and fetch. */
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 
@@ -360,7 +360,7 @@ describe("NotificationDispatcher", () => {
           title: "AiHub-T3: Test Notification",
           group: NOTIFICATION_GROUP,
           sound: "bell",
-          url: "t3code://",
+          url: "aihub-t3://",
         });
 
         const webhookReq = mock.requests.find((entry) => entry.path === "/webhook");
@@ -449,9 +449,12 @@ describe("NotificationDispatcher", () => {
           "bell",
           "minuet",
         ]);
+        for (const req of barkRequests) {
+          expect(req.json?.url).toBe(`aihub-t3://threads/${ENV_ID}/${THREAD_ID}`);
+        }
         for (const req of webhookRequests) {
           expect(req.headers["x-aihub-signature"]).toBeUndefined();
-          expect(req.json?.url).toBe(`t3code://threads/${ENV_ID}/${THREAD_ID}`);
+          expect(req.json?.url).toBe(`aihub-t3://threads/${ENV_ID}/${THREAD_ID}`);
         }
       }).pipe(Effect.scoped, Effect.provide(layer));
     }).pipe(Effect.scoped),
@@ -465,6 +468,7 @@ describe("NotificationService event subscription", () => {
       const eventQueue = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const shell = makeShell({ id: THREAD_ID, title: "Deploy Helper" });
 
+      // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- NotificationService unit test drives synthetic domain events directly from a Queue.
       const mockThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
         getThreadShell: () => Effect.succeed(shell),
         getThreadRecords: <K extends ProjectionRecordField>(
@@ -511,6 +515,7 @@ describe("NotificationService event subscription", () => {
         streamDomainEvents: Stream.fromQueue(eventQueue),
       });
 
+      // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- NotificationService unit test supplies a deterministic environment ID.
       const mockEnvironment = Layer.mock(ServerEnvironment.ServerEnvironment)({
         getEnvironmentId: Effect.succeed(ENV_ID),
       });
@@ -654,6 +659,7 @@ describe("notifications HTTP API", () => {
         Layer.provide(FetchHttpClient.layer),
       );
 
+      // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- HTTP route scope test injects read-only and read-write bearer sessions directly.
       const authLayer = Layer.mock(EnvironmentAuth.EnvironmentAuth)({
         authenticateHttpRequest: (request) => {
           const authHeader = request.headers.authorization;

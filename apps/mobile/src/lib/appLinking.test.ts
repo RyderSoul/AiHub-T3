@@ -13,16 +13,17 @@ import {
 } from "./appLinking";
 
 describe("shouldHandleAppLink", () => {
-  it.each(["t3code://"])("ignores scheme-only URL %s", (url) => {
+  it.each(["t3code://", "aihub-t3://", "aihub-t3-dev://"])("ignores scheme-only URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
   });
 
-  it.each(["t3code://threads/env-1/thread-1", "t3code://pair?pairingUrl=x"])(
-    "handles path-bearing URL %s",
-    (url) => {
-      expect(shouldHandleAppLink(url, true)).toBe(true);
-    },
-  );
+  it.each([
+    "t3code://threads/env-1/thread-1",
+    "aihub-t3://threads/env-1/thread-1",
+    "t3code://pair?pairingUrl=x",
+  ])("handles path-bearing URL %s", (url) => {
+    expect(shouldHandleAppLink(url, true)).toBe(true);
+  });
 
   it.each(["t3code://expo-sharing/anything"])("ignores lifecycle URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
