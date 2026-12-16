@@ -448,35 +448,112 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("replaces live model choices and accepts an empty catalog", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      yield* harness.initialize;
-      yield* harness.provider.onSessionStarted(started, "/workspace");
-      yield* harness.provider.onAvailableCommands(commands, "/workspace");
-      const before = yield* harness.provider.snapshot.getSnapshot;
-      const configOptions = [
-        {
-          ...modelConfig,
-          currentValue: "gemini-3.8-flash-high",
-          options: modelOptions.slice(0, 3),
-        },
-      ];
-      const nextSnapshot = yield* Stream.toPull(
-        harness.provider.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.models.length === 3),
-        ),
-      );
-      yield* harness.provider.onConfigOptionsUpdated(configOptions);
-      expect((yield* nextSnapshot)[0]).toMatchObject({
-        models: buildAntigravityModelsFromSession({ configOptions }),
-        auth: before.auth,
-        workspaceSnapshots: before.workspaceSnapshots,
-        slashCommands: expectedCommands,
-      });
-      yield* harness.provider.onConfigOptionsUpdated([]);
-      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
-    }),
+  it.effect(
+    "preserves cached models and warns on empty catalogs, then heals when models return",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        yield* harness.provider.onAvailableCommands(commands, "/workspace");
+        const before = yield* harness.provider.snapshot.getSnapshot;
+        const configOptions = [
+          {
+            ...modelConfig,
+            currentValue: "gemini-3.8-flash-high",
+            options: modelOptions.slice(0, 3),
+          },
+        ];
+        const nextSnapshot = yield* Stream.toPull(
+          harness.provider.snapshot.streamChanges.pipe(
+            Stream.filter((snapshot) => snapshot.models.length === 3),
+          ),
+        );
+        yield* harness.provider.onConfigOptionsUpdated(configOptions);
+        const expectedTrimmedModels = buildAntigravityModelsFromSession({ configOptions });
+        expect((yield* nextSnapshot)[0]).toMatchObject({
+          status: "ready",
+          models: expectedTrimmedModels,
+          auth: before.auth,
+          workspaceSnapshots: before.workspaceSnapshots,
+          slashCommands: expectedCommands,
+        });
+
+        // Empty live config updates must not clear known models.
+        yield* harness.provider.onConfigOptionsUpdated([]);
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          status: "warning",
+          auth: { status: "authenticated" },
+          message: expect.stringContaining("could not load models"),
+          models: expectedTrimmedModels,
+        });
+
+        // Passive health checks must keep the warning while the catalog is degraded.
+        expect(yield* harness.provider.snapshot.refresh).toMatchObject({
+          status: "warning",
+          auth: { status: "authenticated" },
+          message: expect.stringContaining("could not load models"),
+          models: expectedTrimmedModels,
+        });
+
+        // An empty session start (e.g. loadCodeAssist EOF) also keeps models and stays in warning.
+        yield* harness.provider.onSessionStarted(
+          {
+            ...started,
+            sessionSetupResult: {
+              sessionId: "session-empty-catalog",
+              configOptions: [{ ...modelConfig, currentValue: "", options: [] }],
+            },
+          },
+          "/workspace",
+        );
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          status: "warning",
+          auth: { status: "authenticated" },
+          message: expect.stringContaining("could not load models"),
+          models: expectedTrimmedModels,
+        });
+
+        // Once models return, status heals back to ready and clears the warning message.
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        const healed = yield* harness.provider.snapshot.getSnapshot;
+        expect(healed.status).toBe("ready");
+        expect(healed.message).toBeUndefined();
+        expect(healed.models).toEqual(before.models);
+      }),
+  );
+
+  it.effect(
+    "reports warning instead of ready when the first session after restart returns no models",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(
+          {
+            ...started,
+            sessionSetupResult: {
+              sessionId: "session-empty-after-restart",
+              configOptions: [{ ...modelConfig, currentValue: "", options: [] }],
+            },
+          },
+          "/workspace",
+        );
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          installed: true,
+          status: "warning",
+          auth: { status: "authenticated" },
+          message: expect.stringContaining("could not load models"),
+          models: [],
+        });
+        expect(yield* harness.provider.snapshot.refresh).toMatchObject({
+          installed: true,
+          status: "warning",
+          auth: { status: "authenticated" },
+          message: expect.stringContaining("could not load models"),
+          models: [],
+        });
+      }),
   );
 
   it.effect(

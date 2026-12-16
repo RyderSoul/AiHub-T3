@@ -92,6 +92,7 @@ import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeL
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
+  buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
@@ -124,6 +125,8 @@ const decodeRememberedRuntimeModes = Schema.decodeUnknownOption(RememberedRuntim
 const encodeRememberedRuntimeModes = Schema.encodeSync(RememberedRuntimeModes);
 const REFRESH_FAILED =
   "Could not refresh Antigravity models. The previous model list is unchanged.";
+const REFRESH_EMPTY_CATALOG =
+  "Antigravity returned no models from the server. Check your network connection or proxy and try refreshing again.";
 const PYTHON_SOCKS_REQUIRED = "python-socks is required to use a SOCKS proxy";
 
 const INSTALLING_PHASES: ReadonlySet<ProviderInstallState["phase"]> = new Set([
@@ -930,6 +933,7 @@ export const AntigravityDriver: ProviderDriver<
         "getEvents" | "drainEvents" | "setModel"
       >,
     ) {
+      let sawModels = buildAntigravityModelsFromSession(started.sessionSetupResult).length > 0;
       yield* provider.onSessionStarted(started);
       yield* authFlow.onSignedInElsewhere;
       yield* Stream.runForEach(runtime.getEvents(), (event) => {
@@ -937,6 +941,11 @@ export const AntigravityDriver: ProviderDriver<
           return Deferred.succeed(event.acknowledge, undefined).pipe(Effect.asVoid);
         }
         if (event._tag === "ConfigOptionsUpdated") {
+          if (
+            buildAntigravityModelsFromSession({ configOptions: event.configOptions }).length > 0
+          ) {
+            sawModels = true;
+          }
           return provider.onConfigOptionsUpdated(event.configOptions, { fromCatalogProbe: true });
         }
         return event._tag === "AvailableCommandsUpdated"
@@ -956,6 +965,7 @@ export const AntigravityDriver: ProviderDriver<
         yield* runtime.setModel(current).pipe(Effect.ignore);
       }
       yield* runtime.drainEvents;
+      return sawModels;
     }, Effect.scoped);
 
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
@@ -965,6 +975,7 @@ export const AntigravityDriver: ProviderDriver<
       onAuthenticated: (started, runtime) =>
         Effect.suspend(() => provider.onSignedIn).pipe(
           Effect.andThen(publishCatalog(started, runtime)),
+          Effect.asVoid,
         ),
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
@@ -1261,7 +1272,14 @@ export const AntigravityDriver: ProviderDriver<
             Effect.gen(function* () {
               const runtime = yield* makeDisposableRuntime({});
               const started = yield* runtime.start();
-              yield* publishCatalog(started, runtime);
+              const sawModels = yield* publishCatalog(started, runtime);
+              if (!sawModels) {
+                return yield* new ProviderDriverError({
+                  driver: DRIVER,
+                  instanceId,
+                  detail: REFRESH_EMPTY_CATALOG,
+                });
+              }
             }),
           )
           .pipe(Effect.provideService(Scope.Scope, processScope));

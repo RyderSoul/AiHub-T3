@@ -144,6 +144,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       readonly loginRequired?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
+      readonly emptyModels?: boolean;
       readonly initialMode?: string;
       readonly agentVersion?: string;
     } = {},
@@ -168,6 +169,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
           : [
               `export T3_ACP_NEW_SESSION_ERROR_DATA=${shellQuote(JSON.stringify(options.newSessionErrorData))}`,
             ]),
+        ...(options.emptyModels ? ["export T3_ACP_ANTIGRAVITY_EMPTY_MODELS=1"] : []),
         ...(options.initialMode === undefined
           ? []
           : [`export T3_ACP_INITIAL_MODE=${shellQuote(options.initialMode)}`]),
@@ -661,6 +663,73 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           T3_ACP_MCP_NODE: "/ambient/node",
           T3_ACP_MCP_ENTRYPOINT: "/ambient/entrypoint.mjs",
         });
+        yield* h.assertClosed;
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "fails refreshModels and preserves cached models when Antigravity returns an empty catalog",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        const initialSnapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(initialSnapshot.status).toBe("ready");
+        expect(initialSnapshot.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
+
+        const emptyCatalog = yield* h.makeExecutable("runtime empty-catalog", {
+          emptyModels: true,
+        });
+        h.controls.selected = emptyCatalog;
+        const refreshError = yield* h.refresh().pipe(Effect.flip);
+        expect(refreshError.detail).toContain("Antigravity returned no models");
+
+        const degradedSnapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(degradedSnapshot.status).toBe("warning");
+        expect(degradedSnapshot.auth.status).toBe("authenticated");
+        expect(degradedSnapshot.message).toContain("could not load models");
+        expect(degradedSnapshot.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
+
+        const threadId = ThreadId.make("thread-antigravity-empty-catalog");
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const openError = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const workspace = yield* h.fs.makeTempDirectoryScoped({
+              prefix: "t3-ag-empty-catalog-",
+            });
+            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: workspace,
+            });
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-empty-catalog"),
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+          }),
+        ).pipe(Effect.flip);
+        expect(knownProviderFailureMessage(openError)).toBe(
+          "The provider did not return any available models for this session. Check your network connection or sign-in status, refresh the provider, then retry.",
+        );
+
+        h.controls.selected = h.first;
+        yield* h.refresh();
+        const recoveredSnapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(recoveredSnapshot.status).toBe("ready");
+        expect(recoveredSnapshot.message).toBeUndefined();
+        expect(recoveredSnapshot.models.map((model) => model.slug)).toEqual([
+          "gemini-test-low",
+          "gemini-test-high",
+        ]);
         yield* h.assertClosed;
       }),
   );

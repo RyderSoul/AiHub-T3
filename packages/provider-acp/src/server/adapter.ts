@@ -362,15 +362,33 @@ class AcpModelSelectionError extends Schema.TaggedError<AcpModelSelectionError>(
   "AcpModelSelectionError",
   {
     model: Schema.String,
+    catalogEmpty: Schema.optional(Schema.Boolean),
     cause: Schema.Defect(),
   },
 ) {
   override get message(): string {
+    if (this.catalogEmpty) {
+      return "The provider did not return any available models for this session. Check your network connection or sign-in status, refresh the provider, then retry.";
+    }
     return `The agent did not accept the model "${this.model}". Choose another model for this provider, then retry.`;
   }
 }
 
 const isAcpModelSelectionError = Schema.is(AcpModelSelectionError);
+const isEmptyModelCatalogData = Schema.is(
+  Schema.Struct({ reason: Schema.Literal("empty_model_catalog") }),
+);
+
+function sessionModelCatalogCount(
+  configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>,
+  modelState: EffectAcpSchema.SessionModelState | null | undefined,
+): number | undefined {
+  const option = findModelConfigOption(configOptions);
+  if (option?.type === "select") {
+    return flattenSelectChoices(option.options).length;
+  }
+  return modelState?.availableModels.length;
+}
 const isProviderCompactionUnsupportedError = Schema.is(
   ProviderAdapter.ProviderCompactionUnsupportedError,
 );
@@ -10530,17 +10548,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.customModels?.includes(model) === true
           )
             return;
-          const option = findModelConfigOption(yield* runtime.getConfigOptions);
+          const configOptions = yield* runtime.getConfigOptions;
+          const option = findModelConfigOption(configOptions);
           const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
           const available =
             option?.type === "select"
               ? flattenSelectChoices(option.options).some((choice) => choice.value === model)
               : models?.availableModels.some((choice) => choice.modelId === model);
           if (available === false) {
+            const catalogEmpty = sessionModelCatalogCount(configOptions, models) === 0;
             return yield* new AcpModelSelectionError({
               model: modelSelection.model,
+              ...(catalogEmpty ? { catalogEmpty: true } : {}),
               cause: EffectAcpErrors.AcpRequestError.invalidParams(
-                "The requested model is not available in this session.",
+                catalogEmpty
+                  ? "The session returned no available models."
+                  : "The requested model is not available in this session.",
               ),
             });
           }
@@ -10558,10 +10581,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // raises the same code when the session's model option does not offer
           // it. Other failures, such as sign-in or a lost connection, keep their
           // own error.
-          const rejectedModel = (error: EffectAcpErrors.AcpError) =>
-            error._tag === "AcpRequestError" && error.code === -32602
-              ? new AcpModelSelectionError({ model: modelSelection.model, cause: error })
-              : error;
+          const mapRejectedModel = <A, R>(effect: Effect.Effect<A, EffectAcpErrors.AcpError, R>) =>
+            effect.pipe(
+              Effect.catchIf(
+                (error): error is EffectAcpErrors.AcpRequestError =>
+                  error._tag === "AcpRequestError" && error.code === -32602,
+                (error) =>
+                  runtime.getConfigOptions.pipe(
+                    Effect.flatMap((liveConfigOptions) => {
+                      const catalogEmpty =
+                        isEmptyModelCatalogData(error.data) ||
+                        sessionModelCatalogCount(
+                          liveConfigOptions,
+                          startResult.sessionSetupResult.models,
+                        ) === 0;
+                      return new AcpModelSelectionError({
+                        model: modelSelection.model,
+                        ...(catalogEmpty ? { catalogEmpty: true } : {}),
+                        cause: error,
+                      });
+                    }),
+                  ),
+              ),
+            );
           const recordAppliedModel = (applied: string) =>
             Ref.update(activeSessionSetup, (setup) => {
               const models = setup?.sessionSetupResult.models;
@@ -10596,14 +10638,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 .setConfigOption(modelOption.id, requestedModel, {
                   resendCurrentValue: flavor.alwaysSetModel === true,
                 })
-                .pipe(Effect.mapError(rejectedModel));
+                .pipe(mapRejectedModel);
             } else if (
               modelState != null &&
               (isCustomModel ||
                 modelState.availableModels.some((model) => model.modelId === requestedModel))
             ) {
               if (modelState.currentModelId !== requestedModel) {
-                yield* runtime.setSessionModel(requestedModel).pipe(Effect.mapError(rejectedModel));
+                yield* runtime.setSessionModel(requestedModel).pipe(mapRejectedModel);
               }
             } else {
               return false;
@@ -10619,7 +10661,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 startResult,
                 modelSelection,
               })
-              .pipe(Effect.mapError(rejectedModel));
+              .pipe(mapRejectedModel);
             if (applied !== undefined) yield* recordAppliedModel(applied);
           } else if (requestedModel.length > 0 && !(yield* applyCatalogModel())) {
             // The catalog can follow another picked option (a provider switch), so retry the

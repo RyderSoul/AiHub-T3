@@ -282,6 +282,40 @@ describe("applyAntigravityAcpModelSelection", () => {
         expect(selections).toEqual([]);
       }),
   );
+
+  it.effect.each([
+    {
+      label: "empty model select options",
+      configOptions: [{ ...modelConfig, currentValue: "", options: [] }],
+      model: "gemini-saved",
+    },
+    {
+      label: "empty model select options with default model",
+      configOptions: [{ ...modelConfig, currentValue: "", options: [] }],
+      model: undefined,
+    },
+    {
+      label: "omitted model config option",
+      configOptions: [],
+      model: "gemini-saved",
+    },
+  ])("flags empty_model_catalog for $label", ({ configOptions, model }) =>
+    Effect.gen(function* () {
+      const { runtime, selections } = makeModelRuntime(configOptions);
+      const error = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model,
+        mapError: (cause) => cause,
+      }).pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "AcpRequestError",
+        code: -32602,
+        data: { reason: "empty_model_catalog" },
+      });
+      expect(selections).toEqual([]);
+    }),
+  );
 });
 
 const imageAttachment = {

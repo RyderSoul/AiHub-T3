@@ -695,11 +695,22 @@ export function EnvironmentProviderSettings({
           serverCheckedAt,
         });
       } else if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
         console.warn("Failed to refresh providers", {
           operation: "refresh-providers",
           environmentId: refreshedEnvironmentId,
-          ...safeErrorLogAttributes(squashAtomCommandFailure(result)),
+          ...safeErrorLogAttributes(error),
         });
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not refresh providers`,
+            description:
+              error instanceof Error
+                ? (errorDisplayMessage(error, resolveNow) ?? error.message)
+                : gt`The provider refresh could not be completed.`,
+          }),
+        );
       }
     })();
   };

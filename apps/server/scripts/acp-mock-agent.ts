@@ -20,6 +20,7 @@ const requestLogPath = process.env.T3_ACP_REQUEST_LOG_PATH;
 const sessionListNextCursor = process.env.T3_ACP_SESSION_LIST_NEXT_CURSOR;
 const listedAdditionalDirectory = process.env.T3_ACP_LIST_ADDITIONAL_DIRECTORY;
 const antigravityProfile = process.env.T3_ACP_ANTIGRAVITY === "1";
+const antigravityEmptyModels = process.env.T3_ACP_ANTIGRAVITY_EMPTY_MODELS === "1";
 const antigravityThoughtLevel = process.env.T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL === "1";
 const antigravityDefaultWithoutThoughtLevel =
   process.env.T3_ACP_ANTIGRAVITY_DEFAULT_WITHOUT_THOUGHT_LEVEL === "1";
@@ -182,7 +183,7 @@ function configOptions(): ReadonlyArray<AcpSchema.SessionConfigOption> {
         name: "Model",
         category: "model",
         type: "select",
-        currentValue: currentModelId,
+        currentValue: antigravityEmptyModels ? "" : currentModelId,
         options: antigravityModels.map((model) => ({ value: model.modelId, name: model.name })),
       },
       {
@@ -407,10 +408,12 @@ function availableModels(): ReadonlyArray<{
   }));
 }
 
-const antigravityModels = [
-  { modelId: "gemini-test-low", name: "Gemini Test Low" },
-  { modelId: "gemini-test-high", name: "Gemini Test High" },
-] satisfies ReadonlyArray<AcpCompat.ModelInfo>;
+const antigravityModels: ReadonlyArray<AcpCompat.ModelInfo> = antigravityEmptyModels
+  ? []
+  : [
+      { modelId: "gemini-test-low", name: "Gemini Test Low" },
+      { modelId: "gemini-test-high", name: "Gemini Test High" },
+    ];
 
 const availableModes: ReadonlyArray<AcpCompat.SessionMode> = antigravityProfile
   ? [

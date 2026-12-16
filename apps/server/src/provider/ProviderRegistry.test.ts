@@ -1865,6 +1865,31 @@ it.layer(
         skills: [],
       } as const satisfies ServerProvider;
 
+      it("retains cached models when an authenticated refresh warns with an empty catalog", () => {
+        const degradedWarning = {
+          ...previousProvider,
+          status: "warning",
+          checkedAt: "2026-09-02T00:01:00.000Z",
+          message:
+            "Antigravity is signed in, but could not load models from the server. Check your network connection and refresh.",
+          models: [],
+        } satisfies ServerProvider;
+
+        const merged = ProviderRegistry.mergeProviderSnapshot(previousProvider, degradedWarning);
+        assert.strictEqual(merged.status, "warning");
+        assert.strictEqual(merged.auth.status, "authenticated");
+        assert.strictEqual(merged.message, degradedWarning.message);
+        assert.strictEqual(merged.modelsRetained, true);
+        assert.deepStrictEqual(merged.models, previousProvider.models);
+
+        const afterFollowUpCheck = ProviderRegistry.mergeProviderSnapshot(merged, {
+          ...degradedWarning,
+          checkedAt: "2026-09-02T00:06:00.000Z",
+        });
+        assert.strictEqual(afterFollowUpCheck.status, "warning");
+        assert.deepStrictEqual(afterFollowUpCheck.models, previousProvider.models);
+      });
+
       it("clears models after sign-out, disable, uninstall, or an empty successful refresh", () => {
         const emptyProvider = {
           ...previousProvider,

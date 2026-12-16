@@ -352,6 +352,17 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     const configOptions = yield* input.runtime.getConfigOptions;
     const modelConfig = configOptions.find((option) => option.id === "model");
     const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
+    const listed = antigravityModelOptions(configOptions).map((option) => option.value);
+    const emptyCatalogError = () =>
+      input.mapError(
+        EffectAcpErrors.AcpRequestError.invalidParams(
+          "Antigravity did not return any available models for this session. Check your network connection or sign-in status, refresh the provider, then retry.",
+          { reason: "empty_model_catalog" },
+        ),
+      );
+    if (modelConfig?.type === "select" && listed.length === 0) {
+      return yield* Effect.fail(emptyCatalogError());
+    }
     const resolved = resolveAntigravityModel({
       configOptions,
       model: input.model,
@@ -359,7 +370,9 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     });
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
     if (resolved === undefined || (!explicit && resolved === current)) return current;
-    const listed = antigravityModelOptions(configOptions).map((option) => option.value);
+    if (listed.length === 0) {
+      return yield* Effect.fail(emptyCatalogError());
+    }
     const legacyFamily = listed.includes(resolved)
       ? undefined
       : legacyAntigravityFamily(listed, resolved);

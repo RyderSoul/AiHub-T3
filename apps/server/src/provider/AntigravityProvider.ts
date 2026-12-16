@@ -58,6 +58,8 @@ const HEALTH_CHECK_TIMEOUT_MS = 90_000;
 const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
+const EMPTY_MODEL_CATALOG_MESSAGE =
+  "Antigravity is signed in, but could not load models from the server. Check your network connection and refresh.";
 // Set while a finished quota read republishes, so that health check does not read again.
 // Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -225,6 +227,7 @@ function isMissingInstallation(
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
+  readonly modelCatalogDegraded: boolean;
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -319,6 +322,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
     draft: initialDraft,
     authRevision: 0,
+    modelCatalogDegraded: false,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -478,15 +482,19 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
+      const degraded = !missingInstallation && state.modelCatalogDegraded;
       const message =
         errorMessage ??
         (authenticated
-          ? undefined
+          ? degraded
+            ? EMPTY_MODEL_CATALOG_MESSAGE
+            : undefined
           : draft.auth.status === "unauthenticated"
             ? signInMessage
             : authUncheckedMessage);
       return {
         ...state,
+        modelCatalogDegraded: degraded,
         draft: {
           ...draft,
           auth: {
@@ -499,7 +507,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? previousVersion : version || previousVersion,
-          status: errorMessage ? "error" : authenticated ? "ready" : "warning",
+          status: errorMessage ? "error" : authenticated && !degraded ? "ready" : "warning",
           checkedAt: updatedAt,
           usageLimits:
             missingInstallation || isOtherAccount(draft.auth.email, email)
@@ -572,11 +580,26 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     if (!settings.enabled) return;
     const authoritative = session?.resumed !== true;
-    if (authoritative) {
+    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
+    const provisionalModels = buildAntigravityModelsFromSession(
+      started.sessionSetupResult,
+      thinkingLevels,
+      {
+        defaultModel: defaultModelSlug,
+        authoritative,
+      },
+    );
+    const hasModels = provisionalModels.length > 0;
+    if (authoritative && hasModels) {
       const modelSlug = sessionModelSlug(started.sessionSetupResult);
       if (modelSlug) defaultModelSlug = modelSlug;
     }
-    observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
+    const nextModels = hasModels
+      ? buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
+          defaultModel: defaultModelSlug,
+          authoritative,
+        })
+      : [];
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -597,10 +620,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
       const next = {
         authRevision: state.authRevision + 1,
+        modelCatalogDegraded: !hasModels,
         draft: {
           ...draft,
           installed: true,
-          status: "ready",
+          status: hasModels ? "ready" : "warning",
+          ...(hasModels ? {} : { message: EMPTY_MODEL_CATALOG_MESSAGE }),
           version: started.initializeResult.agentInfo?.version || draft.version,
           auth: {
             status: "authenticated",
@@ -609,10 +634,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ...(email && !draft.usageLimits?.needsUsageAccess ? { email } : {}),
           },
           checkedAt: updatedAt,
-          models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
-            defaultModel: defaultModelSlug,
-            authoritative,
-          }),
+          models: hasModels ? nextModels : draft.models,
           supportedRuntimeModes,
           supportsTextGeneration,
           ...(isOtherAccount(draft.auth.email, email) ? { usageLimits: undefined } : {}),
@@ -680,10 +702,46 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       authoritative,
     });
     yield* SubscriptionRef.updateSome(metadata, (state) => {
-      if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
+      if (state.draft.auth.status !== "authenticated") {
         return Option.none();
       }
-      return Option.some({ ...state, draft: { ...state.draft, models } });
+      if (models.length === 0) {
+        // An empty config update (e.g. after transient loadCodeAssist EOF) must not wipe cached models.
+        if (!authoritative && state.draft.models.length === 0 && !state.modelCatalogDegraded) {
+          return Option.none();
+        }
+        const nextStatus = state.draft.status === "error" ? "error" : "warning";
+        const nextMessage =
+          state.draft.status === "error" ? state.draft.message : EMPTY_MODEL_CATALOG_MESSAGE;
+        if (
+          state.modelCatalogDegraded &&
+          state.draft.status === nextStatus &&
+          state.draft.message === nextMessage
+        ) {
+          return Option.none();
+        }
+        return Option.some({
+          ...state,
+          modelCatalogDegraded: true,
+          draft: {
+            ...state.draft,
+            status: nextStatus,
+            ...(nextMessage ? { message: nextMessage } : {}),
+          },
+        });
+      }
+      if (!state.modelCatalogDegraded && Equal.equals(state.draft.models, models)) {
+        return Option.none();
+      }
+      const { message: _previousMessage, ...draftWithoutMessage } = state.draft;
+      return Option.some({
+        ...state,
+        modelCatalogDegraded: false,
+        draft:
+          state.modelCatalogDegraded && state.draft.status !== "error"
+            ? { ...draftWithoutMessage, status: "ready", models }
+            : { ...state.draft, models },
+      });
     });
   });
 
@@ -732,6 +790,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       state.draft.supportedRuntimeModes,
       {
         authRevision: state.authRevision + 1,
+        modelCatalogDegraded: false,
         draft: {
           ...state.draft,
           auth: {

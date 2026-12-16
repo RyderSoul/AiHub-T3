@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import {
   formatProviderUpdateRequiredNotice,
   providerUpdateChannelLags,
@@ -51,7 +52,8 @@ import { ModelEsque } from "./providerIconUtils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
-import { primaryServerKeybindingsAtom } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import {
   modelPickerJumpCommandForIndex,
   modelPickerJumpIndexFromCommand,
@@ -130,6 +132,8 @@ function shouldIncludeModelPickerOption(input: {
   );
 }
 
+const CANNOT_REFRESH_PROVIDERS_ATOM = Atom.make(false);
+
 function shouldOfferModelPickerSetup(
   entry: ProviderInstanceEntry,
   options: ReadonlyArray<ModelEsque>,
@@ -142,6 +146,21 @@ function shouldOfferModelPickerSetup(
       !entry.installed ||
       entry.snapshot.auth.status === "unauthenticated" ||
       !options.some((option) => !option.isUnavailable))
+  );
+}
+
+function shouldOfferModelPickerRefresh(
+  entry: ProviderInstanceEntry,
+  options: ReadonlyArray<ModelEsque>,
+): boolean {
+  if (!entry.enabled || !entry.installed || entry.status === "disabled") return false;
+  if (entry.snapshot.auth.status === "unauthenticated") return false;
+  if (entry.status === "warning" && entry.snapshot.auth.status === "authenticated") {
+    return true;
+  }
+  return (
+    (entry.snapshot.auth.status === "authenticated" || entry.status === "ready") &&
+    !options.some((option) => !option.isUnavailable)
   );
 }
 
@@ -204,48 +223,73 @@ function modelJumpLabelsByKey(
   return mapping.size > 0 ? mapping : EMPTY_MODEL_JUMP_LABELS;
 }
 
+interface ModelPickerProviderNoticeEntry {
+  readonly entry: ProviderInstanceEntry;
+  readonly showSetup: boolean;
+  readonly showRefresh: boolean;
+}
+
 function ModelPickerProviderNotices({
-  setupEntries,
+  noticeEntries,
   updateRequiredNotices,
   emptyLabel,
+  refreshingInstanceId,
   onRequestClose,
   onOpenProviderSetup,
+  onRefreshProvider,
 }: {
-  setupEntries: ReadonlyArray<ProviderInstanceEntry>;
+  noticeEntries: ReadonlyArray<ModelPickerProviderNoticeEntry>;
   emptyLabel: string;
   updateRequiredNotices: ReadonlyArray<{
     instanceId: ProviderInstanceId;
     notice: string;
     canUpdateInSettings: boolean;
   }>;
+  refreshingInstanceId: ProviderInstanceId | null;
   onRequestClose: (() => void) | undefined;
   onOpenProviderSetup: ((instanceId: ProviderInstanceId) => void) | undefined;
+  onRefreshProvider: ((instanceId: ProviderInstanceId) => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const setupEntryCount = noticeEntries.filter((item) => item.showSetup).length;
   return (
     <>
-      {setupEntries.length > 0 ? (
+      {noticeEntries.length > 0 ? (
         <div className="max-h-44 shrink-0 overflow-y-auto border-t border-border/70 p-2">
-          {setupEntries.map((entry) => (
-            <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
-              <p className="line-clamp-3 text-muted-foreground">
-                {getProviderStatusMessage(entry.snapshot, messages)}
-              </p>
-              <InlineButton
-                className="mt-1"
-                onClick={() => {
-                  onRequestClose?.();
-                  onOpenProviderSetup?.(entry.instanceId);
-                }}
-              >
-                {setupEntries.length > 1
-                  ? gt`Set up ${{ provider: entry.displayName }}`
-                  : gt`Open provider setup`}
-              </InlineButton>
-            </div>
-          ))}
+          {noticeEntries.map(({ entry, showSetup, showRefresh }) => {
+            const isRefreshing = refreshingInstanceId === entry.instanceId;
+            return (
+              <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
+                <p className="line-clamp-3 text-muted-foreground">
+                  {getProviderStatusMessage(entry.snapshot, messages)}
+                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-3">
+                  {showRefresh && onRefreshProvider ? (
+                    <InlineButton
+                      disabled={refreshingInstanceId !== null}
+                      onClick={() => onRefreshProvider(entry.instanceId)}
+                    >
+                      {isRefreshing ? gt`Refreshing...` : gt`Refresh models`}
+                    </InlineButton>
+                  ) : null}
+                  {showSetup ? (
+                    <InlineButton
+                      onClick={() => {
+                        onRequestClose?.();
+                        onOpenProviderSetup?.(entry.instanceId);
+                      }}
+                    >
+                      {setupEntryCount > 1
+                        ? gt`Set up ${{ provider: entry.displayName }}`
+                        : gt`Open provider setup`}
+                    </InlineButton>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })}
         </div>
       ) : (
         <ComboboxEmpty className="empty:h-0">{emptyLabel}</ComboboxEmpty>
@@ -389,6 +433,28 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onOpenProviderSetup,
   } = props;
   const [searchQuery, setSearchQuery] = useState("");
+  const [refreshingInstanceId, setRefreshingInstanceId] = useState<ProviderInstanceId | null>(null);
+  const refreshingRef = useRef(false);
+  const canRefreshProviders = useAtomValue(
+    props.environmentId
+      ? serverEnvironment.refreshProviders.permissionAtom(props.environmentId)
+      : CANNOT_REFRESH_PROVIDERS_ATOM,
+  );
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    label: "Refresh models",
+  });
+  const handleRefreshProvider = (instanceId: ProviderInstanceId) => {
+    if (!props.environmentId || !canRefreshProviders || refreshingRef.current) return;
+    refreshingRef.current = true;
+    setRefreshingInstanceId(instanceId);
+    void refreshProviders({
+      environmentId: props.environmentId,
+      input: { instanceId, refreshModels: true },
+    }).finally(() => {
+      refreshingRef.current = false;
+      setRefreshingInstanceId(null);
+    });
+  };
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
@@ -579,13 +645,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (activeInstanceHasSelectableUnavailableModel) {
       instanceIds.add(props.activeInstanceId);
     }
-    if (canOpenProviderSetup) {
-      for (const entry of instanceEntries) {
-        if (
-          shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? [])
-        ) {
-          instanceIds.add(entry.instanceId);
-        }
+    for (const entry of instanceEntries) {
+      const options = modelOptionsByInstance.get(entry.instanceId) ?? [];
+      if (
+        (canOpenProviderSetup && shouldOfferModelPickerSetup(entry, options)) ||
+        (canRefreshProviders && shouldOfferModelPickerRefresh(entry, options))
+      ) {
+        instanceIds.add(entry.instanceId);
       }
     }
     return instanceIds.size > 0 ? instanceIds : undefined;
@@ -813,20 +879,22 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
-  const providerSetupEntries =
-    !isSearching && canOpenProviderSetup
-      ? instanceEntries.filter(
-          (entry) =>
-            matchesLockedProvider(entry) &&
-            shouldOfferModelPickerSetup(
-              entry,
-              modelOptionsByInstance.get(entry.instanceId) ?? [],
-            ) &&
-            (selectedEntry
-              ? entry.instanceId === selectedEntry.instanceId
-              : filteredModels.length === 0),
-        )
-      : [];
+  const providerNoticeEntries: ReadonlyArray<ModelPickerProviderNoticeEntry> = !isSearching
+    ? instanceEntries.flatMap((entry) => {
+        if (
+          !matchesLockedProvider(entry) ||
+          !(selectedEntry
+            ? entry.instanceId === selectedEntry.instanceId
+            : filteredModels.length === 0)
+        ) {
+          return [];
+        }
+        const options = modelOptionsByInstance.get(entry.instanceId) ?? [];
+        const showSetup = canOpenProviderSetup && shouldOfferModelPickerSetup(entry, options);
+        const showRefresh = canRefreshProviders && shouldOfferModelPickerRefresh(entry, options);
+        return showSetup || showRefresh ? [{ entry, showSetup, showRefresh }] : [];
+      })
+    : [];
 
   const updateRequiredNotices = instanceEntries.flatMap((entry) => {
     const shown = isSearching
@@ -1248,7 +1316,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               }}
             />
             <ModelPickerProviderNotices
-              setupEntries={providerSetupEntries}
+              noticeEntries={providerNoticeEntries}
               updateRequiredNotices={updateRequiredNotices}
               emptyLabel={
                 selectedInstanceId === "favorites" && !isSearching
@@ -1257,8 +1325,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     ? gt`Searching project models...`
                     : gt`No models found`
               }
+              refreshingInstanceId={refreshingInstanceId}
               onRequestClose={onRequestClose}
               onOpenProviderSetup={onOpenProviderSetup}
+              onRefreshProvider={canRefreshProviders ? handleRefreshProvider : undefined}
             />
             {props.listFooter}
           </div>
