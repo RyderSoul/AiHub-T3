@@ -166,7 +166,9 @@ it("renders the expanded context popover without overflow in English and Chinese
   const trigger = screen.getByRole("button", { name: /^Context window:/ });
   await expect.element(trigger).toBeVisible();
   const triggerText = trigger.element().textContent ?? "";
-  expect(triggerText).toContain("120k / 200k · 60%");
+  expect(triggerText).toContain("120k / 200k");
+  expect(triggerText).toContain("60%");
+  expect(triggerText).toContain("70%");
   expect(trigger.element().getAttribute("aria-label") ?? "").toContain("Cache 70%");
   expect(trigger.element().querySelector('[data-context-ring="dual"]')).not.toBeNull();
 

@@ -94,7 +94,10 @@ describe("ComposerContextCapsule", () => {
     expect(neutralHtml).toContain('data-context-ring="dual"');
     expect(neutralHtml).toContain('data-context-ring-layer="inner"');
     expect(neutralHtml).toContain("text-success");
-    expect(neutralHtml).toContain("19k / 1m · 2%");
+    expect(neutralHtml).toContain("text-success-foreground");
+    expect(neutralHtml).toContain("19k / 1m");
+    expect(neutralHtml).toContain(">2%</span>");
+    expect(neutralHtml).toContain(">33%</span>");
     expect(neutralHtml).toContain("Cache 33%");
 
     const compactionCappedHtml = renderWithGT(
@@ -111,7 +114,9 @@ describe("ComposerContextCapsule", () => {
       />,
     );
     expect(compactionCappedHtml).toContain('data-context-ring="dual"');
-    expect(compactionCappedHtml).toContain("225k / 512k · 44%");
+    expect(compactionCappedHtml).toContain("225k / 512k");
+    expect(compactionCappedHtml).toContain(">44%</span>");
+    expect(compactionCappedHtml).toContain(">33%</span>");
 
     const warningHtml = renderWithGT(
       <ComposerContextCapsule
@@ -126,8 +131,11 @@ describe("ComposerContextCapsule", () => {
       />,
     );
     expect(warningHtml).toContain('data-context-tone="warning"');
-    expect(warningHtml).toContain("170k / 200k · 85%");
+    expect(warningHtml).toContain("170k / 200k");
+    expect(warningHtml).toContain(">85%</span>");
+    expect(warningHtml).toContain(">33%</span>");
     expect(warningHtml).toContain("text-warning-foreground");
+    expect(warningHtml).toContain("text-success-foreground");
 
     const errorHtml = renderWithGT(
       <ComposerContextCapsule
@@ -135,6 +143,7 @@ describe("ComposerContextCapsule", () => {
           usedTokens: 186_000,
           maxTokens: 200_000,
           usedPercentage: 93,
+          cachedInputTokens: 0,
         })}
         liveTokenUsage={null}
         projection={null}
@@ -142,8 +151,11 @@ describe("ComposerContextCapsule", () => {
       />,
     );
     expect(errorHtml).toContain('data-context-tone="error"');
-    expect(errorHtml).toContain("186k / 200k · 93%");
+    expect(errorHtml).toContain('data-context-ring="single"');
+    expect(errorHtml).toContain("186k / 200k");
+    expect(errorHtml).toContain(">93%</span>");
     expect(errorHtml).toContain("text-error-foreground");
+    expect(errorHtml).not.toContain("text-success-foreground");
 
     const unknownMaxHtml = renderWithGT(
       <ComposerContextCapsule
@@ -163,6 +175,26 @@ describe("ComposerContextCapsule", () => {
     expect(unknownMaxHtml).toContain("12k");
     expect(unknownMaxHtml).toContain(">12k</span>");
     expect(unknownMaxHtml).not.toContain(" / ");
+
+    const unknownMaxCachedHtml = renderWithGT(
+      <ComposerContextCapsule
+        contextWindow={snapshot({
+          usedTokens: 12_000,
+          maxTokens: null,
+          usedPercentage: null,
+          remainingTokens: null,
+          inputTokens: 10_000,
+          cachedInputTokens: 6_000,
+        })}
+        liveTokenUsage={null}
+        projection={null}
+        reportsContextWindow
+      />,
+    );
+    expect(unknownMaxCachedHtml).toContain('data-context-ring="dual"');
+    expect(unknownMaxCachedHtml).toContain(">12k</span>");
+    expect(unknownMaxCachedHtml).toContain(">60%</span>");
+    expect(unknownMaxCachedHtml).toContain("text-success-foreground");
   });
 
   it("renders full context window details, session overview, session tokens, turn breakdown, and compact action inside the popover", () => {
@@ -372,6 +404,8 @@ describe("ComposerContextCapsule", () => {
       />,
     );
     expect(html).toContain("data-composer-context-capsule");
-    expect(html).toContain("19k / 1m · 2%");
+    expect(html).toContain("19k / 1m");
+    expect(html).toContain(">2%</span>");
+    expect(html).toContain(">33%</span>");
   });
 });

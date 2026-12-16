@@ -59,6 +59,12 @@ function toneBarClass(tone: ComposerContextTone): string {
   return "bg-foreground/80";
 }
 
+function toneTextClass(tone: ComposerContextTone): string | undefined {
+  if (tone === "error") return "text-error-foreground";
+  if (tone === "warning") return "text-warning-foreground";
+  return undefined;
+}
+
 function contextRingToneClass(tone: ComposerContextTone): string {
   if (tone === "error") return "text-error-foreground";
   if (tone === "warning") return "text-warning-foreground";
@@ -652,12 +658,12 @@ export function ComposerContextCapsule({
   const liveNow = useVisibleTurnClock(shouldTick);
   if (state === null) return null;
 
-  const summaryLabel =
-    state.kind === "idle"
-      ? gt`Context`
-      : state.maxTokens !== null && state.percentage !== null
-        ? `${formatContextWindowTokens(state.usedTokens, formattingLocale)} / ${formatContextWindowTokens(state.maxTokens, formattingLocale)} · ${state.percentage}%`
-        : formatContextWindowTokens(state.usedTokens, formattingLocale);
+  const usedLabel =
+    state.kind === "active" ? formatContextWindowTokens(state.usedTokens, formattingLocale) : null;
+  const maxLabel =
+    state.kind === "active" && state.maxTokens !== null
+      ? formatContextWindowTokens(state.maxTokens, formattingLocale)
+      : null;
 
   const cacheHitPercent =
     state.kind === "active" &&
@@ -669,13 +675,13 @@ export function ComposerContextCapsule({
   const ariaLabel =
     state.kind === "idle"
       ? gt`Context window: no usage reported yet`
-      : state.maxTokens !== null && state.percentage !== null
+      : maxLabel !== null && state.percentage !== null && usedLabel !== null
         ? cacheHitPercent !== null
-          ? gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} of ${{ max: formatContextWindowTokens(state.maxTokens, formattingLocale) }} (${{ percent: state.percentage }}%) · Cache ${{ cachePercent: cacheHitPercent }}%`
-          : gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} of ${{ max: formatContextWindowTokens(state.maxTokens, formattingLocale) }} (${{ percent: state.percentage }}%)`
-        : cacheHitPercent !== null
-          ? gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} tokens used · Cache ${{ cachePercent: cacheHitPercent }}%`
-          : gt`Context window: ${{ used: formatContextWindowTokens(state.usedTokens, formattingLocale) }} tokens used`;
+          ? gt`Context window: ${{ used: usedLabel }} of ${{ max: maxLabel }} (${{ percent: state.percentage }}%) · Cache ${{ cachePercent: cacheHitPercent }}%`
+          : gt`Context window: ${{ used: usedLabel }} of ${{ max: maxLabel }} (${{ percent: state.percentage }}%)`
+        : cacheHitPercent !== null && usedLabel !== null
+          ? gt`Context window: ${{ used: usedLabel }} tokens used · Cache ${{ cachePercent: cacheHitPercent }}%`
+          : gt`Context window: ${{ used: usedLabel ?? "" }} tokens used`;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -704,15 +710,35 @@ export function ComposerContextCapsule({
             tone={state.kind === "active" ? state.tone : null}
           />
         )}
-        <span
-          className={cn(
-            "tabular-nums",
-            state.kind === "active" && state.tone === "error" && "text-error-foreground",
-            state.kind === "active" && state.tone === "warning" && "text-warning-foreground",
-          )}
-        >
-          {summaryLabel}
-        </span>
+        {state.kind === "idle" ? (
+          <span className="tabular-nums">{gt`Context`}</span>
+        ) : (
+          <span className="inline-flex items-center gap-1 tabular-nums">
+            <span className={toneTextClass(state.tone)}>
+              {maxLabel !== null ? `${usedLabel} / ${maxLabel}` : usedLabel}
+            </span>
+            {state.percentage !== null || cacheHitPercent !== null ? (
+              <>
+                <span className="text-muted-foreground/45" aria-hidden>
+                  ·
+                </span>
+                {state.percentage !== null && cacheHitPercent !== null ? (
+                  <span className="inline-flex items-center gap-0.5">
+                    <span className={toneTextClass(state.tone)}>{state.percentage}%</span>
+                    <span className="text-muted-foreground/45" aria-hidden>
+                      /
+                    </span>
+                    <span className="text-success-foreground">{cacheHitPercent}%</span>
+                  </span>
+                ) : state.percentage !== null ? (
+                  <span className={toneTextClass(state.tone)}>{state.percentage}%</span>
+                ) : (
+                  <span className="text-success-foreground">{cacheHitPercent}%</span>
+                )}
+              </>
+            ) : null}
+          </span>
+        )}
       </PopoverTrigger>
       <PopoverPopup side={popoverSide} align={popoverAlign} sideOffset={8} width="lg">
         <ComposerContextCapsuleDetails
