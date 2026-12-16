@@ -593,6 +593,10 @@
       "types": "./src/state/turnItemPresentation.ts",
       "default": "./src/state/turnItemPresentation.ts"
     },
+    "./state/turn-telemetry": {
+      "types": "./src/state/turnTelemetry.ts",
+      "default": "./src/state/turnTelemetry.ts"
+    },
     "./state/vcs": {
       "types": "./src/state/vcs.ts",
       "default": "./src/state/vcs.ts"

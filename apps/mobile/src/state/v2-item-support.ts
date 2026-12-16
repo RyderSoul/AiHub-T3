@@ -6,9 +6,15 @@ import {
   v2ItemSupportEqual,
   type V2ItemSupport,
 } from "@t3tools/client-runtime/state/item-support";
+import {
+  assistantTurnTelemetryEqual,
+  deriveAssistantTurnTelemetry,
+  type AssistantTurnTelemetry,
+} from "@t3tools/client-runtime/state/turn-telemetry";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { serverEnvironment } from "./server";
 import { environmentThreadDetails } from "./threads";
 
 interface ItemSupportTarget {
@@ -38,6 +44,44 @@ const itemSupportAtomFamily = Atom.family((key: string) => {
     return next;
   }).pipe(Atom.withLabel(`mobile-v2-item-support:${key}`));
 });
+
+const turnTelemetryAtomFamily = Atom.family((key: string) => {
+  const target = parseSupportKey(key);
+  const ref = scopeThreadRef(target.environmentId, target.threadId);
+  let previous: AssistantTurnTelemetry | null = null;
+  return Atom.make((get): AssistantTurnTelemetry | null => {
+    const scoped = get(environmentThreadDetails.threadAtom(ref));
+    if (scoped === null) {
+      previous = null;
+      return null;
+    }
+    const providers = get(serverEnvironment.providersValueAtom(target.environmentId)) ?? [];
+    const next = deriveAssistantTurnTelemetry({
+      projection: scoped.projection,
+      sourceItemId: target.itemId,
+      providers,
+    });
+    if (assistantTurnTelemetryEqual(previous, next)) return previous;
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`mobile-v2-turn-telemetry:${key}`));
+});
+
+export function useAssistantTurnTelemetry(target: {
+  readonly environmentId: EnvironmentId;
+  readonly sourceThreadId: ThreadId;
+  readonly sourceItemId: TurnItemId;
+}): AssistantTurnTelemetry | null {
+  return useAtomValue(
+    turnTelemetryAtomFamily(
+      supportKey({
+        environmentId: target.environmentId,
+        threadId: target.sourceThreadId,
+        itemId: target.sourceItemId,
+      }),
+    ),
+  );
+}
 
 export function useV2ItemSupport(target: {
   readonly environmentId: EnvironmentId;

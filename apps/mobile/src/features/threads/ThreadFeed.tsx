@@ -78,6 +78,7 @@ import {
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
+import { formatTurnModelLabel } from "@t3tools/client-runtime/state/turn-telemetry";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
@@ -371,7 +372,7 @@ import {
 } from "../../state/threads";
 import { ThreadWorkflowOpening, useWorkflowOpening } from "./thread-workflow-opening";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useV2ItemSupport } from "../../state/v2-item-support";
+import { useAssistantTurnTelemetry, useV2ItemSupport } from "../../state/v2-item-support";
 import {
   fileRoutePathSegments,
   isAbsolutePath,
@@ -548,6 +549,28 @@ function UserMessageCopyButton(props: {
     >
       {button}
     </Menu>
+  );
+}
+
+function AssistantTurnModelLabel(props: {
+  readonly environmentId: EnvironmentId;
+  readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+}) {
+  const telemetry = useAssistantTurnTelemetry({
+    environmentId: props.environmentId,
+    sourceThreadId: props.projectedItem.sourceThreadId,
+    sourceItemId: props.projectedItem.sourceItemId,
+  });
+  const label = telemetry ? formatTurnModelLabel(telemetry) : null;
+  if (label === null) return null;
+  return (
+    <Text
+      numberOfLines={1}
+      ellipsizeMode="tail"
+      className="ml-auto shrink text-[11px] tabular-nums text-foreground-tertiary"
+    >
+      {label}
+    </Text>
   );
 }
 
@@ -2908,6 +2931,12 @@ function renderFeedEntry(
             <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
               {props.formatMessageTime(message.updatedAt)}
             </Text>
+            {message.projectedItem ? (
+              <AssistantTurnModelLabel
+                environmentId={props.environmentId}
+                projectedItem={message.projectedItem}
+              />
+            ) : null}
           </View>
         ) : null}
       </Animated.View>
