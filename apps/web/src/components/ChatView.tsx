@@ -1779,7 +1779,7 @@ export default function ChatView(props: ChatViewProps) {
     setRefreshingUsageLimits(true);
     void refreshProviders({
       environmentId: targetProviderEnvironmentId,
-      input: { instanceId: activeProviderInstanceId },
+      input: { instanceId: activeProviderInstanceId, limitsOnly: true, fresh: true },
     }).finally(() => {
       setRefreshingUsageLimits(false);
     });

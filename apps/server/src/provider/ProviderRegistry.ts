@@ -391,11 +391,21 @@ const carrySavedAntigravityAccount = (
   }
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
+  const previousEmail = previousProvider.auth.email;
+  const nextEmail = nextProvider.auth.email;
+  const switchedAccount =
+    previousEmail !== undefined &&
+    nextEmail !== undefined &&
+    previousEmail.toLowerCase() !== nextEmail.toLowerCase();
+  const auth =
+    nextEmail !== undefined && nextEmail !== previousEmail
+      ? { ...previousProvider.auth, email: nextEmail }
+      : previousProvider.auth;
   const usageLimits =
-    nextProvider.usageLimits === undefined ? previousProvider.usageLimits : undefined;
-  return usageLimits !== undefined
-    ? { auth: previousProvider.auth, status, usageLimits }
-    : { auth: previousProvider.auth, status };
+    !switchedAccount && nextProvider.usageLimits === undefined
+      ? previousProvider.usageLimits
+      : undefined;
+  return usageLimits !== undefined ? { auth, status, usageLimits } : { auth, status };
 };
 
 /** One failed check after a ready one is often transient, so its retained catalog stays offered. */

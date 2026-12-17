@@ -1997,6 +1997,14 @@ it.layer(
         assert.strictEqual(merged.auth.status, "authenticated");
         assert.strictEqual(merged.status, "ready");
         assert.deepStrictEqual(merged.usageLimits, signedInWithLimits.usageLimits);
+
+        const switched = ProviderRegistry.mergeProviderSnapshot(
+          { ...signedInWithLimits, auth: { ...signedIn.auth, email: "old@example.com" } },
+          { ...restartProbe, auth: { status: "unknown", email: "new@example.com" } },
+        );
+        assert.strictEqual(switched.auth.status, "authenticated");
+        assert.strictEqual(switched.auth.email, "new@example.com");
+        assert.strictEqual(switched.usageLimits, undefined);
       });
 
       it("does not invent an account after sign-out, disable, uninstall, or for other providers", () => {

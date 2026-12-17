@@ -65,7 +65,7 @@ const EMPTY_MODEL_CATALOG_MESSAGE =
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
 /** A second address means another sign-in, whose limits the cached windows do not describe. */
 const isOtherAccount = (previous: string | undefined, next: string | undefined) =>
-  previous !== undefined && next !== undefined && previous !== next;
+  previous !== undefined && next !== undefined && previous.toLowerCase() !== next.toLowerCase();
 
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,

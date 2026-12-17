@@ -395,5 +395,108 @@ describe("Antigravity usage limits", () => {
         expect(yield* usage.accountEmail).toBe(expected);
       }).pipe(Effect.scoped),
     );
+
+    it.effect(
+      "prefers an active personal unified session over a stale profile token and falls back when unauthenticated",
+      () =>
+        Effect.gen(function* () {
+          if (yield* HostProcess.isWindows) return;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-unified-" });
+          const userHome = path.join(root, "home");
+          const profileDirectory = path.join(root, "profile");
+          yield* fs.makeDirectory(path.join(userHome, ".gemini"), { recursive: true });
+          yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), {
+            recursive: true,
+          });
+          yield* fs.writeFileString(
+            path.join(userHome, ".gemini", "antigravity-unified-session"),
+            "",
+          );
+          const unifiedTokenPath = path.join(
+            userHome,
+            ".gemini",
+            "jetski-standalone-oauth-token-unified",
+          );
+          yield* fs.writeFileString(
+            unifiedTokenPath,
+            JSON.stringify({ id_token_email: "new@example.com", unified: true }),
+          );
+          yield* fs.writeFileString(
+            path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+            JSON.stringify({ id_token_email: "old@example.com" }),
+          );
+
+          const executablePath = path.join(root, "agy");
+          yield* fs.writeFileString(
+            executablePath,
+            [
+              "#!/bin/sh",
+              `[ "$1 $2" = "usage --json" ] || exit 9`,
+              `if [ "$HOME" = ${shellQuote(userHome)} ] && [ -z "$SSH_CONNECTION" ]; then`,
+              `  printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+              "  exit 0",
+              "fi",
+              "exit 7",
+            ].join("\n"),
+          );
+          yield* fs.chmod(executablePath, 0o755);
+
+          const makeProbe = (
+            authMethod: "oauth-personal" | "oauth-business",
+            extraEnv?: NodeJS.ProcessEnv,
+          ) =>
+            makeAntigravityUsageProbe({
+              profileDirectory,
+              authMethod,
+              environment: { PATH: "/usr/bin:/bin", HOME: userHome, ...extraEnv },
+              executable: Effect.succeed({ executablePath, version: "1.5.32" }),
+            });
+
+          const unified = yield* makeProbe("oauth-personal");
+          expect(yield* unified.accountEmail).toBe("new@example.com");
+          const unifiedLimits = yield* unified.probe;
+          expect(unifiedLimits.unavailable).toBeUndefined();
+          expect(unifiedLimits.credentialFingerprint).toMatch(/^[0-9a-f]{64}$/);
+
+          // Switching the unified account changes both reported email and credentialFingerprint.
+          yield* fs.writeFileString(
+            unifiedTokenPath,
+            JSON.stringify({ id_token_email: "other@example.com", unified: true }),
+          );
+          expect(yield* unified.accountEmail).toBe("other@example.com");
+          const switchedLimits = yield* unified.probe;
+          expect(switchedLimits.credentialFingerprint).not.toBe(
+            unifiedLimits.credentialFingerprint,
+          );
+
+          // AGY_UNIFIED_LOGIN=0 and oauth-business stay on the per-profile token.
+          const disabled = yield* makeProbe("oauth-personal", { AGY_UNIFIED_LOGIN: "0" });
+          expect(yield* disabled.accountEmail).toBe("old@example.com");
+          const enterprise = yield* makeProbe("oauth-business");
+          expect(yield* enterprise.accountEmail).toBe("old@example.com");
+
+          // A stale unified marker with no keyring session falls back to the profile token.
+          yield* fs.writeFileString(
+            executablePath,
+            [
+              "#!/bin/sh",
+              `if [ "$HOME" = ${shellQuote(userHome)} ]; then`,
+              `  echo 'Error: Please sign in to view account usage.' >&2`,
+              "  exit 1",
+              "fi",
+              `[ -n "$SSH_CONNECTION" ] || exit 8`,
+              `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+            ].join("\n"),
+          );
+          yield* fs.chmod(executablePath, 0o755);
+          const fallbackLimits = yield* unified.probe;
+          expect(fallbackLimits.unavailable).toBeUndefined();
+          expect(fallbackLimits.credentialFingerprint).not.toBe(
+            switchedLimits.credentialFingerprint,
+          );
+        }).pipe(Effect.scoped),
+    );
   });
 });
