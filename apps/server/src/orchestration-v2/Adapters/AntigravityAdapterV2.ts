@@ -44,7 +44,11 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
+import {
+  antigravityPromptFailure,
+  isAntigravityPromptWaitingForUserInputError,
+  watchAntigravityPromptOutcome,
+} from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
   antigravityApprovalPresentation,
@@ -418,6 +422,9 @@ export function makeAntigravityAcpAdapterFlavor(
     preserveRuntimeOnSettledInterrupt: true,
     // Recycle agy on explicit Stop so an off-by-one/wedged prompt cannot poison later turns.
     restartRuntimeAfterInterrupt: true,
+    promptFailure: antigravityPromptFailure,
+    restartRuntimeAfterPromptError: isAntigravityPromptWaitingForUserInputError,
+    cancelPromptAfterPromptError: isAntigravityPromptWaitingForUserInputError,
     // `agy acp` reads a prompt sent mid-turn as a steer; cancel-and-restart killed its subagents.
     steersWithPrompt: antigravitySteersWithPrompt,
     promptSteerBoundary: createAntigravityPromptSteerBoundary,

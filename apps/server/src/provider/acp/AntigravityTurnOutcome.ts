@@ -9,8 +9,10 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
+import { isAntigravitySignInRequiredError } from "../antigravityAuthSupport.ts";
 import { antigravityPlannerStepHasToolCalls } from "./AntigravityChildWork.ts";
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
@@ -252,6 +254,8 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly resumeMaxAttempts?: number;
+      readonly resumeInitialDelayMs?: number;
     }
   | undefined {
   const errorText =
@@ -311,7 +315,13 @@ function turnFailure(
         retryable: true,
       });
       return step?.reachedModel === true
-        ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
+        ? {
+            failure,
+            threadDisposition: "reusable",
+            resumeWith: "continue",
+            resumeMaxAttempts: 4,
+            resumeInitialDelayMs: 2_000,
+          }
         : reusable(failure);
     }
     return reusable(
@@ -325,6 +335,7 @@ function turnFailure(
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
+  const transientServerError = Number(httpStatus) >= 500 && step?.reachedModel === true;
   const failure = makeProviderFailure({
     class: rateLimited ? "usage_limit" : "provider_error",
     message: message!.trim(),
@@ -332,8 +343,14 @@ function turnFailure(
     retryable: rateLimited || transientNotFound || Number(httpStatus) >= 500,
     resetAt: resetAtFrom(text, now) ?? null,
   });
-  return transientNotFound
-    ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
+  return transientNotFound || transientServerError
+    ? {
+        failure,
+        threadDisposition: "reusable",
+        resumeWith: "continue",
+        resumeMaxAttempts: 3,
+        resumeInitialDelayMs: 2_000,
+      }
     : reusable(failure);
 }
 
@@ -453,3 +470,37 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   });
   return check;
 });
+
+const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
+
+// agy acp refuses concurrent session/prompt while the active prompt awaits a permission or question.
+const ANTIGRAVITY_PROMPT_WAITING_FOR_USER_INPUT =
+  /\bthe running prompt is waiting for a permission or question answer\b/i;
+
+export function isAntigravityPromptWaitingForUserInputError(error: unknown): boolean {
+  if (!isAcpRequestError(error)) return false;
+  if (error.method !== undefined && error.method !== "session/prompt") return false;
+  return ANTIGRAVITY_PROMPT_WAITING_FOR_USER_INPUT.test(error.errorMessage);
+}
+
+export function antigravityPromptFailure(cause: unknown): OrchestrationV2ProviderFailure {
+  if (isAntigravityPromptWaitingForUserInputError(cause)) {
+    return makeProviderFailure({
+      cause,
+      class: "provider_error",
+      code: "prompt_waiting_for_user_input",
+      message:
+        "Antigravity could not accept this prompt while a previous prompt was waiting for a permission or question answer. T3 Code reset the Antigravity session; send or retry your message to continue.",
+      retryable: true,
+    });
+  }
+  return makeProviderFailure({
+    cause,
+    ...(isAcpRequestError(cause) &&
+    !isAntigravitySignInRequiredError(cause) &&
+    cause.errorMessage.trim().length > 0
+      ? { message: cause.errorMessage, code: String(cause.code) }
+      : {}),
+    class: "provider_error",
+  });
+}

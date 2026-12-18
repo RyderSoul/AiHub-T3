@@ -140,6 +140,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    readonly recoverModelCatalog?: Effect.Effect<void>;
+    readonly catalogRecoveryDelaysMs?: ReadonlyArray<number>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -158,6 +160,10 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
+      ...(options.recoverModelCatalog ? { recoverModelCatalog: options.recoverModelCatalog } : {}),
+      ...(options.catalogRecoveryDelaysMs
+        ? { catalogRecoveryDelaysMs: options.catalogRecoveryDelaysMs }
+        : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -520,6 +526,67 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(healed.status).toBe("ready");
         expect(healed.message).toBeUndefined();
         expect(healed.models).toEqual(before.models);
+      }),
+  );
+
+  it.effect(
+    "automatically recovers a degraded empty model catalog in the background and stops on recovery or sign-out",
+    () =>
+      Effect.gen(function* () {
+        const recoveryAttempts = yield* Ref.make(0);
+        const failRecovery = yield* Ref.make(true);
+        const recoverHook = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+        const harness = yield* makeHarness({
+          catalogRecoveryDelaysMs: [5_000, 10_000, 20_000],
+          recoverModelCatalog: Effect.gen(function* () {
+            yield* Ref.update(recoveryAttempts, (count) => count + 1);
+            if (yield* Ref.get(failRecovery)) {
+              return;
+            }
+            yield* yield* Ref.get(recoverHook);
+          }),
+        });
+        yield* Ref.set(recoverHook, harness.provider.onSessionStarted(started, "/workspace"));
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+
+        const emptySession = {
+          ...started,
+          sessionSetupResult: {
+            sessionId: "session-empty-auto-recover",
+            configOptions: [{ ...modelConfig, currentValue: "", options: [] }],
+          },
+        };
+        yield* harness.provider.onSessionStarted(emptySession, "/workspace");
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          status: "warning",
+          auth: { status: "authenticated" },
+          message: expect.stringContaining("could not load models"),
+        });
+
+        // First automatic attempt runs at 5s and stays degraded while offline.
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* Ref.get(recoveryAttempts)).toBe(1);
+        expect((yield* harness.provider.snapshot.getSnapshot).status).toBe("warning");
+
+        // Second automatic attempt runs at +10s after the network recovers and heals status.
+        yield* Ref.set(failRecovery, false);
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Ref.get(recoveryAttempts)).toBe(2);
+        const healedSnapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(healedSnapshot.status).toBe("ready");
+        expect(healedSnapshot.message).toBeUndefined();
+
+        // No further recovery probes run once healed.
+        yield* TestClock.adjust("60 seconds");
+        expect(yield* Ref.get(recoveryAttempts)).toBe(2);
+
+        // Signing out cancels pending background recovery immediately.
+        yield* Ref.set(failRecovery, true);
+        yield* harness.provider.onSessionStarted(emptySession, "/workspace");
+        yield* harness.provider.onSignedOut;
+        yield* TestClock.adjust("60 seconds");
+        expect(yield* Ref.get(recoveryAttempts)).toBe(2);
       }),
   );
 

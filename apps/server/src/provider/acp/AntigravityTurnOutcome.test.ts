@@ -5,10 +5,15 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts";
 
-import { watchAntigravityPromptOutcome } from "./AntigravityTurnOutcome.ts";
+import {
+  antigravityPromptFailure,
+  isAntigravityPromptWaitingForUserInputError,
+  watchAntigravityPromptOutcome,
+} from "./AntigravityTurnOutcome.ts";
 
 const USER_INPUT = 14;
 const PLANNER_RESPONSE = 15;
@@ -287,6 +292,24 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: true,
         },
       );
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+          [ERROR_MESSAGE, BAD_GATEWAY_ERROR],
+        ]),
+        {
+          ...reusable({
+            class: "provider_error",
+            message: "Bad Gateway: Failed to connect to backend API",
+            code: "502 Bad Gateway",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          resumeMaxAttempts: 3,
+          resumeInitialDelayMs: 2_000,
+        },
+      );
       // A prompt the watchdog retired keeps an absolute reset time but drops a relative one.
       assert.deepEqual(
         (yield* turn(
@@ -327,6 +350,8 @@ describe("watchAntigravityPromptOutcome", () => {
               retryable: true,
             }),
             resumeWith: "continue",
+            resumeMaxAttempts: 3,
+            resumeInitialDelayMs: 2_000,
           },
         );
       }
@@ -360,6 +385,8 @@ describe("watchAntigravityPromptOutcome", () => {
               retryable: true,
             }),
             resumeWith: "continue",
+            resumeMaxAttempts: 4,
+            resumeInitialDelayMs: 2_000,
           },
         );
       }
@@ -391,6 +418,8 @@ describe("watchAntigravityPromptOutcome", () => {
             retryable: true,
           }),
           resumeWith: "continue",
+          resumeMaxAttempts: 4,
+          resumeInitialDelayMs: 2_000,
         },
       );
       // Unrecognized non-HTTP errors still fall back to a generic non-auto-resuming provider error.
@@ -442,6 +471,8 @@ describe("watchAntigravityPromptOutcome", () => {
             retryable: true,
           }),
           resumeWith: "continue",
+          resumeMaxAttempts: 3,
+          resumeInitialDelayMs: 2_000,
         },
       );
       assert.equal(
@@ -612,4 +643,45 @@ describe("watchAntigravityPromptOutcome", () => {
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
+});
+
+describe("antigravityPromptFailure", () => {
+  it("classifies waiting-for-user-input prompt rejections and preserves other ACP request errors", () => {
+    const waitingError = new EffectAcpErrors.AcpRequestError({
+      code: -32603,
+      method: "session/prompt",
+      errorMessage:
+        "Can't add this prompt to session 91d7f004-b21f-4fcc-a2c1-96627282ef91: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again",
+    });
+    assert.isTrue(isAntigravityPromptWaitingForUserInputError(waitingError));
+    assert.isFalse(
+      isAntigravityPromptWaitingForUserInputError(
+        new EffectAcpErrors.AcpRequestError({
+          code: -32603,
+          method: "session/set_config_option",
+          errorMessage: waitingError.errorMessage,
+        }),
+      ),
+    );
+    const waitingFailure = antigravityPromptFailure(waitingError);
+    assert.equal(waitingFailure.class, "provider_error");
+    assert.equal(waitingFailure.code, "prompt_waiting_for_user_input");
+    assert.equal(waitingFailure.retryable, true);
+    assert.include(waitingFailure.message, "waiting for a permission or question answer");
+    assert.notInclude(waitingFailure.message, "91d7f004-b21f-4fcc-a2c1-96627282ef91");
+
+    const authFailure = antigravityPromptFailure(EffectAcpErrors.AcpRequestError.authRequired());
+    assert.include(authFailure.message, "sign in");
+
+    const otherFailure = antigravityPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32603,
+        method: "session/prompt",
+        errorMessage: "upstream rejected request with Bearer secret-token",
+      }),
+    );
+    assert.equal(otherFailure.code, "-32603");
+    assert.include(otherFailure.message, "Bearer [REDACTED]");
+    assert.notInclude(otherFailure.message, "secret-token");
+  });
 });

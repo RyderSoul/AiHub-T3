@@ -1,4 +1,5 @@
 import { CommandId, type RunId } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -40,6 +41,31 @@ import { continueRestartedRun } from "./RestartContinuation.ts";
 import { registerImmediateHardPurgeRunner, runDirectThreadHardCleanup } from "./ThreadDeletion.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
+const isProviderAdapterOpenSessionError = Schema.is(
+  ProviderAdapter.ProviderAdapterOpenSessionError,
+);
+
+const TRANSIENT_PROVIDER_STARTUP_BASE_DELAY_MS = 3_000;
+
+function isTransientProviderStartupError(cause: Cause.Cause<unknown>): boolean {
+  const visited = new Set<unknown>();
+  let current: unknown = Cause.squash(cause);
+  while (current !== undefined && current !== null && !visited.has(current)) {
+    visited.add(current);
+    if (isProviderAdapterOpenSessionError(current) && current.transient === true) {
+      return true;
+    }
+    current = typeof current === "object" && "cause" in current ? current.cause : undefined;
+  }
+  return false;
+}
+
+function retryDelayMsForFailedEffect(attemptCount: number, cause: Cause.Cause<unknown>): number {
+  const baseMs = isTransientProviderStartupError(cause)
+    ? TRANSIENT_PROVIDER_STARTUP_BASE_DELAY_MS
+    : 100;
+  return Math.min(30_000, baseMs * 2 ** Math.max(0, attemptCount - 1));
+}
 
 export class OrchestrationEffectExecutionError extends Schema.TaggedError<OrchestrationEffectExecutionError>()(
   "OrchestrationEffectExecutionError",
@@ -1099,7 +1125,7 @@ export const layerWithOptions = (
                     effectId: effect.id,
                     workerId,
                     error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                    delayMs: retryDelayMsForFailedEffect(effect.attemptCount, exit.cause),
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {

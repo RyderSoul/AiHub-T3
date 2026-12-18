@@ -10934,4 +10934,460 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "declines prompt-steering while an elicitation is pending and cancels/recycles if the prompt still fails",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-steer-pending-elicitation");
+        const threadId = ThreadId.make("thread-acp-steer-pending-elicitation");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let runtimeCount = 0;
+        let firstRuntimeCancels = 0;
+        let firstRuntimePrompts = 0;
+        let elicitationHandler: Parameters<RuntimeService["handleElicitation"]>[0] | undefined;
+        const firstStarted = yield* Deferred.make<void>();
+        const failFirstPrompt = yield* Deferred.make<void>();
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            makeRuntime: (runtimeInput) => {
+              const runtimeOrdinal = ++runtimeCount;
+              return makeMockRuntime({
+                childProcessSpawner,
+                mockAgentPath,
+                wrapRuntime: (runtime) => ({
+                  ...runtime,
+                  handleElicitation: (handler) =>
+                    Effect.sync(() => {
+                      if (runtimeOrdinal === 1) elicitationHandler = handler;
+                    }).pipe(Effect.andThen(runtime.handleElicitation(handler))),
+                  cancel:
+                    runtimeOrdinal === 1
+                      ? Effect.sync(() => {
+                          firstRuntimeCancels += 1;
+                        })
+                      : runtime.cancel,
+                  prompt: (payload, promptOptions) => {
+                    if (runtimeOrdinal > 1) {
+                      return runtime.prompt(payload, promptOptions);
+                    }
+                    firstRuntimePrompts += 1;
+                    return Effect.gen(function* () {
+                      if (promptOptions?.dispatched) {
+                        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                      }
+                      yield* Deferred.succeed(firstStarted, undefined);
+                      yield* Deferred.await(failFirstPrompt);
+                      return yield* new EffectAcpErrors.AcpRequestError({
+                        code: -32603,
+                        method: "session/prompt",
+                        errorMessage: "Prompt failed while awaiting elicitation",
+                      });
+                    });
+                  },
+                }),
+              })(runtimeInput);
+            },
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-pending-elicitation"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const until = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+          Effect.gen(function* () {
+            const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            while (true) {
+              const event = yield* Queue.take(events);
+              seen.push(event);
+              if (predicate(event)) return seen;
+            }
+          });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        if (sessionId == null) return assert.fail("expected native session id");
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "Start",
+          }),
+        );
+        yield* Deferred.await(firstStarted);
+        const startedEvent = (yield* until((event) => event.type === "provider_turn.updated")).at(
+          -1,
+        );
+        if (startedEvent?.type !== "provider_turn.updated") {
+          return assert.fail("expected provider_turn.updated");
+        }
+        const providerTurnId = startedEvent.providerTurn.id;
+        const elicitationFiber = yield* elicitationHandler!(
+          {
+            sessionId,
+            mode: "form",
+            message: "Choose one",
+            requestedSchema: {
+              type: "object",
+              properties: {
+                choice: { type: "string", enum: ["A", "B"] },
+              },
+              required: ["choice"],
+            },
+          },
+          { requestId: "req-acp-elicitation-1", method: "elicitation/create" },
+        ).pipe(Effect.forkScoped);
+        yield* until(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+        );
+
+        const declinedExit = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: RunId.make("run-1"),
+            providerThread,
+            providerTurnId,
+            message: {
+              messageId: MessageId.make("steer-during-elicitation"),
+              text: "Steer while waiting",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          })
+          .pipe(Effect.exit);
+        assert.isTrue(Exit.isFailure(declinedExit));
+        if (Exit.isFailure(declinedExit)) {
+          assert.instanceOf(
+            Cause.squash(declinedExit.cause),
+            ProviderAdapter.ProviderAdapterSteerDeclinedError,
+          );
+        }
+        assert.equal(firstRuntimePrompts, 1);
+        assert.equal(firstRuntimeCancels, 0);
+
+        yield* Deferred.succeed(failFirstPrompt, undefined);
+        const turn1Events = yield* until((event) => event.type === "turn.terminal");
+        const firstTerminal = turn1Events.at(-1);
+        assert.equal(firstTerminal?.type === "turn.terminal" && firstTerminal.status, "failed");
+        assert.equal(firstRuntimeCancels, 1);
+        assert.deepEqual(yield* Fiber.join(elicitationFiber), { action: "cancel" });
+        assert.isTrue(
+          turn1Events.some(
+            (event) =>
+              event.type === "runtime_request.updated" &&
+              event.runtimeRequest.status === "cancelled",
+          ),
+        );
+
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+            messageText: "Recover on next turn",
+          }),
+        );
+        const secondTerminal = (yield* until((event) => event.type === "turn.terminal")).at(-1);
+        assert.equal(
+          secondTerminal?.type === "turn.terminal" && secondTerminal.status,
+          "completed",
+        );
+        assert.equal(runtimeCount, 2);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "marks empty-catalog openSession/startTurn as transient and recycles the runtime after repeated empty catalogs",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-empty-catalog-recovery");
+        const threadId = ThreadId.make("thread-acp-empty-catalog-recovery");
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+
+        // Part 1: openSession empty catalog is marked transient so EffectWorker applies network backoff.
+        const emptyAdapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            applyModelSelection: () =>
+              Effect.fail(
+                EffectAcpErrors.AcpRequestError.invalidParams("No models available.", {
+                  reason: "empty_model_catalog",
+                }),
+              ),
+            makeRuntime: makeMockRuntime({ childProcessSpawner, mockAgentPath }),
+          },
+        });
+        const openError = yield* emptyAdapter
+          .openSession({
+            threadId,
+            providerSessionId: ProviderSessionId.make("provider-session-empty-open"),
+            modelSelection: { instanceId, model: "gemini-pro" },
+            runtimePolicy,
+          })
+          .pipe(Effect.flip);
+        assert.equal(openError._tag, "ProviderAdapterOpenSessionError");
+        assert.equal(
+          openError._tag === "ProviderAdapterOpenSessionError" && openError.transient,
+          true,
+        );
+
+        // Part 2: on an already-open session, startTurn marks empty-catalog failures transient and
+        // recycles the runtime after repeated empty catalogs.
+        let runtimeCount = 0;
+        let applyCalls = 0;
+        const recoveringAdapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            applyModelSelection: () =>
+              Effect.suspend(() => {
+                applyCalls += 1;
+                if (applyCalls === 2 || applyCalls === 3) {
+                  return Effect.fail(
+                    EffectAcpErrors.AcpRequestError.invalidParams("No models available.", {
+                      reason: "empty_model_catalog",
+                    }),
+                  );
+                }
+                return Effect.succeed("gemini-pro");
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => {
+                runtimeCount += 1;
+                return {
+                  ...runtime,
+                  prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+                };
+              },
+            }),
+          },
+        });
+        const session = yield* recoveringAdapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-empty-start-turn"),
+          modelSelection: { instanceId, model: "gemini-pro" },
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection: { instanceId, model: "gemini-pro" },
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        const makeRetryTurn = (ordinal: number) =>
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            modelSelection: { instanceId, model: "gemini-flash" },
+            runtimePolicy,
+            now,
+            ordinal,
+            messageText: "Recover automatically on empty catalog",
+          });
+        const firstRejection = yield* session.startTurn(makeRetryTurn(1)).pipe(Effect.flip);
+        assert.equal(firstRejection._tag, "ProviderAdapterTurnStartError");
+        assert.equal(
+          firstRejection._tag === "ProviderAdapterTurnStartError" &&
+            firstRejection.refusedBeforePrompt,
+          true,
+        );
+        assert.equal(
+          firstRejection._tag === "ProviderAdapterTurnStartError" && firstRejection.transient,
+          true,
+        );
+
+        const secondRejection = yield* session.startTurn(makeRetryTurn(1)).pipe(Effect.flip);
+        assert.equal(secondRejection._tag, "ProviderAdapterTurnStartError");
+        assert.equal(
+          secondRejection._tag === "ProviderAdapterTurnStartError" &&
+            secondRejection.refusedBeforePrompt,
+          true,
+        );
+        assert.equal(
+          secondRejection._tag === "ProviderAdapterTurnStartError" && secondRejection.transient,
+          true,
+        );
+
+        yield* session.startTurn(makeRetryTurn(1));
+        const events = Array.from(
+          yield* session.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        assert.equal(applyCalls, 4);
+        assert.equal(runtimeCount, 2, "recycled the degraded runtime after repeated empty catalog");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "retries resumable mid-turn network failures multiple times with backoff and cancels cleanly on Stop",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-multi-outcome-resume");
+        const threadId = ThreadId.make("thread-acp-multi-outcome-resume");
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const networkFailure = {
+          class: "transport_error",
+          message: "There was a network issue connecting to Antigravity. Retry this turn.",
+          code: "NETWORK_ERROR",
+          retryable: true,
+        } as const;
+        const promptTexts: Array<string> = [];
+        const observedAttempts: Array<number> = [];
+        let checks = 0;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          testHooks: {
+            outcomeResumeDelayMs: (attempt) => {
+              observedAttempts.push(attempt);
+              return 10 * attempt;
+            },
+          },
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            watchPromptOutcome: () =>
+              Effect.sync(() => {
+                checks += 1;
+                const outcome =
+                  checks <= 2
+                    ? {
+                        failure: networkFailure,
+                        threadDisposition: "reusable" as const,
+                        resumeWith: "continue",
+                        resumeMaxAttempts: 3,
+                        resumeInitialDelayMs: 2_000,
+                      }
+                    : undefined;
+                return () => Effect.succeed(outcome);
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: (payload) =>
+                  Effect.sync(() => {
+                    promptTexts.push(
+                      payload.prompt
+                        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                        .join("\n"),
+                    );
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-multi-outcome-resume"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "Survive transient network drops",
+          }),
+        );
+        const events = Array.from(
+          yield* session.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        assert.deepEqual(observedAttempts, [1, 2]);
+        assert.deepEqual(promptTexts.slice(1), ["continue", "continue"]);
+        const retryEvents = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "error" &&
+          event.turnItem.retry !== undefined
+            ? [
+                {
+                  title: event.turnItem.title,
+                  attempt: event.turnItem.retry.attempt,
+                  maxAttempts: event.turnItem.retry.maxAttempts,
+                  retryDelayMs: event.turnItem.retry.retryDelayMs,
+                },
+              ]
+            : [],
+        );
+        assert.deepEqual(retryEvents, [
+          { title: "Provider retry", attempt: 1, maxAttempts: 3, retryDelayMs: 10 },
+          { title: "Provider retry", attempt: 2, maxAttempts: 3, retryDelayMs: 20 },
+          { title: "Provider recovered", attempt: 2, maxAttempts: 3, retryDelayMs: 20 },
+        ]);
+      }).pipe(Effect.provide(layerTest)),
+  );
 });

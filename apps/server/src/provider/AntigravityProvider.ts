@@ -15,6 +15,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FiberHandle from "effect/FiberHandle";
@@ -59,7 +60,10 @@ const SIGN_IN_MESSAGE = "Sign in with Google to use Antigravity.";
 const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
 const EMPTY_MODEL_CATALOG_MESSAGE =
-  "Antigravity is signed in, but could not load models from the server. Check your network connection and refresh.";
+  "Antigravity is signed in, but could not load models from the server. T3 Code will retry automatically; check your network connection or refresh now.";
+const DEFAULT_CATALOG_RECOVERY_DELAYS_MS: ReadonlyArray<number> = [
+  5_000, 10_000, 20_000, 40_000, 60_000,
+];
 // Set while a finished quota read republishes, so that health check does not read again.
 // Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -70,6 +74,12 @@ const isOtherAccount = (previous: string | undefined, next: string | undefined) 
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
 });
+const RecoveringModelCatalog = Context.Reference<boolean>(
+  "t3/provider/AntigravityRecoveringModelCatalog",
+  {
+    defaultValue: () => false,
+  },
+);
 
 type SessionSetupResult = Pick<
   AcpSessionRuntime.AcpSessionRuntimeStartResult["sessionSetupResult"],
@@ -244,6 +254,9 @@ interface AntigravityProviderOptions {
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
   readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+  /** Background probe that re-reads the model catalog after a transient empty response. */
+  readonly recoverModelCatalog?: Effect.Effect<void>;
+  readonly catalogRecoveryDelaysMs?: ReadonlyArray<number>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -363,6 +376,40 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
   const usageRead = yield* FiberHandle.make();
+  const catalogRecovery = yield* FiberHandle.make();
+  const catalogRecoveryDelaysMs =
+    options.catalogRecoveryDelaysMs ?? DEFAULT_CATALOG_RECOVERY_DELAYS_MS;
+  const clearCatalogRecovery = Effect.flatMap(RecoveringModelCatalog, (recovering) =>
+    recovering ? Effect.void : FiberHandle.clear(catalogRecovery),
+  );
+  const scheduleCatalogRecovery = Effect.fn("AntigravityProvider.scheduleCatalogRecovery")(
+    function* () {
+      const recover = options.recoverModelCatalog;
+      if (!recover || !settings.enabled || catalogRecoveryDelaysMs.length === 0) return;
+      yield* FiberHandle.run(
+        catalogRecovery,
+        Effect.gen(function* () {
+          for (const delayMs of catalogRecoveryDelaysMs) {
+            yield* Effect.sleep(Duration.millis(delayMs));
+            const current = yield* SubscriptionRef.get(metadata);
+            if (
+              !settings.enabled ||
+              !current.modelCatalogDegraded ||
+              current.draft.auth.status !== "authenticated"
+            ) {
+              return;
+            }
+            yield* recover.pipe(Effect.provideService(RecoveringModelCatalog, true));
+            const after = yield* SubscriptionRef.get(metadata);
+            if (!after.modelCatalogDegraded || after.draft.auth.status !== "authenticated") {
+              return;
+            }
+          }
+        }),
+        { onlyIfMissing: true, startImmediately: false },
+      );
+    },
+  );
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
@@ -539,7 +586,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(!accountChanged);
+    if (initialized !== undefined) {
+      yield* refreshUsage(!accountChanged);
+      if (next.modelCatalogDegraded && next.draft.auth.status === "authenticated") {
+        yield* scheduleCatalogRecovery();
+      }
+    }
     return yield* options.stampIdentity(next.draft);
   });
 
@@ -685,6 +737,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         )
       : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    if (hasModels) {
+      yield* clearCatalogRecovery;
+    } else if ((yield* SubscriptionRef.get(metadata)).modelCatalogDegraded) {
+      yield* scheduleCatalogRecovery();
+    }
     if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }
@@ -743,6 +800,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : { ...state.draft, models },
       });
     });
+    if (models.length > 0) {
+      yield* clearCatalogRecovery;
+    } else if ((yield* SubscriptionRef.get(metadata)).modelCatalogDegraded) {
+      yield* scheduleCatalogRecovery();
+    }
   });
 
   const onAvailableCommands = Effect.fn("AntigravityProvider.onAvailableCommands")(function* (
@@ -783,6 +845,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* () {
+    yield* clearCatalogRecovery;
     yield* resetUsage;
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);

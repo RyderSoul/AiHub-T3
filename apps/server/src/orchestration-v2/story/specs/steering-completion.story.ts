@@ -52,6 +52,39 @@ describe("Spec: Steering & Completion Races", () => {
   );
 
   it.effect(
+    "preserves a pending live question when a steer is declined and runs the queued message after completion",
+    () => {
+      const t1 = Thread.ref("steer-declined-pending-question");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.emit(Provider.userInputRequest(t1, { id: "q-pending" })),
+
+        Story.when(Thread.steer(t1, "follow-up while waiting")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "follow-up while waiting" }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+
+        Story.runs(t1, ["running", "queued"]),
+        Story.projection(t1, (p) => {
+          const request = p.runtimeRequests.find((candidate) => candidate.id === "q-pending");
+          assert.equal(request?.status, "pending");
+        }),
+
+        Story.when(Thread.respond(t1, "q-pending", { answers: { choice: "Option A" } })),
+        Story.call(Provider.respondToRuntimeRequest, {
+          threadId: t1,
+          requestId: RuntimeRequestId.make("q-pending"),
+          answers: { choice: "Option A" },
+        }),
+        Story.succeed(Provider.respondToRuntimeRequest),
+
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "follow-up while waiting"),
+        Story.runs(t1, ["completed", "running"]),
+      );
+    },
+  );
+
+  it.effect(
     "queues a steering message when the provider supports neither native steering nor interrupt-restart",
     () => {
       const noSteerStory = Story.make({

@@ -5,6 +5,7 @@ import {
   CommandId,
   NodeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -15,6 +16,7 @@ import {
   VcsProcessExitError,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -672,4 +674,83 @@ it.effect.each([3, 4])(
         processLossCount > 3 ? ["recover-child"] : ["dispatch", "recover-child"],
       );
     }),
+);
+
+it.effect("uses longer backoff delays for transient provider open-session failures", () =>
+  Effect.gen(function* () {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const workerId = "worker-transient-open-backoff";
+    const recordedDelays: Array<number> = [];
+    const runAttempt = (attemptCount: number, transient: boolean) =>
+      Effect.gen(function* () {
+        const effectId = `effect:transient-backoff:${attemptCount}:${transient}`;
+        const claimedEffect: EffectOutbox.OrchestrationEffectV2 = {
+          id: effectId,
+          commandId: CommandId.make(`command:${effectId}`),
+          threadId,
+          request: { type: "provider-turn.start", runId },
+          status: "running",
+          attemptCount,
+          availableAt: now,
+          leaseOwner: workerId,
+          createdAt: now,
+          updatedAt: now,
+          completedAt: null,
+          lastError: null,
+        };
+        const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+          claimNext: () => Effect.succeedSome(claimedEffect),
+          awaitCancellation: () => Effect.never,
+          get: () => Effect.succeedSome(claimedEffect),
+          clearCancellation: () => Effect.void,
+          retry: ({ delayMs }) => {
+            recordedDelays.push(delayMs);
+            return Effect.succeed(true);
+          },
+        });
+        const openError = new ProviderAdapter.ProviderAdapterOpenSessionError({
+          driver: ProviderDriverKind.make("antigravity"),
+          providerSessionId: oldSessionId,
+          ...(transient ? { transient: true } : {}),
+          cause: new Error("empty catalog"),
+        });
+        const sessionOpenError = new ProviderSessionManager.ProviderSessionOpenError({
+          instanceId: ProviderInstanceId.make("antigravity"),
+          providerSessionId: oldSessionId,
+          cause: openError,
+        });
+        const turnStartError = new ProviderTurnStartService.ProviderTurnStartError({
+          runId,
+          cause: sessionOpenError,
+        });
+        const layerExecutor = Layer.succeed(
+          EffectWorker.OrchestrationEffectExecutorV2,
+          EffectWorker.OrchestrationEffectExecutorV2.of({
+            execute: () =>
+              Effect.fail(
+                new EffectWorker.OrchestrationEffectExecutionError({
+                  effectId,
+                  effectType: "provider-turn.start",
+                  cause: turnStartError,
+                }),
+              ),
+          }),
+        );
+        const layerWorker = EffectWorker.layerWithOptions({ workerId }).pipe(
+          Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+        );
+        yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+          Effect.flatMap((worker) => worker.runOnce()),
+          Effect.provide(layerWorker),
+        );
+      });
+
+    yield* runAttempt(1, true);
+    yield* runAttempt(2, true);
+    yield* runAttempt(3, true);
+    yield* runAttempt(4, true);
+    yield* runAttempt(1, false);
+
+    assert.deepEqual(recordedDelays, [3_000, 6_000, 12_000, 24_000, 100]);
+  }),
 );

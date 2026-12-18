@@ -1145,6 +1145,16 @@ export const AntigravityDriver: ProviderDriver<
       ),
       probe,
       probeUsage: usage.probe,
+      recoverModelCatalog: Effect.suspend((): Effect.Effect<void> =>
+        refreshModels().pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Antigravity automatic model catalog recovery failed", {
+              instanceId,
+              error,
+            }),
+          ),
+        ),
+      ),
       usageAccess,
       clearUsage: usage.clear,
       readAccountEmail: usage.accountEmail,

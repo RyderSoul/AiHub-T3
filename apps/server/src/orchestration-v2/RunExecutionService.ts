@@ -38,6 +38,7 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
@@ -715,6 +716,21 @@ export interface RunExecutionServiceV2Shape {
    * Pass the returned effect to `startRootRun`, which awaits it before prompting the provider.
    */
   readonly forkBaseline: (input: RunBaselineInput) => Effect.Effect<Effect.Effect<void>>;
+}
+
+const TRANSIENT_START_TURN_RETRY_DELAYS_MS: ReadonlyArray<number> = [3_000, 6_000, 12_000, 24_000];
+
+function isRetryableTransientTurnStartError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "ProviderAdapterTurnStartError" &&
+    "transient" in error &&
+    error.transient === true &&
+    "refusedBeforePrompt" in error &&
+    error.refusedBeforePrompt === true
+  );
 }
 
 export class RunExecutionServiceV2 extends Context.Service<
@@ -2362,6 +2378,53 @@ export const layer: Layer.Layer<
           input.message.attachments.length === 0 &&
           input.message.text.trim().toLowerCase() === "/compact";
         const { message: _message, ...resumeInput } = turnInput;
+        let cancelledDuringRetry = false;
+        const startTurnOnce = input.session
+          .startTurn(turnInput)
+          .pipe(
+            Effect.catch((error) =>
+              input.recoverLostNativeSession === undefined
+                ? Effect.fail(error)
+                : input
+                    .recoverLostNativeSession(turnInput, error)
+                    .pipe(
+                      Effect.flatMap((recovered) =>
+                        recovered === undefined
+                          ? Effect.fail(error)
+                          : Ref.set(latestProviderThread, recovered),
+                      ),
+                    ),
+            ),
+          );
+        const startTurnWithTransientRetry = Effect.gen(function* () {
+          for (let attempt = 0; ; attempt += 1) {
+            const started = yield* Effect.result(startTurnOnce);
+            if (Result.isSuccess(started)) return started.success;
+            const error = started.failure;
+            const retryDelayMs = isRetryableTransientTurnStartError(error)
+              ? TRANSIENT_START_TURN_RETRY_DELAYS_MS[attempt]
+              : undefined;
+            if (retryDelayMs === undefined) {
+              return yield* error;
+            }
+            yield* Effect.logWarning("orchestration V2 retrying transient provider turn start", {
+              runId: input.run.id,
+              driver: input.session.driver,
+              attempt: attempt + 1,
+              maxAttempts: TRANSIENT_START_TURN_RETRY_DELAYS_MS.length,
+              retryDelayMs,
+              error,
+            });
+            yield* Effect.sleep(Duration.millis(retryDelayMs));
+            if (input.shouldStartProviderTurn !== undefined) {
+              const stillOwned = yield* input.shouldStartProviderTurn();
+              if (!stillOwned) {
+                cancelledDuringRetry = true;
+                return;
+              }
+            }
+          }
+        });
         const startTurn =
           input.resume === true
             ? (input.session.resumeTurn?.({ ...resumeInput, messageId: input.message.messageId }) ??
@@ -2391,31 +2454,17 @@ export const layer: Layer.Layer<
                     }),
                   }),
                 ))
-              : input.session
-                  .startTurn(turnInput)
-                  .pipe(
-                    Effect.catch((error) =>
-                      input.recoverLostNativeSession === undefined
-                        ? Effect.fail(error)
-                        : input
-                            .recoverLostNativeSession(turnInput, error)
-                            .pipe(
-                              Effect.flatMap((recovered) =>
-                                recovered === undefined
-                                  ? Effect.fail(error)
-                                  : Ref.set(latestProviderThread, recovered),
-                              ),
-                            ),
-                    ),
-                  );
+              : startTurnWithTransientRetry;
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.
           Effect.tap(() =>
-            Fiber.await(providerEventFiber).pipe(
-              Effect.raceFirst(touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever)),
-              Effect.forkDetach,
-            ),
+            cancelledDuringRetry
+              ? Fiber.interrupt(providerEventFiber)
+              : Fiber.await(providerEventFiber).pipe(
+                  Effect.raceFirst(touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever)),
+                  Effect.forkDetach,
+                ),
           ),
           Effect.catchCause((cause) =>
             Effect.logError("orchestration V2 provider turn start failed", {
