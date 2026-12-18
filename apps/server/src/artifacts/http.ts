@@ -32,14 +32,8 @@ const authorizeArtifactWallRequest = Effect.fnUntraced(function* () {
   return session;
 });
 
-const authorizeArtifactWallFileRequest = Effect.fnUntraced(function* () {
-  const isLocal = yield* localRequest;
-  if (isLocal) return;
-  const session = yield* authenticateRawRouteWithScope(AuthOrchestrationReadScope);
-  if (session.method !== "bearer-access-token") {
-    return yield* Effect.fail("remote_cookie_forbidden" as const);
-  }
-});
+// Capability IDs are 256-bit random expiring tokens minted by `/list`; redact them from spans/logs.
+const ARTIFACT_FILE_ROUTE_OPTIONS = { redactedParams: ["id"] };
 
 export const routes = Layer.mergeAll(
   HttpRouter.add(
@@ -77,7 +71,8 @@ export const routes = Layer.mergeAll(
     "GET",
     "/api/artifact-wall/file/:id",
     Effect.gen(function* () {
-      yield* authorizeArtifactWallFileRequest();
+      // Browser `<img>`/`<video>` elements and external opens cannot attach bearer headers;
+      // this route authenticates by the expiring 256-bit capability `:id` (like `/api/assets/*`).
       const params = yield* HttpRouter.params;
       const request = yield* HttpServerRequest.HttpServerRequest;
       const wall = yield* ArtifactWall.ArtifactWall;
@@ -95,6 +90,7 @@ export const routes = Layer.mergeAll(
         request.headers.range,
       );
     }).pipe(Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 403 }))),
+    ARTIFACT_FILE_ROUTE_OPTIONS,
   ),
 );
 export const layer = routes.pipe(HttpRouter.provideRequest(ArtifactWall.layer));

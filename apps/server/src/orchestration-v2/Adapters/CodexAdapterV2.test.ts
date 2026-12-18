@@ -880,11 +880,15 @@ function withConfigReadBeforeTurnStart(
           namedThreads.add(params.threadId);
           exchanges.push(["thread/name/set", { threadId: params.threadId, name: threadName }, {}]);
         }
-        exchanges.push([
-          "config/read",
-          { cwd: params.cwd, includeLayers: false },
-          { config: {}, origins: {} },
-        ]);
+        if (transcriptReads > 0) {
+          transcriptReads -= 1;
+        } else {
+          exchanges.push([
+            "config/read",
+            { cwd: params.cwd, includeLayers: false },
+            { config: {}, origins: {} },
+          ]);
+        }
       }
       for (const [method, requestParams, response] of exchanges) {
         const id = frame.id + offset;
@@ -2794,7 +2798,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               args: [],
               env: { T3CODE_THREAD_ID: `thread-${scenario}` },
             },
-            "mcp_servers.switched": { url: "https://example.com/mcp", http_headers: {} },
+            "mcp_servers.switched.enabled": false,
+            "mcp_servers.switched-t3": { url: "https://example.com/mcp", http_headers: {} },
             "mcp_servers.remote.enabled": false,
             "mcp_servers.t3-code": {
               url: "http://127.0.0.1:43123/mcp",
@@ -2908,6 +2913,318 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.isUndefined(config.mcp_servers);
       assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "disables conflicting global MCP servers and aliases T3 overrides across stdio and HTTP transports",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "mcp-transport-conflict";
+        const nativeThreadId = "mcp-transport-conflict-thread";
+        const nativeTurnId = "mcp-transport-conflict-turn";
+        const prompt = "Check MCP tools.";
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-codex-mcp-conflict"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: `provider-session-${scenario}`,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: true,
+          tools: {
+            servers: [
+              {
+                name: "miaomiaowux",
+                transport: {
+                  type: "stdio",
+                  command: "t3",
+                  args: ["acp-mcp-bridge"],
+                  env: [{ name: "BRIDGE_TOKEN", value: "t3-bridge-secret", sensitive: true }],
+                },
+              },
+              {
+                name: "local-tool",
+                transport: {
+                  type: "http",
+                  url: "https://t3.example.com/mcp",
+                  headers: [{ name: "Authorization", value: "Bearer t3-http", sensitive: true }],
+                },
+              },
+              {
+                name: "colliding",
+                transport: {
+                  type: "stdio",
+                  command: "node",
+                  args: ["bridge.js"],
+                  env: [],
+                },
+              },
+            ],
+            disabledSkills: [],
+            fingerprint: "conflict",
+          },
+        });
+        const requests: Array<{ readonly method: string; readonly params: unknown }> = [];
+        const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+        const turnStartParams = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId,
+          codexInput: [{ type: "text", text: prompt }],
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          hasT3Mcp: true,
+          browserToolsAvailable: true,
+        });
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...preamble.slice(0, 3),
+              {
+                type: "expect_outbound",
+                label: "config/read",
+                frame: { id: 2, method: "config/read", params: { includeLayers: false } },
+              },
+              {
+                type: "emit_inbound",
+                label: "config/read",
+                frame: {
+                  id: 2,
+                  result: {
+                    config: {
+                      mcp_servers: {
+                        // Global HTTP server colliding with T3 stdio override.
+                        miaomiaowux: {
+                          url: "https://global.example.com/mcp",
+                          http_headers: { Authorization: "Bearer global-secret" },
+                          bearer_token_env_var: "GLOBAL_MMWX_TOKEN",
+                          env_http_headers: { "X-Env": "GLOBAL_ENV" },
+                        },
+                        // Global stdio server colliding with T3 HTTP override.
+                        "local-tool": {
+                          command: "python3",
+                          args: ["local.py"],
+                          env: { GLOBAL_ONLY: "1" },
+                          env_vars: ["HOME"],
+                          cwd: "/global/cwd",
+                        },
+                        // Global HTTP server whose `-t3` alias is already occupied.
+                        colliding: {
+                          url: "https://colliding.example.com/mcp",
+                        },
+                        "colliding-t3": {
+                          url: "https://existing-alias.example.com/mcp",
+                        },
+                        // Unrelated global servers must stay untouched.
+                        keep_http: {
+                          url: "https://keep.example.com/mcp",
+                          http_headers: { Authorization: "Bearer keep-secret" },
+                        },
+                        keep_stdio: {
+                          command: "node",
+                          args: ["keep.js"],
+                        },
+                      },
+                    },
+                    origins: {},
+                  },
+                },
+              },
+              ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
+              {
+                type: "expect_outbound",
+                label: "thread/name/set",
+                frame: {
+                  id: 4,
+                  method: "thread/name/set",
+                  params: { name: CODEX_TEST_THREAD_TITLE, threadId: nativeThreadId },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "thread/name/set",
+                frame: { id: 4, result: {} },
+              },
+              {
+                type: "expect_outbound",
+                label: "config/read-turn",
+                frame: { id: 5, method: "config/read", params: { includeLayers: false } },
+              },
+              {
+                type: "emit_inbound",
+                label: "config/read-turn",
+                frame: {
+                  id: 5,
+                  result: {
+                    config: {
+                      mcp_servers: {
+                        miaomiaowux: {
+                          url: "https://global.example.com/mcp",
+                          http_headers: { Authorization: "Bearer global-secret" },
+                        },
+                        "local-tool": {
+                          command: "python3",
+                          args: ["local.py"],
+                        },
+                        colliding: {
+                          url: "https://colliding.example.com/mcp",
+                        },
+                        "colliding-t3": {
+                          url: "https://existing-alias.example.com/mcp",
+                        },
+                        keep_http: {
+                          url: "https://keep.example.com/mcp",
+                        },
+                        keep_stdio: {
+                          command: "node",
+                        },
+                      },
+                    },
+                    origins: {},
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                label: "turn/start",
+                frame: { id: 6, method: "turn/start", params: turnStartParams },
+              },
+              withReplayRequestId(preamble[6]!, 6),
+              preamble[7]!,
+              {
+                type: "emit_inbound",
+                label: "item/completed/aliased-mcp-tool",
+                frame: {
+                  method: "item/completed",
+                  params: {
+                    item: {
+                      type: "mcpToolCall",
+                      id: "aliased-tool-1",
+                      server: "miaomiaowux-t3",
+                      tool: "server_list",
+                      status: "completed",
+                      arguments: {},
+                      result: { content: [{ type: "text", text: "ok" }] },
+                    },
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "turn/completed",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: { id: nativeTurnId, items: [], status: "completed", error: null },
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                label: "mcpServer/tool/call-aliased",
+                frame: {
+                  id: 7,
+                  method: "mcpServer/tool/call",
+                  params: {
+                    threadId: nativeThreadId,
+                    server: "miaomiaowux-t3",
+                    tool: "server_list",
+                    arguments: {},
+                  },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "mcpServer/tool/call-aliased",
+                frame: {
+                  id: 7,
+                  result: { content: [{ type: "text", text: "ok" }] },
+                },
+              },
+            ],
+          }),
+          () => Effect.void,
+          (method, params) =>
+            Effect.sync(() => {
+              if (method === "thread/start" || method === "mcpServer/tool/call") {
+                requests.push({ method, params });
+              }
+            }),
+        );
+
+        const startParams = requests.find((request) => request.method === "thread/start")
+          ?.params as { readonly config: Record<string, unknown> } | undefined;
+        assert.isDefined(startParams);
+        const startConfig = startParams.config;
+
+        // Global HTTP + T3 stdio: disable global HTTP and inject stdio under a clean alias.
+        assert.isUndefined(startConfig["mcp_servers.miaomiaowux"]);
+        assert.equal(startConfig["mcp_servers.miaomiaowux.enabled"], false);
+        assert.deepEqual(startConfig["mcp_servers.miaomiaowux-t3"], {
+          command: "t3",
+          args: ["acp-mcp-bridge"],
+          env: {
+            BRIDGE_TOKEN: "t3-bridge-secret",
+            T3CODE_THREAD_ID: `thread-${scenario}`,
+          },
+        });
+
+        // Global stdio + T3 HTTP: disable global stdio, skip thread-id env injection, and alias HTTP.
+        assert.isUndefined(startConfig["mcp_servers.local-tool"]);
+        assert.isUndefined(startConfig["mcp_servers.local-tool.env.T3CODE_THREAD_ID"]);
+        assert.equal(startConfig["mcp_servers.local-tool.enabled"], false);
+        assert.deepEqual(startConfig["mcp_servers.local-tool-t3"], {
+          url: "https://t3.example.com/mcp",
+          http_headers: { Authorization: "Bearer t3-http" },
+        });
+
+        // Alias collision: `colliding-t3` already exists globally, so allocate `colliding-t3-2`.
+        assert.isUndefined(startConfig["mcp_servers.colliding"]);
+        assert.isUndefined(startConfig["mcp_servers.colliding-t3"]);
+        assert.equal(startConfig["mcp_servers.colliding.enabled"], false);
+        assert.deepEqual(startConfig["mcp_servers.colliding-t3-2"], {
+          command: "node",
+          args: ["bridge.js"],
+          env: { T3CODE_THREAD_ID: `thread-${scenario}` },
+        });
+
+        // Non-conflicting global servers stay untouched (and stdio still gets T3CODE_THREAD_ID).
+        assert.isUndefined(startConfig["mcp_servers.keep_http"]);
+        assert.isUndefined(startConfig["mcp_servers.keep_http.enabled"]);
+        assert.equal(
+          startConfig["mcp_servers.keep_stdio.env.T3CODE_THREAD_ID"],
+          `thread-${scenario}`,
+        );
+
+        // Runtime tool calls project back to canonical server name, and mcpApps calls translate back to alias.
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("conflict-attempt"),
+            text: prompt,
+          }),
+        );
+        yield* harness.firstTerminal;
+        const toolItem = harness.events.find(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "dynamic_tool" &&
+            event.turnItem.toolName === "miaomiaowux.server_list",
+        );
+        assert.isDefined(toolItem);
+
+        const callResult = yield* harness.runtime.mcpApps!.callTool({
+          providerThread: harness.providerThread,
+          server: "miaomiaowux",
+          tool: "server_list",
+          arguments: {},
+        });
+        assert.deepEqual(callResult.content, [{ type: "text", text: "ok" }]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
