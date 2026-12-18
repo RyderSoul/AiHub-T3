@@ -7,7 +7,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "node:path";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+  type ProviderInstallState,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -889,5 +895,187 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* TestClock.adjust("250 millis");
       expect(yield* Queue.take(probes)).toBe(true);
     }),
+  );
+
+  it.effect("updates a managed Codex runtime via managedUpdate and reports version advisory", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const sharedHome = NodePath.join(serverConfig.stateDir, "managed-codex-update-home");
+      const installation = yield* CodexInstallation.CodexInstallation;
+      let refreshed = 0;
+      let currentState: ProviderInstallState = {
+        driver: CodexDriver.driverKind,
+        operationId: null,
+        phase: "succeeded",
+        source: "managed",
+        downloadedBytes: 0,
+        totalBytes: null,
+        version: "0.166.0",
+        installedVersion: "0.166.0",
+        executablePath: "/managed/tools/codex/0.166.0/bin/codex",
+        canRemove: true,
+        message: null,
+      };
+      const progressLines: Array<string> = [];
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-managed-update"),
+        displayName: "Managed Codex",
+        enabled: false,
+        environment: [],
+        config: { ...CodexDriver.defaultConfig(), setupMode: "managed", homePath: sharedHome },
+      }).pipe(
+        Effect.provideService(
+          CodexInstallation.CodexInstallation,
+          CodexInstallation.CodexInstallation.of({
+            ...installation,
+            managedDirectory: "/managed/tools/codex",
+            state: Effect.sync(() => currentState),
+            checkForUpdate: Effect.sync(() => {
+              currentState = { ...currentState, version: "0.179.0" };
+            }),
+            refreshForUpdate: Effect.sync(() => {
+              refreshed += 1;
+              currentState = { ...currentState, version: "0.179.0" };
+            }),
+            start: Effect.sync(() => {
+              currentState = {
+                ...currentState,
+                operationId: "op-1",
+                phase: "downloading",
+                message: "Downloading Codex.",
+              };
+              return currentState;
+            }),
+            changes: Stream.make(
+              {
+                ...currentState,
+                operationId: "op-1",
+                phase: "downloading" as const,
+                message: "Downloading Codex.",
+              },
+              {
+                ...currentState,
+                operationId: "op-1",
+                phase: "extracting" as const,
+                message: "Extracting Codex.",
+              },
+              {
+                ...currentState,
+                operationId: "op-1",
+                phase: "succeeded" as const,
+                version: "0.179.0",
+                installedVersion: "0.179.0",
+                executablePath: "/managed/tools/codex/0.179.0/bin/codex",
+                message: null,
+              },
+            ),
+          }),
+        ),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+      );
+
+      const capabilities = yield* instance.snapshot.resolveMaintenance();
+      expect(capabilities.managedUpdate?.lockKey).toBe("codex-managed");
+      const latestVersion = yield* resolveLatestProviderVersion(capabilities).pipe(
+        Effect.provide(ProviderLatestVersions.layer),
+      );
+      expect(latestVersion).toBe("0.179.0");
+      expect(
+        createProviderVersionAdvisory({
+          driver: CodexDriver.driverKind,
+          currentVersion: "0.166.0",
+          latestVersion,
+          maintenanceCapabilities: capabilities,
+        }),
+      ).toMatchObject({
+        status: "behind_latest",
+        latestVersion: "0.179.0",
+        canUpdate: true,
+        updateCommand: null,
+      });
+
+      yield* capabilities.managedUpdate!.run((line) =>
+        Effect.sync(() => {
+          progressLines.push(line);
+        }),
+      );
+      expect(refreshed).toBe(1);
+      expect(progressLines).toEqual(["Downloading Codex.", "Extracting Codex."]);
+    }),
+  );
+
+  it.effect(
+    "explains when an existing Codex instance points inside T3's managed directory",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const tempDir = yield* fs
+          .makeTempDirectoryScoped({ prefix: "t3-codex-managed-dir-advisory-" })
+          .pipe(Effect.flatMap((directory) => fs.realPath(directory)));
+        const managedDirectory = NodePath.join(tempDir, "tools", "codex");
+        const binaryPath = NodePath.join(managedDirectory, "0.166.0", "bin", "codex");
+        yield* fs.makeDirectory(NodePath.dirname(binaryPath), { recursive: true });
+        yield* fs.writeFileString(binaryPath, "#!/bin/sh\n");
+        yield* fs.chmod(binaryPath, 0o755);
+
+        const installation = yield* CodexInstallation.CodexInstallation;
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make("codex-managed-binary-path"),
+          displayName: "Codex custom managed path",
+          enabled: false,
+          environment: [{ name: "PATH", value: "", sensitive: false }],
+          config: {
+            ...CodexDriver.defaultConfig(),
+            binaryPath,
+            homePath: NodePath.join(tempDir, "codex-home"),
+          },
+        }).pipe(
+          Effect.provideService(
+            CodexInstallation.CodexInstallation,
+            CodexInstallation.CodexInstallation.of({
+              ...installation,
+              managedDirectory,
+              checkForUpdate: Effect.void,
+              refreshForUpdate: Effect.void,
+              state: Effect.succeed({
+                driver: CodexDriver.driverKind,
+                operationId: null,
+                phase: "succeeded",
+                source: "managed",
+                downloadedBytes: 0,
+                totalBytes: null,
+                version: "0.179.0",
+                installedVersion: "0.166.0",
+                executablePath: binaryPath,
+                canRemove: true,
+                message: null,
+              }),
+            }),
+          ),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+        );
+
+        const capabilities = yield* instance.snapshot
+          .resolveMaintenance()
+          .pipe(Effect.provideService(HostProcess.Environment, { PATH: "" }));
+        const latestVersion = yield* resolveLatestProviderVersion(capabilities).pipe(
+          Effect.provide(ProviderLatestVersions.layer),
+        );
+        expect(latestVersion).toBe("0.179.0");
+        expect(
+          createProviderVersionAdvisory({
+            driver: CodexDriver.driverKind,
+            currentVersion: "0.166.0",
+            latestVersion,
+            maintenanceCapabilities: capabilities,
+          }),
+        ).toMatchObject({
+          status: "behind_latest",
+          canUpdate: false,
+          updateCommand: null,
+          message: `Version 0.179.0 is out. Binary path points to T3 Code's versioned managed Codex runtime (${binaryPath}). Clear Binary path to use a system Codex CLI, or switch to managed mode.`,
+        });
+      }),
+    { skip: windowsHost },
   );
 });

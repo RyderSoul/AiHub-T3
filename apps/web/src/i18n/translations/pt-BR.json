@@ -21818,6 +21818,33 @@
   "c3d8eeb0eb52e4da": "Disponível",
   "ae7501d6e36b6604": "Versão sem suporte",
   "ba7fdeef79575be4": "Versão com problemas conhecidos",
+  "ad4bd7574fe703f9": "Instale a atualização agora ou revise as configurações do provedor.",
+  "7a46250cbd217d90": [
+    "A versão ",
+    ["version"],
+    " foi lançada. O caminho do binário aponta para o runtime Codex gerenciado e versionado do T3 Code (",
+    ["path"],
+    "). Limpe o caminho do binário para usar uma CLI Codex do sistema ou alterne para o modo gerenciado."
+  ],
+  "d85ba759ee4591dd": [
+    "A versão ",
+    ["version"],
+    " foi lançada. O codex no PATH resolve para o runtime Codex gerenciado e versionado do T3 Code (",
+    ["path"],
+    "). Remova essa entrada do PATH ou link simbólico, ou instale o Codex com npm, Homebrew ou o instalador da OpenAI."
+  ],
+  "5de086a5a690753c": [
+    "A versão ",
+    ["version"],
+    " foi lançada. O T3 Code executa ",
+    ["path"],
+    "; atualize-o com o aplicativo ou ferramenta que o instalou."
+  ],
+  "b30d7885d9bd272a": [
+    "A versão ",
+    ["version"],
+    " foi lançada. Atualize-o com o aplicativo ou ferramenta que o instalou."
+  ],
   "2b9999cdd82a2860": ["Use ", ["version"], " para suporte completo."],
   "cbd76164d9b3af6b": "Atualize para ter suporte completo.",
   "de77a717df4b04a4": ["Atualização disponível: instale ", ["version"], "."],

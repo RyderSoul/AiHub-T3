@@ -21873,6 +21873,33 @@
   "c3d8eeb0eb52e4da": "Verfügbar",
   "ae7501d6e36b6604": "Nicht unterstützte Version",
   "ba7fdeef79575be4": "Bekanntermaßen fehlerhafte Version",
+  "ad4bd7574fe703f9": "Installiere das Update jetzt oder prüfe die Anbietereinstellungen.",
+  "7a46250cbd217d90": [
+    "Version ",
+    ["version"],
+    " ist verfügbar. Der Binärpfad zeigt auf die versionierte verwaltete Codex-Laufzeit von T3 Code (",
+    ["path"],
+    "). Leere den Binärpfad für eine System-Codex-CLI oder wechsle in den verwalteten Modus."
+  ],
+  "d85ba759ee4591dd": [
+    "Version ",
+    ["version"],
+    " ist verfügbar. codex im PATH verweist auf die versionierte verwaltete Codex-Laufzeit von T3 Code (",
+    ["path"],
+    "). Entferne diesen PATH-Eintrag oder Symlink oder installiere Codex mit npm, Homebrew oder dem offiziellen OpenAI-Installer."
+  ],
+  "5de086a5a690753c": [
+    "Version ",
+    ["version"],
+    " ist verfügbar. T3 Code führt ",
+    ["path"],
+    " aus; aktualisiere es mit der App oder dem Tool, das es installiert hat."
+  ],
+  "b30d7885d9bd272a": [
+    "Version ",
+    ["version"],
+    " ist verfügbar. Aktualisiere es mit der App oder dem Tool, das es installiert hat."
+  ],
   "2b9999cdd82a2860": ["Verwende ", ["version"], " für volle Unterstützung."],
   "cbd76164d9b3af6b": "Aktualisiere für volle Unterstützung.",
   "de77a717df4b04a4": ["Update verfügbar: installiere ", ["version"], "."],

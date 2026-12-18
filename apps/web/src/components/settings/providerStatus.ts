@@ -142,6 +142,46 @@ const COMPATIBILITY_TITLES = {
   broken: msg("Known broken version"),
 } as const;
 
+const MANUAL_UPDATE_WITH_PATH_PATTERN =
+  /^Version (\S+) is out\. T3 Code runs (.+); update it with the app or tool that installed it\.$/;
+const MANUAL_UPDATE_WITHOUT_PATH_PATTERN =
+  /^Version (\S+) is out\. Update it with the app or tool that installed it\.$/;
+const CODEX_MANAGED_BINARY_PATH_PATTERN =
+  /^Version (\S+) is out\. Binary path points to T3 Code's versioned managed Codex runtime \((.+)\)\. Clear Binary path to use a system Codex CLI, or switch to managed mode\.$/;
+const CODEX_MANAGED_PATH_ENTRY_PATTERN =
+  /^Version (\S+) is out\. codex on PATH resolves to T3 Code's versioned managed Codex runtime \((.+)\)\. Remove that PATH entry or symlink, or install Codex with npm, Homebrew, or OpenAI's installer\.$/;
+
+function formatVersionAdvisoryMessage(message: string, resolve: MessageResolver): string {
+  if (message === "Install the update now or review provider settings.") {
+    return resolve(msg("Install the update now or review provider settings."));
+  }
+  const managedBinaryPath = CODEX_MANAGED_BINARY_PATH_PATTERN.exec(message);
+  if (managedBinaryPath) {
+    return resolve(
+      msg`Version ${{ version: managedBinaryPath[1]! }} is out. Binary path points to T3 Code's versioned managed Codex runtime (${{ path: managedBinaryPath[2]! }}). Clear Binary path to use a system Codex CLI, or switch to managed mode.`,
+    );
+  }
+  const managedPathEntry = CODEX_MANAGED_PATH_ENTRY_PATTERN.exec(message);
+  if (managedPathEntry) {
+    return resolve(
+      msg`Version ${{ version: managedPathEntry[1]! }} is out. codex on PATH resolves to T3 Code's versioned managed Codex runtime (${{ path: managedPathEntry[2]! }}). Remove that PATH entry or symlink, or install Codex with npm, Homebrew, or OpenAI's installer.`,
+    );
+  }
+  const manualWithPath = MANUAL_UPDATE_WITH_PATH_PATTERN.exec(message);
+  if (manualWithPath) {
+    return resolve(
+      msg`Version ${{ version: manualWithPath[1]! }} is out. T3 Code runs ${{ path: manualWithPath[2]! }}; update it with the app or tool that installed it.`,
+    );
+  }
+  const manualWithoutPath = MANUAL_UPDATE_WITHOUT_PATH_PATTERN.exec(message);
+  if (manualWithoutPath) {
+    return resolve(
+      msg`Version ${{ version: manualWithoutPath[1]! }} is out. Update it with the app or tool that installed it.`,
+    );
+  }
+  return message;
+}
+
 export function getProviderVersionAdvisoryPresentation(
   advisory: ServerProviderVersionAdvisory | undefined,
   compatibility?: ServerProviderCompatibilityAdvisory | undefined,
@@ -197,11 +237,11 @@ export function getProviderVersionAdvisoryPresentation(
 
   return {
     title: resolve(msg("Update available")),
-    detail:
-      advisory.message ??
-      (versionLabel
+    detail: advisory.message
+      ? formatVersionAdvisoryMessage(advisory.message, resolve)
+      : versionLabel
         ? resolve(msg`Update available: install ${{ version: versionLabel }}.`)
-        : resolve(msg("Update available: install the latest provider version."))),
+        : resolve(msg("Update available: install the latest provider version.")),
     updateCommand: advisory.updateCommand,
     emphasis: "normal" as const,
     targetVersion: null,

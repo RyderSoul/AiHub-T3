@@ -21910,6 +21910,33 @@
   "c3d8eeb0eb52e4da": "Disponible",
   "ae7501d6e36b6604": "Version non prise en charge",
   "ba7fdeef79575be4": "Version connue comme défectueuse",
+  "ad4bd7574fe703f9": "Installez la mise à jour maintenant ou vérifiez les paramètres du fournisseur.",
+  "7a46250cbd217d90": [
+    "La version ",
+    ["version"],
+    " est disponible. Le chemin du binaire pointe vers le runtime Codex géré et versionné de T3 Code (",
+    ["path"],
+    "). Effacez le chemin du binaire pour utiliser une CLI Codex système ou passez en mode géré."
+  ],
+  "d85ba759ee4591dd": [
+    "La version ",
+    ["version"],
+    " est disponible. codex dans PATH pointe vers le runtime Codex géré et versionné de T3 Code (",
+    ["path"],
+    "). Supprimez cette entrée PATH ou ce lien symbolique, ou installez Codex avec npm, Homebrew ou le programme d’installation d’OpenAI."
+  ],
+  "5de086a5a690753c": [
+    "La version ",
+    ["version"],
+    " est disponible. T3 Code exécute ",
+    ["path"],
+    " ; mettez-le à jour avec l’application ou l’outil qui l’a installé."
+  ],
+  "b30d7885d9bd272a": [
+    "La version ",
+    ["version"],
+    " est disponible. Mettez-le à jour avec l’application ou l’outil qui l’a installé."
+  ],
   "2b9999cdd82a2860": ["Utilisez ", ["version"], " pour une prise en charge complète."],
   "cbd76164d9b3af6b": "Mettez à jour pour une prise en charge complète.",
   "de77a717df4b04a4": ["Mise à jour disponible : installez ", ["version"], "."],

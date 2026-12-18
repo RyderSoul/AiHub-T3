@@ -4,8 +4,9 @@ import {
   type ProviderInstallState,
   type ServerProviderCompatibilityAdvisory,
 } from "@t3tools/contracts";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
-import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
+import { cliArchiveTarCommand, parseChecksums } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath, resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -29,6 +30,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as NodeCrypto from "node:crypto";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   isLauncherExecutable,
   localBinaryFingerprint,
@@ -39,7 +41,11 @@ import * as ModelManifest from "./ModelManifest.ts";
 
 const DRIVER = ProviderDriverKind.make("codex");
 const STAGING_STALE_AFTER_MS = 24 * 60 * 60_000;
-// An upstream release has no recorded size; current packages are about 160 MB.
+const UPDATE_CHECK_INTERVAL_MS = 60 * 60_000;
+const UPDATE_CHECK_TIMEOUT = "20 seconds";
+const UPSTREAM_LATEST_URL = "https://registry.npmjs.org/@openai/codex/latest";
+const UPSTREAM_RELEASES_URL = "https://github.com/openai/codex/releases/download";
+// An upstream release has no recorded size; current packages are about 180 MB.
 const UPSTREAM_MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const Version = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/u));
 const ActiveRelease = Schema.Struct({ version: Version });
@@ -60,6 +66,8 @@ const decodeNpmCodexPackage = Schema.decodeEffect(
   ),
 );
 const decodeVersion = Schema.decodeUnknownEffect(Version);
+const decodeNpmLatest = Schema.decodeUnknownEffect(Schema.Struct({ version: Version }));
+const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(InstalledRelease));
 const encodeActive = Schema.encodeEffect(Schema.fromJsonString(ActiveRelease));
 export interface CodexReleaseAsset {
@@ -72,46 +80,46 @@ export interface CodexReleaseAsset {
 }
 const RELEASES: Readonly<Record<string, CodexReleaseAsset>> = {
   "darwin-arm64": {
-    version: "0.166.0",
+    version: "0.179.0",
     target: "aarch64-apple-darwin",
-    url: "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-package-aarch64-apple-darwin.tar.gz",
-    sha256: "55a440cb579f970abe7c79ab181e54b0ea4c419be99f333bbd868eebac9c21f0",
-    archiveBytes: 165951869,
+    url: "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-aarch64-apple-darwin.tar.gz",
+    sha256: "f5ddaf7d46079c0129c96a7f338aaa45720dc01ff0c27354c211e7beeecc9333",
+    archiveBytes: 175895402,
   },
   "darwin-x64": {
-    version: "0.166.0",
+    version: "0.179.0",
     target: "x86_64-apple-darwin",
-    url: "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-package-x86_64-apple-darwin.tar.gz",
-    sha256: "1cb65690230be5982c654ba2655e3a3b594dce9c55b780e78bfdfeff829d7ad9",
-    archiveBytes: 180076524,
+    url: "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-x86_64-apple-darwin.tar.gz",
+    sha256: "5010d99ff76640592280ef1a9af4b784ea7dd035baddca03894bc32892c03f61",
+    archiveBytes: 190376738,
   },
   "linux-arm64": {
-    version: "0.166.0",
+    version: "0.179.0",
     target: "aarch64-unknown-linux-musl",
-    url: "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
-    sha256: "7821b77dda2e6283fb1f63f3165177a271da8833e857cf673c6ca1c9db3bfcc6",
-    archiveBytes: 187370368,
+    url: "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-aarch64-unknown-linux-musl.tar.gz",
+    sha256: "2e03124a73bd05e332fca1d82beccdcdc05890ec3629fba919aa4044bec7d179",
+    archiveBytes: 199794820,
   },
   "linux-x64": {
-    version: "0.166.0",
+    version: "0.179.0",
     target: "x86_64-unknown-linux-musl",
-    url: "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
-    sha256: "1d44b28bc4ac9937d7d3532264baa68a507ce364956a0d4ebb856f331cdee254",
-    archiveBytes: 199694962,
+    url: "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-x86_64-unknown-linux-musl.tar.gz",
+    sha256: "415bdd1152999b6d54c36986fb8f0b6fcf0ed6dfd1fdeab6f3137273cf1eb3cf",
+    archiveBytes: 197932681,
   },
   "win32-arm64": {
-    version: "0.166.0",
+    version: "0.179.0",
     target: "aarch64-pc-windows-msvc",
-    url: "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-package-aarch64-pc-windows-msvc.tar.gz",
-    sha256: "9383152a72f97bb5dd148493c8214e4fed38d805aa2c3297cb3739f7f130becf",
-    archiveBytes: 187024318,
+    url: "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-aarch64-pc-windows-msvc.tar.gz",
+    sha256: "0e5247554fdec87255c6c3d660e9f73ed5ed2d5728480d93fc808a7c3778ce6c",
+    archiveBytes: 191446397,
   },
   "win32-x64": {
-    version: "0.166.0",
+    version: "0.179.0",
     target: "x86_64-pc-windows-msvc",
-    url: "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-package-x86_64-pc-windows-msvc.tar.gz",
-    sha256: "d559bb88e74d471265857b93b7f19bc250dae527673b9191b33534478093f6bc",
-    archiveBytes: 202589789,
+    url: "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-package-x86_64-pc-windows-msvc.tar.gz",
+    sha256: "8de841b1c6a3615a95f573ea20825d8b1f7f3c545a8dc6ebc5c1e0fcb0c1cf16",
+    archiveBytes: 207424517,
   },
 };
 const resolveCodexReleaseAsset = (platform: NodeJS.Platform, arch: string) =>
@@ -157,6 +165,8 @@ interface CodexInstallationService {
    * through `state.version` when it is newer than the managed install.
    */
   readonly checkForUpdate: Effect.Effect<void>;
+  /** Explicitly checks OpenAI's newest Codex release, bypassing the hourly cache. */
+  readonly refreshForUpdate: Effect.Effect<void>;
   readonly remove: (
     protectedBinaryPaths?: ReadonlyArray<string>,
   ) => Effect.Effect<void, CodexInstallationError>;
@@ -169,13 +179,33 @@ export class CodexInstallation extends Context.Service<
     CodexInstallation,
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      return yield* makeCodexInstallation({ baseDir: config.baseDir });
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const homeDirectory = yield* HostProcess.HomeDirectory;
+      return yield* makeCodexInstallation({
+        baseDir: config.baseDir,
+        updateChecksEnabled: settings.getSettings.pipe(
+          Effect.map((value) => value.enableProviderUpdateChecks),
+          Effect.orElseSucceed(() => false),
+        ),
+        protectedBinaryPaths: settings.getSettings.pipe(
+          Effect.map((value) =>
+            Object.values(value.providerInstances).flatMap((entry) => {
+              if (!hasBinaryPath(entry.config)) return [];
+              const trimmed = entry.config.binaryPath.trim();
+              return trimmed ? [expandHomePath(trimmed, homeDirectory)] : [];
+            }),
+          ),
+          Effect.orElseSucceed((): ReadonlyArray<string> => []),
+        ),
+      });
     }),
   );
 }
 export interface CodexInstallationOptions {
   readonly baseDir: string;
   readonly releaseAsset?: CodexReleaseAsset | null;
+  readonly updateChecksEnabled?: Effect.Effect<boolean>;
+  readonly protectedBinaryPaths?: Effect.Effect<ReadonlyArray<string>>;
   readonly validate?: (
     executable: CodexExecutable,
     expectedVersion: string,
@@ -212,6 +242,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const leases = new Map<string, number>();
   let running: { readonly operationId: string; readonly fiber: Fiber.Fiber<void> } | undefined;
   let upstream: CodexReleaseAsset | null = null;
+  let upstreamCheckedAt: number | null = null;
 
   // A local Codex is used as is, so only a managed install is ever updated.
   const managedVersion = (current: ProviderInstallState) =>
@@ -320,18 +351,71 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       ? installedVersion
       : null;
   });
-  // Automatic upstream npm/GitHub update checks are disabled in this fork.
+  // npm names the latest stable release; its GitHub release lists the package
+  // checksums, so an upstream update stays SHA-256 verified.
+  const lookupUpstream = Effect.gen(function* () {
+    if (!asset) return null;
+    const latest = yield* http
+      .execute(HttpClientRequest.get(UPSTREAM_LATEST_URL))
+      .pipe(Effect.flatMap(HttpClientResponse.filterStatusOk));
+    const { version } = yield* latest.json.pipe(Effect.flatMap(decodeNpmLatest));
+    // Managed resolution refuses anything else, so offering it would break sessions.
+    if (!(yield* isSupported(version))) return null;
+    const releaseUrl = `${UPSTREAM_RELEASES_URL}/rust-v${version}`;
+    const checksums = yield* http
+      .execute(HttpClientRequest.get(`${releaseUrl}/codex-package_SHA256SUMS`))
+      .pipe(
+        Effect.flatMap(HttpClientResponse.filterStatusOk),
+        Effect.flatMap((response) => response.text),
+      );
+    const fileName = `codex-package-${asset.target}.tar.gz`;
+    const sha256 = parseChecksums(checksums).get(fileName);
+    if (!sha256) return null;
+    return {
+      version,
+      target: asset.target,
+      url: `${releaseUrl}/${fileName}`,
+      sha256,
+      archiveBytes: null,
+    } satisfies CodexReleaseAsset;
+  });
+  const refreshUpstream = Effect.fn("CodexInstallation.refreshUpstream")(function* (
+    explicit: boolean,
+  ) {
+    const enabled =
+      explicit ||
+      (yield* (options.updateChecksEnabled ?? Effect.succeed(true)).pipe(
+        Effect.orElseSucceed(() => false),
+      ));
+    if (enabled) {
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        explicit ||
+        upstreamCheckedAt === null ||
+        now - upstreamCheckedAt >= UPDATE_CHECK_INTERVAL_MS
+      ) {
+        // A failed lookup counts too, and keeps whatever release was offered before.
+        upstreamCheckedAt = now;
+        upstream = yield* lookupUpstream.pipe(
+          Effect.timeout(UPDATE_CHECK_TIMEOUT),
+          Effect.orElseSucceed(() => upstream),
+        );
+      }
+    }
+    // A running install already published the release it is installing.
+    yield* SubscriptionRef.updateEffect(state, (current) =>
+      isRunning(current)
+        ? Effect.succeed(current)
+        : keptInstall(managedVersion(current)).pipe(
+            Effect.map((kept) => ({ ...current, ...offer(kept) })),
+          ),
+    );
+  });
+  // A check already in flight covers concurrent subscribers, including when it fails.
   const checkForUpdate = updateCheckGate
-    .withPermitsIfAvailable(1)(
-      SubscriptionRef.updateEffect(state, (current) =>
-        isRunning(current)
-          ? Effect.succeed(current)
-          : keptInstall(managedVersion(current)).pipe(
-              Effect.map((kept) => ({ ...current, ...offer(kept) })),
-            ),
-      ),
-    )
+    .withPermitsIfAvailable(1)(refreshUpstream(false))
     .pipe(Effect.ignore);
+  const refreshForUpdate = updateCheckGate.withPermit(refreshUpstream(true)).pipe(Effect.ignore);
   const resolveManaged = Effect.fn("CodexInstallation.resolveManaged")(
     function* () {
       const active = yield* readRecord(activePath, ActiveRelease);
@@ -541,6 +625,14 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   // resolving, so the next start or update finishes the cleanup.
   const pruneInactiveReleases = Effect.gen(function* () {
     const active = yield* readRecord(activePath, ActiveRelease);
+    const protectedPaths = yield* (
+      options.protectedBinaryPaths ?? Effect.succeed<ReadonlyArray<string>>([])
+    ).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const resolvedProtected = yield* Effect.forEach(protectedPaths, (binary) =>
+      fs.realPath(binary).pipe(Effect.orElseSucceed(() => path.resolve(binary))),
+    );
+    const realManaged = yield* fs.realPath(managedDirectory).pipe(Effect.option);
+    const managedRoot = Option.getOrElse(realManaged, () => managedDirectory);
     for (const entry of yield* fs.readDirectory(managedDirectory)) {
       if (
         entry === active.version ||
@@ -549,6 +641,15 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
         continue;
       const directory = path.join(managedDirectory, entry);
       if (leases.has(directory)) continue;
+      const realDirectory = path.join(managedRoot, entry);
+      if (
+        resolvedProtected.some(
+          (candidate) =>
+            candidate === realDirectory || candidate.startsWith(`${realDirectory}${path.sep}`),
+        )
+      ) {
+        continue;
+      }
       yield* fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
     }
   }).pipe(
@@ -979,6 +1080,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     state: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),
     checkForUpdate,
+    refreshForUpdate,
     remove,
   });
 });

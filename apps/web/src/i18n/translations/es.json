@@ -21788,6 +21788,33 @@
   "c3d8eeb0eb52e4da": "Disponible",
   "ae7501d6e36b6604": "Versión no compatible",
   "ba7fdeef79575be4": "Versión con errores conocidos",
+  "ad4bd7574fe703f9": "Instala la actualización ahora o revisa la configuración del proveedor.",
+  "7a46250cbd217d90": [
+    "La versión ",
+    ["version"],
+    " ya está disponible. La ruta del binario apunta al entorno de ejecución gestionado y versionado de Codex de T3 Code (",
+    ["path"],
+    "). Borra la ruta del binario para usar una CLI de Codex del sistema o cambia al modo gestionado."
+  ],
+  "d85ba759ee4591dd": [
+    "La versión ",
+    ["version"],
+    " ya está disponible. codex en PATH apunta al entorno de ejecución gestionado y versionado de Codex de T3 Code (",
+    ["path"],
+    "). Elimina esa entrada de PATH o enlace simbólico, o instala Codex con npm, Homebrew o el instalador de OpenAI."
+  ],
+  "5de086a5a690753c": [
+    "La versión ",
+    ["version"],
+    " ya está disponible. T3 Code ejecuta ",
+    ["path"],
+    "; actualízalo con la aplicación o herramienta que lo instaló."
+  ],
+  "b30d7885d9bd272a": [
+    "La versión ",
+    ["version"],
+    " ya está disponible. Actualízalo con la aplicación o herramienta que lo instaló."
+  ],
   "2b9999cdd82a2860": ["Usa ", ["version"], " para tener compatibilidad completa."],
   "cbd76164d9b3af6b": "Actualiza para tener compatibilidad completa.",
   "de77a717df4b04a4": ["Actualización disponible: instala ", ["version"], "."],

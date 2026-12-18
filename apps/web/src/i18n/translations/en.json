@@ -21547,6 +21547,33 @@
   "c3d8eeb0eb52e4da": "Available",
   "ae7501d6e36b6604": "Unsupported version",
   "ba7fdeef79575be4": "Known broken version",
+  "ad4bd7574fe703f9": "Install the update now or review provider settings.",
+  "7a46250cbd217d90": [
+    "Version ",
+    ["version"],
+    " is out. Binary path points to T3 Code's versioned managed Codex runtime (",
+    ["path"],
+    "). Clear Binary path to use a system Codex CLI, or switch to managed mode."
+  ],
+  "d85ba759ee4591dd": [
+    "Version ",
+    ["version"],
+    " is out. codex on PATH resolves to T3 Code's versioned managed Codex runtime (",
+    ["path"],
+    "). Remove that PATH entry or symlink, or install Codex with npm, Homebrew, or OpenAI's installer."
+  ],
+  "5de086a5a690753c": [
+    "Version ",
+    ["version"],
+    " is out. T3 Code runs ",
+    ["path"],
+    "; update it with the app or tool that installed it."
+  ],
+  "b30d7885d9bd272a": [
+    "Version ",
+    ["version"],
+    " is out. Update it with the app or tool that installed it."
+  ],
   "2b9999cdd82a2860": ["Use ", ["version"], " for full support."],
   "cbd76164d9b3af6b": "Update for full support.",
   "de77a717df4b04a4": ["Update available: install ", ["version"], "."],

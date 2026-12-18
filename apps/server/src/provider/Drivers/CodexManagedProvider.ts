@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { ProviderDriverError } from "../Errors.ts";
@@ -23,14 +24,29 @@ import {
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
-import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  enrichProviderSnapshotWithVersionAdvisory,
+  resolveProviderMaintenanceCapabilitiesEffect,
+  type ProviderMaintenanceCapabilities,
+} from "@t3tools/provider-core/server/maintenanceResolver";
 import {
   type ProviderDriverCreateInput,
   type ProviderInstance,
 } from "@t3tools/provider-core/server/driver";
 import { codexContinuationIdentity } from "./CodexHomeLayout.ts";
+import {
+  makeCodexMaintenanceResolver,
+  makeCodexManagedMaintenanceCapabilities,
+  makeCodexManagedUpdateAction,
+  withCodexNativeLatestVersion,
+} from "./CodexMaintenance.ts";
 import { withInstanceIdentity } from "@t3tools/provider-core/server/instanceIdentity";
 import { HttpClient } from "effect/http";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 const DRIVER = ProviderDriverKind.make("codex");
 
 export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(function* (
@@ -42,12 +58,17 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
+  const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
   const providerScope = yield* Scope.Scope;
+  const instanceEnv = yield* mergeProviderInstanceEnvironment(input.environment);
+  const maintenanceEnv = yield* withVendorCliInstallPath(
+    yield* mergeProviderInstanceEnvironment(input.environment, yield* HostProcess.Environment),
+  );
   const runtime = yield* makeCodexManagedRuntime({
     instanceId,
     enabled,
     config,
-    environment: yield* mergeProviderInstanceEnvironment(input.environment),
+    environment: instanceEnv,
   });
   const continuationIdentity = codexContinuationIdentity(runtime.homeLayout);
   const stamp = withInstanceIdentity({
@@ -218,13 +239,59 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
   );
+  const updateManagedRuntime = makeCodexManagedUpdateAction(runtime.installation);
+  const resolveMaintenance = Effect.fn("CodexManagedProvider.resolveMaintenance")(
+    function* (options?: {
+      readonly fresh?: boolean;
+    }): Effect.fn.Return<ProviderMaintenanceCapabilities> {
+      const resolved = enabled
+        ? yield* runtime.installation.resolve().pipe(Effect.option)
+        : Option.none();
+      if (Option.isSome(resolved) && resolved.value.source === "local") {
+        return yield* resolveProviderMaintenanceCapabilitiesEffect(
+          makeCodexMaintenanceResolver(runtime.homeLayout.sharedHomePath),
+          {
+            binaryPath: resolved.value.executablePath,
+            env: maintenanceEnv,
+            npmCacheDir: path.join(host.paths.providerStatusCacheDir, "npm"),
+          },
+        ).pipe(
+          Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, http)),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+      }
+      const installState = yield* runtime.installation.state;
+      return makeCodexManagedMaintenanceCapabilities({
+        state: installState,
+        installation: runtime.installation,
+        run: updateManagedRuntime,
+        ...(options?.fresh ? { fresh: true } : {}),
+      });
+    },
+  );
+
   const snapshot = yield* makeManagedServerProvider({
-    resolveMaintenance: () => Effect.succeed({ provider: DRIVER, packageName: null, update: null }),
+    resolveMaintenance,
     getSettings: host.settings.get,
     streamSettings: host.settings.changes,
-    haveSettingsChanged: () => false,
+    haveSettingsChanged: (previous, next) =>
+      previous.enableProviderUpdateChecks !== next.enableProviderUpdateChecks,
     initialSnapshot: () => pending,
     checkProvider: check,
+    awaitEnrichmentOnRefresh: true,
+    enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
+      resolveMaintenance().pipe(
+        Effect.flatMap((maintenanceCapabilities) =>
+          enrichProviderSnapshotWithVersionAdvisory(snapshot, maintenanceCapabilities, {
+            enableProviderUpdateChecks: settings.enableProviderUpdateChecks,
+          }),
+        ),
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
+        Effect.flatMap((enrichedSnapshot) => publishSnapshot(enrichedSnapshot)),
+      ),
   }).pipe(
     Effect.mapError(
       (cause) =>

@@ -1509,7 +1509,8 @@ function deriveVersionAdvisory(input: {
       status: "behind_latest",
       message:
         input.capabilities.update === null && !input.capabilities.managedUpdate
-          ? manualUpdateMessage(input.latestVersion, input.capabilities.installPath)
+          ? (input.capabilities.manualMessage?.(input.latestVersion) ??
+            manualUpdateMessage(input.latestVersion, input.capabilities.installPath))
           : PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
     };
   }

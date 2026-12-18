@@ -21685,6 +21685,33 @@
   "c3d8eeb0eb52e4da": "Tillgänglig",
   "ae7501d6e36b6604": "Version som inte stöds",
   "ba7fdeef79575be4": "Känd trasig version",
+  "ad4bd7574fe703f9": "Installera uppdateringen nu eller granska leverantörsinställningarna.",
+  "7a46250cbd217d90": [
+    "Version ",
+    ["version"],
+    " har släppts. Binärsökvägen pekar på T3 Codes versionssatta hanterade Codex-körtid (",
+    ["path"],
+    "). Rensa binärsökvägen för att använda en systeminstallerad Codex CLI eller byt till hanterat läge."
+  ],
+  "d85ba759ee4591dd": [
+    "Version ",
+    ["version"],
+    " har släppts. codex i PATH pekar på T3 Codes versionssatta hanterade Codex-körtid (",
+    ["path"],
+    "). Ta bort den PATH-posten eller symlänken, eller installera Codex med npm, Homebrew eller OpenAI:s installationsprogram."
+  ],
+  "5de086a5a690753c": [
+    "Version ",
+    ["version"],
+    " har släppts. T3 Code kör ",
+    ["path"],
+    "; uppdatera den med appen eller verktyget som installerade den."
+  ],
+  "b30d7885d9bd272a": [
+    "Version ",
+    ["version"],
+    " har släppts. Uppdatera den med appen eller verktyget som installerade den."
+  ],
   "2b9999cdd82a2860": ["Använd ", ["version"], " för fullt stöd."],
   "cbd76164d9b3af6b": "Uppdatera för fullt stöd.",
   "de77a717df4b04a4": ["Uppdatering tillgänglig: installera ", ["version"], "."],

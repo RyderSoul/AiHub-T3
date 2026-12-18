@@ -23305,6 +23305,33 @@
   "c3d8eeb0eb52e4da": "Dostępne",
   "ae7501d6e36b6604": "Nieobsługiwana wersja",
   "ba7fdeef79575be4": "Znana uszkodzona wersja",
+  "ad4bd7574fe703f9": "Zainstaluj aktualizację teraz lub sprawdź ustawienia dostawcy.",
+  "7a46250cbd217d90": [
+    "Wersja ",
+    ["version"],
+    " jest już dostępna. Ścieżka pliku binarnego wskazuje wersjonowane zarządzane środowisko uruchomieniowe Codex z T3 Code (",
+    ["path"],
+    "). Wyczyść ścieżkę pliku binarnego, aby użyć systemowego CLI Codex, lub przełącz na tryb zarządzany."
+  ],
+  "d85ba759ee4591dd": [
+    "Wersja ",
+    ["version"],
+    " jest już dostępna. Polecenie codex w PATH wskazuje wersjonowane zarządzane środowisko uruchomieniowe Codex z T3 Code (",
+    ["path"],
+    "). Usuń ten wpis PATH lub dowiązanie symboliczne albo zainstaluj Codex przez npm, Homebrew lub instalator OpenAI."
+  ],
+  "5de086a5a690753c": [
+    "Wersja ",
+    ["version"],
+    " jest już dostępna. T3 Code uruchamia ",
+    ["path"],
+    "; zaktualizuj go za pomocą aplikacji lub narzędzia, którym został zainstalowany."
+  ],
+  "b30d7885d9bd272a": [
+    "Wersja ",
+    ["version"],
+    " jest już dostępna. Zaktualizuj go za pomocą aplikacji lub narzędzia, którym został zainstalowany."
+  ],
   "2b9999cdd82a2860": ["Użyj wersji ", ["version"], " dla pełnego wsparcia."],
   "cbd76164d9b3af6b": "Zaktualizuj, aby mieć pełne wsparcie.",
   "de77a717df4b04a4": ["Dostępna aktualizacja: zainstaluj ", ["version"], "."],

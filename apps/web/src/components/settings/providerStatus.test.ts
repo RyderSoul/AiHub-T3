@@ -1,5 +1,6 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import type { MessageResolver } from "../../i18n/messages";
 
 import { getProviderSummary, getProviderVersionAdvisoryPresentation } from "./providerStatus";
 
@@ -114,4 +115,44 @@ it("shows compatibility in the version popover even when the installed version i
     emphasis: "normal",
     targetVersion: null,
   });
+});
+
+it("localizes known manual and managed-path version advisory messages via the resolver", () => {
+  const path = "/Users/ryder/.t3/tools/codex/0.166.0/bin/codex";
+  const advisory = {
+    status: "behind_latest" as const,
+    currentVersion: "0.166.0",
+    latestVersion: "0.179.0",
+    updateCommand: null,
+    canUpdate: false,
+    checkedAt: provider.checkedAt,
+    message: `Version 0.179.0 is out. Binary path points to T3 Code's versioned managed Codex runtime (${path}). Clear Binary path to use a system Codex CLI, or switch to managed mode.`,
+  };
+  expect(getProviderVersionAdvisoryPresentation(advisory)).toEqual({
+    title: "Update available",
+    detail: advisory.message,
+    updateCommand: null,
+    emphasis: "normal",
+    targetVersion: null,
+  });
+
+  const seen: Array<unknown> = [];
+  const customResolver = ((input: unknown) => {
+    seen.push(input);
+    return typeof input === "string" ? `t:${input}` : "t:localized";
+  }) as MessageResolver;
+  const translated = getProviderVersionAdvisoryPresentation(
+    advisory,
+    undefined,
+    true,
+    customResolver,
+  );
+  expect(translated).toEqual({
+    title: "t:Update available",
+    detail: "t:localized",
+    updateCommand: null,
+    emphasis: "normal",
+    targetVersion: null,
+  });
+  expect(seen).toHaveLength(2);
 });
