@@ -2,7 +2,7 @@ import type { EnvironmentId, ExecutionEnvironmentDescriptor } from "@t3tools/con
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { normalizeHttpBaseUrl } from "../environment/endpoint.ts";
@@ -63,7 +63,7 @@ export const probeEnvironmentEndpoint = Effect.fn(
   const normalizedUrlResult = yield* Effect.try({
     try: () => normalizeHttpBaseUrl(input.httpBaseUrl),
     catch: (cause) =>
-      cause instanceof Error ? cause.message : mFallback(msg("The environment URL is invalid.")),
+      cause instanceof Error ? cause.message : mSource(msg("The environment URL is invalid.")),
   }).pipe(Effect.result);
   if (normalizedUrlResult._tag === "Failure") {
     return {
@@ -89,7 +89,7 @@ export const probeEnvironmentEndpoint = Effect.fn(
       ok: false,
       httpBaseUrl: normalizedUrl,
       rttMs,
-      error: cause instanceof Error ? cause.message : mFallback(msg("Probe failed.")),
+      error: cause instanceof Error ? cause.message : mSource(msg("Probe failed.")),
     };
   }
 

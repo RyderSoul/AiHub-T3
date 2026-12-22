@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- spawns git in isolated temp repositories for test setup.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 

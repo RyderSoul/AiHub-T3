@@ -22,7 +22,7 @@ export interface NotificationRuntime {
 
 export class NotificationValidationError extends Schema.TaggedError<NotificationValidationError>()(
   "NotificationValidationError",
-  { message: Schema.String },
+  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
 export class NotificationStoreError extends Schema.TaggedError<NotificationStoreError>()(

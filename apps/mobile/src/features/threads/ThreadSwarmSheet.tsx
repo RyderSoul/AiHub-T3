@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -18,7 +18,6 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { fetchEnvironmentJson } from "../../state/environment-http";
 import { useEnvironmentScope } from "../../state/session";
@@ -85,6 +84,7 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmSheetParams>)
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const gt = useGT();
+  const m = useMessages();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
 
   const [loading, setLoading] = useState(true);
@@ -140,7 +140,7 @@ export function ThreadSwarmSheet({ route }: StaticScreenProps<SwarmSheetParams>)
       controller.abort();
       clearInterval(interval);
     };
-  }, [environmentId, threadId]);
+  }, [environmentId, threadId, m]);
 
   async function handlePostNote() {
     const body = draftNote.trim();

@@ -7,7 +7,7 @@ import {
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Schema from "effect/Schema";
 import { Image } from "expo-image";
-import { msg, T, useGT } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,7 +17,6 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
-import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { fetchEnvironmentJson, resolveEnvironmentHttpTarget } from "../../state/environment-http";
@@ -61,6 +60,7 @@ export function ThreadArtifactWallSheet({ route }: StaticScreenProps<ArtifactWal
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const gt = useGT();
+  const m = useMessages();
 
   const [scope, setScope] = useState<ArtifactScope>("thread");
   const [refreshTick, setRefreshTick] = useState(0);
@@ -95,7 +95,7 @@ export function ThreadArtifactWallSheet({ route }: StaticScreenProps<ArtifactWal
       },
     );
     return () => controller.abort();
-  }, [environmentId, threadId, scope, requestKey]);
+  }, [environmentId, threadId, scope, requestKey, m]);
 
   const scopeOptions = [
     { value: "thread" as const, label: gt`This thread` },

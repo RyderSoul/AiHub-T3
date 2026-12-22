@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - pure platform path parsing, shared by the collector tests.
+// oxlint-disable effecttsgo/node-builtin-import -- pure platform path parsing, shared by the collector tests.
 import * as NodePath from "node:path";
 import type { ChatAttachment, WallArtifact } from "@t3tools/contracts";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";

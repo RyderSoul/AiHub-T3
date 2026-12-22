@@ -1,10 +1,9 @@
 import type { PreviewAnnotationPayload } from "@t3tools/contracts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { ComposerImageAttachment } from "~/composerDraftStore";
-import { m } from "~/i18n/messages";
 import { Button } from "~/components/ui/button";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { previewBridge } from "./previewBridge";
@@ -28,6 +27,7 @@ export function PreviewPinsControl({
   onSend: Send | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [active, setActive] = useState(false);
   const [count, setCount] = useState(0);
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");

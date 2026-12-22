@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- antigravityManagedPath and bounded file reads use node:fs directly.
+// oxlint-disable effecttsgo/node-builtin-import -- antigravityManagedPath and bounded file reads use node:fs directly.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 

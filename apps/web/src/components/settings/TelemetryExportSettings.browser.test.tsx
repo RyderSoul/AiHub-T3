@@ -1,4 +1,5 @@
 import { render } from "../../../test/render";
+import { setLocale } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { StatBlock } from "./DiagnosticsSettings";
@@ -25,8 +26,11 @@ describe("TelemetryExportSettings", () => {
       { locale: "de" },
     );
 
-    await expect
-      .element(page.getByRole("button", { name: /Arbeitsspeicher/ }))
-      .toHaveAccessibleName("Details zu Arbeitsspeicher");
+    const details = page.getByRole("button", { name: /Arbeitsspeicher/ });
+    await expect.element(details).toHaveAccessibleName("Details zu Arbeitsspeicher");
+    const button = details.element();
+    await setLocale("en");
+    await expect.element(details).toHaveAccessibleName("Arbeitsspeicher details");
+    expect(details.element()).toBe(button);
   });
 });

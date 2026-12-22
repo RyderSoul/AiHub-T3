@@ -10,10 +10,8 @@ import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useState } from "react";
-
-import { m } from "../i18n/messages";
 
 import { environmentCatalog } from "../connection/catalog";
 import { probeEnvironmentHealth } from "../connection/onboarding";
@@ -25,6 +23,10 @@ import {
 } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
+import {
+  providerUpdateCandidatesByEnvironmentAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+} from "./server";
 import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
@@ -69,6 +71,16 @@ export function useEnvironments() {
 /** Provider statuses change on every push, so they live apart from the presentations. */
 export function useEnvironmentProviders() {
   return useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+}
+
+/** Provider statuses across environments, ignoring checkedAt-only refreshes. */
+export function useEnvironmentProvidersIgnoringCheckedAt() {
+  return useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
+}
+
+/** One-click provider update targets per environment, ignoring checkedAt-only refreshes. */
+export function useProviderUpdateCandidates() {
+  return useAtomValue(providerUpdateCandidatesByEnvironmentAtom);
 }
 
 export function readEnvironmentProviders(environmentId: EnvironmentId) {
@@ -125,6 +137,10 @@ export function useRetainedRelayEnvironments() {
   const emptied = discovery.refreshing && discovery.environments.size === 0;
   if (!emptied && seen !== discovery.environments) setSeen(discovery.environments);
   return emptied ? seen : discovery.environments;
+}
+
+export function useEnvironmentCatalogReady() {
+  return useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);
 }
 
 export function useEnvironmentIdentities() {
@@ -278,6 +294,7 @@ export async function probeEnvironmentHealthState(
     { reportFailure: false },
   );
   if (result._tag !== "Success") {
+    const m = await getMessages();
     setHealthProbeEntry(environmentId, {
       status: "ready",
       reachable: false,

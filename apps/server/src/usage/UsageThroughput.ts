@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off
+// oxlint-disable effecttsgo/global-date -- pure timestamp parser operating on persisted ISO strings.
 import type {
   UsageModelFilter,
   UsageModelSelector,

@@ -4,6 +4,7 @@ import {
   makePackageManagedProviderMaintenanceResolver,
   normalizeCommandPath,
   type ProviderMaintenanceCapabilities,
+  type ProviderMaintenanceCapabilitiesResolver,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -36,8 +37,10 @@ function codexStandaloneHome(commandPath: string): string | null {
 
 // Standalone updates locate their install through CODEX_HOME. Account and auth-overlay
 // homes can share an executable, so only the updater uses the executable's owning home.
-export function makeCodexMaintenanceResolver(sharedHomePath: string) {
-  return makePackageManagedProviderMaintenanceResolver({
+export function makeCodexMaintenanceResolver(
+  sharedHomePath: string,
+): ProviderMaintenanceCapabilitiesResolver {
+  const resolver = makePackageManagedProviderMaintenanceResolver({
     provider: DRIVER_KIND,
     npmPackageName: "@openai/codex",
     mise: { tool: "codex" },
@@ -53,6 +56,19 @@ export function makeCodexMaintenanceResolver(sharedHomePath: string) {
       }),
     },
   });
+  // A managed account can reuse this PATH launcher without offering an update command.
+  return {
+    resolve: (context) =>
+      resolver
+        .resolve(context)
+        .pipe(
+          Effect.map((capabilities) =>
+            context && capabilities.update
+              ? { ...capabilities, installPath: context.resolvedCommandPath }
+              : capabilities,
+          ),
+        ),
+  };
 }
 
 export function withCodexNativeLatestVersion(

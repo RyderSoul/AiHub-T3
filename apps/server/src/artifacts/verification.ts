@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - descriptor-bound versions and bounded private receipt files.
+// oxlint-disable effecttsgo/node-builtin-import -- descriptor-bound versions and bounded private receipt files.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

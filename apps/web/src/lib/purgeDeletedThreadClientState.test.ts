@@ -40,7 +40,7 @@ describe("purgeDeletedThreadClientState", () => {
       } as never);
       rememberPreviewUrl(ref, `https://example.test/${ref.threadId}`);
       useSidebarPendingFileDropStore.getState().queuePendingFileDrop({
-        threadRef: ref,
+        target: ref,
         files: [],
       });
     }
@@ -58,7 +58,10 @@ describe("purgeDeletedThreadClientState", () => {
     expect(
       useSidebarPendingFileDropStore
         .getState()
-        .pending.some((entry) => entry.threadRef.threadId === deletedRef.threadId),
+        .pending.some(
+          (entry) =>
+            typeof entry.target !== "string" && entry.target.threadId === deletedRef.threadId,
+        ),
     ).toBe(false);
 
     expect(useComposerDraftStore.getState().draftsByThreadKey[liveKey]?.prompt).toBe(
@@ -76,7 +79,9 @@ describe("purgeDeletedThreadClientState", () => {
     expect(
       useSidebarPendingFileDropStore
         .getState()
-        .pending.some((entry) => entry.threadRef.threadId === liveRef.threadId),
+        .pending.some(
+          (entry) => typeof entry.target !== "string" && entry.target.threadId === liveRef.threadId,
+        ),
     ).toBe(true);
 
     purgeDeletedThreadClientState(liveRef);

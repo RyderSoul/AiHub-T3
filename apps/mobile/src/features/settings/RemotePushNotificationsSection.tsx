@@ -9,14 +9,13 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
-import { m } from "../../i18n/messages";
 import { fetchEnvironmentJson } from "../../state/environment-http";
 import { useEnvironmentScope } from "../../state/session";
 import { SettingsSection } from "./components/SettingsSection";
@@ -101,6 +100,7 @@ function EnvironmentNotificationEditor({
   readonly environmentLabel: string;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const [loadedEnvironmentId, setLoadedEnvironmentId] = useState<EnvironmentId | null>(null);
   const [saving, setSaving] = useState(false);
@@ -139,7 +139,7 @@ function EnvironmentNotificationEditor({
       },
     );
     return () => controller.abort();
-  }, [environmentId]);
+  }, [environmentId, m]);
 
   async function handleSave() {
     if (!draft || saving || !canWrite) return;

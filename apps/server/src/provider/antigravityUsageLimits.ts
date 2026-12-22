@@ -8,17 +8,17 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { sortUsageWindows } from "@t3tools/shared/usageLimits";
+import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as Digest from "effect/crypto/Digest";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -38,6 +38,8 @@ import { resolveAntigravityUserHome } from "./Drivers/AntigravitySkills.ts";
 
 /** The first release with `agy usage`. */
 const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
+
+const PROBE_TIMEOUT_MS = 30_000;
 
 const UPDATE_MESSAGE = `Update Antigravity to ${ANTIGRAVITY_USAGE_MIN_VERSION} or newer to see limits.`;
 const SIGN_IN_MESSAGE = "Sign in with Google to see Antigravity limits.";
@@ -79,23 +81,17 @@ const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(Usage
 const decodeTokenEmail = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
 );
-const UNIFIED_SESSION_MARKER_FILE = "antigravity-unified-session";
-const UNIFIED_TOKEN_FILE = "jetski-standalone-oauth-token-unified";
-
-function isUnifiedLoginDisabled(environment: NodeJS.ProcessEnv): boolean {
-  let raw: string | undefined;
-  for (const [key, value] of Object.entries(environment)) {
-    if (key.toUpperCase() === "AGY_UNIFIED_LOGIN") raw = value;
-  }
-  const normalized = raw?.trim().toLowerCase();
-  return normalized === "0" || normalized === "false";
-}
+const decodeAcpAuthState = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ methodId: Schema.optional(Schema.String) })),
+);
+const HOST_UNIFIED_SESSION_MARKER_FILE = "antigravity-unified-session";
+const HOST_UNIFIED_TOKEN_FILE = "jetski-standalone-oauth-token-unified";
 
 const WINDOWS: Record<
   string,
   { kind: ServerProviderUsageWindow["kind"]; label: string; mins: number }
 > = {
-  "5h": { kind: "session", label: "5-hour", mins: 5 * 60 },
+  "5h": { kind: "session", label: "Session", mins: 5 * 60 },
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
 };
 
@@ -131,10 +127,18 @@ function antigravityUsageOutputToLimits(
   }
   const windows: ServerProviderUsageWindow[] = [];
   for (const group of decoded.value.command.data.groups) {
+    const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
       const window = WINDOWS[bucket.window ?? ""];
+      const family =
+        name ||
+        (bucket.id.startsWith("gemini-")
+          ? "Gemini"
+          : bucket.id.startsWith("3p-")
+            ? "Claude and GPT"
+            : "Antigravity");
       const reset = DateTime.make(bucket.reset_time ?? "");
       // An untouched bucket reports the Unix epoch: its window has not started.
       const resetsAt =
@@ -144,7 +148,10 @@ function antigravityUsageOutputToLimits(
       windows.push({
         id: bucket.id,
         kind: window?.kind ?? "other",
-        label: `${group.name?.trim() || "Antigravity"} · ${window?.label ?? (bucket.name?.trim() || "Quota")}`,
+        label:
+          window && family.toLowerCase() === "gemini"
+            ? window.label
+            : `${family} ${window?.kind ?? (bucket.name?.trim() || "quota")}`,
         usedPercent: clampPercent((1 - fraction) * 100),
         ...(resetsAt ? { resetsAt } : {}),
         ...(window ? { windowDurationMins: window.mins } : {}),
@@ -216,23 +223,33 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   const homeDir = yield* HostProcess.HomeDirectory;
   const userHome = resolveAntigravityUserHome(platform, input.environment, homeDir);
   const caBundlePath = yield* resolveAntigravityCaBundle(platform, input.environment);
-  const acpDir = path.join(input.profileDirectory, "antigravity-acp");
-  const tokenPath = path.join(acpDir, "antigravity-oauth-token");
-  const unifiedSessionPath = path.join(userHome, ".gemini", UNIFIED_SESSION_MARKER_FILE);
-  const unifiedTokenPath = path.join(userHome, ".gemini", UNIFIED_TOKEN_FILE);
-  const usageHome = path.join(input.profileDirectory, "usage-home");
-  const usageTokenPath = path.join(
-    usageHome,
-    ".gemini",
-    "antigravity-cli",
-    "antigravity-oauth-token",
+  const profile = path.join(input.profileDirectory, "antigravity-acp");
+  const legacy = "antigravity-oauth-token";
+  const unified = `${legacy}-unified`;
+  const marker = `${unified}-session`;
+  const hostUnifiedSessionPath = path.join(userHome, ".gemini", HOST_UNIFIED_SESSION_MARKER_FILE);
+  const hostUnifiedTokenPath = path.join(userHome, ".gemini", HOST_UNIFIED_TOKEN_FILE);
+  const allowUnified = ["", "1", "true", "on"].includes(
+    (input.environment.AGY_UNIFIED_LOGIN ?? "").trim().toLowerCase(),
   );
-  const unifiedLoginEnabled =
-    input.authMethod === "oauth-personal" && !isUnifiedLoginDisabled(input.environment);
-  // `agy` 1.5.32+ prefers the user's unified session over per-profile `antigravity-oauth-token`.
-  const hasActiveUnifiedSession: Effect.Effect<boolean> = unifiedLoginEnabled
-    ? fs.exists(unifiedSessionPath).pipe(Effect.orElseSucceed(() => false))
-    : Effect.succeed(false);
+  // agy 1.5.30+ can keep both accounts. Only the session marker selects the unified one.
+  const activeToken = Effect.gen(function* () {
+    if (allowUnified && (yield* fs.exists(path.join(profile, marker)))) return unified;
+    return (yield* fs.exists(path.join(profile, legacy))) ? legacy : undefined;
+  });
+  const hasHostUnifiedSession =
+    input.authMethod === "oauth-personal" && allowUnified
+      ? fs.exists(hostUnifiedSessionPath).pipe(Effect.orElseSucceed(() => false))
+      : Effect.succeed(false);
+  const hasKeyringAuthState =
+    input.authMethod === "oauth-personal"
+      ? fs.readFileString(path.join(profile, "cache", "acp-auth-state.json")).pipe(
+          Effect.map(
+            (raw) => Option.getOrUndefined(decodeAcpAuthState(raw))?.methodId === "oauth-personal",
+          ),
+          Effect.orElseSucceed(() => false),
+        )
+      : Effect.succeed(false);
 
   const sha256Hex = (parts: readonly Uint8Array[]): Effect.Effect<string> => {
     const totalLength = parts.reduce((sum, part) => sum + part.byteLength, 0);
@@ -245,42 +262,38 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     return digest.digest(Digest.sha256, combined).pipe(Effect.map(Hex.encode), Effect.orDie);
   };
 
-  const resolveCredentialFingerprint = (
-    mode: "profile-file" | "unified" | "keyring",
-  ): Effect.Effect<string | undefined> => {
-    if (mode === "profile-file") {
-      return fs.readFile(tokenPath).pipe(
-        Effect.flatMap((bytes) =>
-          sha256Hex([new TextEncoder().encode("antigravity-file\0"), bytes]),
-        ),
-        Effect.orElseSucceed(() => undefined),
-      );
-    }
-    const keyringFingerprint = Effect.gen(function* () {
-      const hostname = yield* HostProcess.Hostname;
-      return yield* sha256Hex([
-        new TextEncoder().encode(`antigravity-keyring\0${hostname}\0${userHome}`),
-      ]);
-    });
-    if (mode === "unified") {
-      return fs.readFile(unifiedTokenPath).pipe(
-        Effect.flatMap((bytes) =>
-          sha256Hex([new TextEncoder().encode("antigravity-unified-file\0"), bytes]),
-        ),
-        Effect.catch(() => keyringFingerprint),
-      );
-    }
-    return keyringFingerprint;
-  };
-
-  const readTokenEmail = (filePath: string): Effect.Effect<string | undefined> =>
-    fs.readFileString(filePath).pipe(
-      Effect.map(
-        (text) =>
-          Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
-      ),
-      Effect.orElseSucceed(() => undefined),
+  const tokenIdentity = Effect.fn("AntigravityUsage.tokenIdentity")(function* (file: string) {
+    const text = yield* fs.readFileString(file);
+    // The CLI can report an address absent from the file. Keep it only for these exact contents.
+    const fingerprint = Hex.encode(
+      yield* digest.digest(Digest.sha256, new TextEncoder().encode(text)),
     );
+    const email =
+      Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined;
+    return { email, fingerprint };
+  });
+
+  const keyringFingerprint = Effect.gen(function* () {
+    const hostname = yield* HostProcess.Hostname;
+    return yield* sha256Hex([
+      new TextEncoder().encode(`antigravity-keyring\0${hostname}\0${userHome}`),
+    ]);
+  });
+
+  let lastRead:
+    | {
+        token: string;
+        fingerprint: string;
+        email: string | undefined;
+      }
+    | undefined;
+
+  // Older builds left a copy in the persistent usage home.
+  const removeOldCopy = fs
+    .remove(path.join(input.profileDirectory, "usage-home", ".gemini", "antigravity-cli", legacy), {
+      force: true,
+    })
+    .pipe(Effect.ignore);
 
   const probeLegacyQuota = (
     executablePath: string,
@@ -345,86 +358,102 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       }),
     );
 
-  const runUsageSubcommand = (run: {
+  const probeWithHostSession = Effect.fn("AntigravityUsage.probeWithHostSession")(function* (run: {
     readonly executablePath: string;
-    readonly useProfileTokenFile: boolean;
+    readonly version: string | null;
     readonly checkedAt: string;
-    readonly credentialFingerprint: string | undefined;
-  }) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        if (run.useProfileTokenFile) {
-          // Copy each time so the read follows the instance's current sign-in, not an older account.
-          yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-          yield* fs.copyFile(tokenPath, usageTokenPath);
-          yield* fs.chmod(usageTokenPath, 0o600);
-        } else {
-          yield* fs.remove(usageTokenPath, { force: true });
-          yield* fs.makeDirectory(usageHome, { recursive: true, mode: 0o700 });
-        }
-        const env = antigravityUsageEnvironment(
-          input.environment,
-          run.useProfileTokenFile ? usageHome : undefined,
-          caBundlePath,
-        );
-        const resolved = yield* resolveSpawnCommand(run.executablePath, ["usage", "--json"], {
-          env,
-        });
-        const child = yield* spawner.spawn(
-          ChildProcess.make(resolved.command, resolved.args, {
-            cwd: usageHome,
-            env,
-            extendEnv: false,
-            shell: resolved.shell,
-            stdin: "ignore",
-          }),
-        );
-        const [stdout, stderr, exitCode] = yield* Effect.all(
-          [
-            collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
-            collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
-            child.exitCode,
-          ],
-          { concurrency: "unbounded" },
-        );
-        if (Number(exitCode) === 0) {
-          return {
-            status: "ok" as const,
-            limits: antigravityUsageOutputToLimits(
-              stdout.text,
-              run.checkedAt,
-              run.credentialFingerprint,
-            ),
-          };
-        }
-        if (/please sign in/i.test(stderr.text)) {
-          return { status: "unauthenticated" as const };
-        }
-        // An unversioned custom or PATH executable has no known version until it rejects the subcommand.
-        if (/unexpected argument "usage"/.test(stderr.text)) {
-          return {
-            status: "ok" as const,
-            limits: yield* probeLegacyQuota(
-              run.executablePath,
-              run.useProfileTokenFile,
-              run.checkedAt,
-              run.credentialFingerprint,
-            ),
-          };
-        }
-        yield* Effect.logWarning("Antigravity usage read failed.", {
-          exitCode: Number(exitCode),
-        });
-        return {
-          status: "ok" as const,
-          limits: makeUnavailableUsageLimits({
-            checkedAt: run.checkedAt,
-            reason: "probeFailed",
-            message: FAILED_MESSAGE,
-          }),
-        };
+    readonly useUnifiedFile: boolean;
+  }) {
+    const credentialFingerprint = run.useUnifiedFile
+      ? yield* fs.readFile(hostUnifiedTokenPath).pipe(
+          Effect.flatMap((bytes) =>
+            sha256Hex([new TextEncoder().encode("antigravity-unified-file\0"), bytes]),
+          ),
+          Effect.catch(() => keyringFingerprint),
+        )
+      : yield* keyringFingerprint;
+    if (
+      run.version !== null &&
+      compareSemverVersions(run.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
+    ) {
+      return {
+        status: "ok" as const,
+        limits: yield* probeLegacyQuota(
+          run.executablePath,
+          false,
+          run.checkedAt,
+          credentialFingerprint,
+        ),
+      };
+    }
+    const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
+    const logFile = path.join(usageHome, "usage.log");
+    const env = antigravityUsageEnvironment(platform, input.environment, undefined, caBundlePath);
+    const args = ["--log-file", logFile, "usage", "--json"];
+    const resolved = yield* resolveSpawnCommand(run.executablePath, args, { env });
+    const child = yield* spawner.spawn(
+      ChildProcess.make(resolved.command, resolved.args, {
+        cwd: usageHome,
+        env,
+        extendEnv: false,
+        shell: resolved.shell,
+        stdin: "ignore",
       }),
     );
+    const [stdout, stderr, exitCode] = yield* Effect.all(
+      [
+        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+        child.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    );
+    if (Number(exitCode) === 0) {
+      const limits = antigravityUsageOutputToLimits(
+        stdout.text,
+        run.checkedAt,
+        credentialFingerprint,
+      );
+      if (!limits.windows.length) return { status: "ok" as const, limits };
+      const log = yield* collectUint8StreamText({
+        stream: fs.stream(logFile, { bytesToRead: 256 * 1024 }),
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      const storedEmail = run.useUnifiedFile
+        ? (yield* tokenIdentity(hostUnifiedTokenPath).pipe(Effect.orElseSucceed(() => undefined)))
+            ?.email
+        : undefined;
+      const email =
+        log?.text.match(
+          /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
+        )?.[1] ?? storedEmail;
+      return { status: "ok" as const, limits: { ...limits, cliEmail: email } };
+    }
+    if (/please sign in/i.test(stderr.text)) {
+      return { status: "unauthenticated" as const };
+    }
+    if (/unexpected argument "usage"/.test(stderr.text)) {
+      return {
+        status: "ok" as const,
+        limits: yield* probeLegacyQuota(
+          run.executablePath,
+          false,
+          run.checkedAt,
+          credentialFingerprint,
+        ),
+      };
+    }
+    yield* Effect.logWarning("Antigravity usage read failed.", {
+      exitCode: Number(exitCode),
+    });
+    return {
+      status: "ok" as const,
+      limits: makeUnavailableUsageLimits({
+        checkedAt: run.checkedAt,
+        reason: "probeFailed",
+        message: FAILED_MESSAGE,
+      }),
+    };
+  });
 
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -432,12 +461,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    const hasTokenFile = yield* fs.exists(tokenPath);
-    const hasUnifiedSession = yield* hasActiveUnifiedSession;
-    const useProfileTokenFile = hasTokenFile && !hasUnifiedSession;
-    if (!hasTokenFile && !hasUnifiedSession) {
-      yield* fs.remove(usageTokenPath, { force: true });
-      // Enterprise (`oauth-business`) without a profile token cannot safely fall back to the shared OS keyring.
+    yield* removeOldCopy;
+    const token = yield* activeToken;
+    const hasProfileToken =
+      token !== undefined && (token !== unified || (yield* fs.exists(path.join(profile, token))));
+    const hostUnified = yield* hasHostUnifiedSession;
+
+    if (!hasProfileToken) {
+      lastRead = undefined;
       if (input.authMethod !== "oauth-personal") {
         return makeUnavailableUsageLimits({
           checkedAt,
@@ -445,58 +476,160 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           message: SIGN_IN_MESSAGE,
         });
       }
+      // Personal OAuth can sign in through the host unified session or OS keyring when no profile token file exists.
+      if (!hostUnified) {
+        if (!(yield* hasKeyringAuthState)) {
+          return makeUnavailableUsageLimits({
+            checkedAt,
+            reason: "unsupported",
+            message: SIGN_IN_MESSAGE,
+          });
+        }
+        const executable = yield* input.executable;
+        const keyringResult = yield* probeWithHostSession({
+          executablePath: executable.executablePath,
+          version: executable.version,
+          checkedAt,
+          useUnifiedFile: false,
+        });
+        return keyringResult.status === "ok"
+          ? keyringResult.limits
+          : makeUnavailableUsageLimits({
+              checkedAt,
+              reason: "unsupported",
+              message: SIGN_IN_MESSAGE,
+            });
+      }
     }
-    const credentialMode = hasUnifiedSession
-      ? "unified"
-      : useProfileTokenFile
-        ? "profile-file"
-        : "keyring";
-    const credentialFingerprint = yield* resolveCredentialFingerprint(credentialMode);
+
     const executable = yield* input.executable;
+
+    // If a host unified session is active (agy 1.5.32+ without a profile-local unified token), try it first.
+    if (hostUnified && token !== unified) {
+      const hostResult = yield* probeWithHostSession({
+        executablePath: executable.executablePath,
+        version: executable.version,
+        checkedAt,
+        useUnifiedFile: true,
+      });
+      if (hostResult.status === "ok") return hostResult.limits;
+      if (!hasProfileToken) {
+        return makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "unsupported",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
+    }
+
+    if (!token || !hasProfileToken) {
+      lastRead = undefined;
+      return makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "unsupported",
+        message: SIGN_IN_MESSAGE,
+      });
+    }
+
+    const profileTokenPath = path.join(profile, token);
     if (
       executable.version !== null &&
       compareSemverVersions(executable.version, ANTIGRAVITY_USAGE_MIN_VERSION) < 0
     ) {
+      const stored = yield* tokenIdentity(profileTokenPath);
       return yield* probeLegacyQuota(
         executable.executablePath,
-        useProfileTokenFile,
+        true,
         checkedAt,
-        credentialFingerprint,
+        stored.fingerprint,
       );
     }
-    const primary = yield* runUsageSubcommand({
-      executablePath: executable.executablePath,
-      useProfileTokenFile,
-      checkedAt,
-      credentialFingerprint,
-    });
-    if (primary.status === "ok") {
-      return primary.limits;
+
+    const usageHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-" });
+    const logFile = path.join(usageHome, "usage.log");
+    const dir = path.join(usageHome, ".gemini", "antigravity-cli");
+    yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 });
+    const copy = path.join(dir, token);
+    yield* fs.copyFile(profileTokenPath, copy);
+    yield* fs.chmod(copy, 0o600);
+    if (token === unified) yield* fs.writeFileString(path.join(dir, marker), "");
+    const stored = yield* tokenIdentity(copy);
+    const env = antigravityUsageEnvironment(platform, input.environment, usageHome, caBundlePath);
+    const args = ["--log-file", logFile, "usage", "--json"];
+    const resolved = yield* resolveSpawnCommand(executable.executablePath, args, { env });
+    const child = yield* spawner.spawn(
+      ChildProcess.make(resolved.command, resolved.args, {
+        cwd: usageHome,
+        env,
+        extendEnv: false,
+        shell: resolved.shell,
+        stdin: "ignore",
+      }),
+    );
+    const [stdout, stderr, exitCode] = yield* Effect.all(
+      [
+        collectUint8StreamText({ stream: child.stdout, maxBytes: 256 * 1024 }),
+        collectUint8StreamText({ stream: child.stderr, maxBytes: 16 * 1024 }),
+        child.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    );
+
+    // The CLI used a private copy. A session may have replaced the original while it ran,
+    // even when neither credential carries an email.
+    if (
+      (yield* activeToken) !== token ||
+      (yield* tokenIdentity(profileTokenPath)).fingerprint !== stored.fingerprint
+    ) {
+      lastRead = undefined;
+      return yield* Effect.fail("credentialChanged" as const);
     }
-    // A stale unified-session marker (e.g. headless SSH without keyring) falls back to the profile token.
-    if (hasUnifiedSession && hasTokenFile) {
-      const profileFingerprint = yield* resolveCredentialFingerprint("profile-file");
-      const fallback = yield* runUsageSubcommand({
-        executablePath: executable.executablePath,
-        useProfileTokenFile: true,
+    if (Number(exitCode) === 0) {
+      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt, stored.fingerprint);
+      if (!limits.windows.length) return limits;
+
+      // The JSON omits identity; prefer this invocation's auth log over a token file without an email.
+      const log = yield* collectUint8StreamText({
+        stream: fs.stream(logFile, { bytesToRead: 256 * 1024 }),
+      }).pipe(Effect.orElseSucceed(() => undefined));
+      const email =
+        log?.text.match(
+          /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
+        )?.[1] ?? stored.email;
+      lastRead = { token, fingerprint: stored.fingerprint, email };
+      return { ...limits, cliEmail: email };
+    }
+    if (/please sign in/i.test(stderr.text)) {
+      lastRead = undefined;
+      return makeUnavailableUsageLimits({
         checkedAt,
-        credentialFingerprint: profileFingerprint,
+        reason: "unsupported",
+        message: SIGN_IN_MESSAGE,
       });
-      if (fallback.status === "ok") {
-        return fallback.limits;
-      }
     }
+    if (/unexpected argument "usage"/.test(stderr.text)) {
+      return yield* probeLegacyQuota(
+        executable.executablePath,
+        true,
+        checkedAt,
+        stored.fingerprint,
+      );
+    }
+    yield* Effect.logWarning("Antigravity usage read failed.", {
+      exitCode: Number(exitCode),
+    });
     return makeUnavailableUsageLimits({
       checkedAt,
-      reason: "unsupported",
-      message: SIGN_IN_MESSAGE,
+      reason: "probeFailed",
+      message: FAILED_MESSAGE,
     });
   });
 
   return {
     probe: read.pipe(
       Effect.scoped,
-      Effect.timeout("30 seconds"),
+      Effect.retry({ times: 1, while: (error) => error === "credentialChanged" }),
+      Effect.timeout(PROBE_TIMEOUT_MS),
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) =>
           makeUnavailableUsageLimits({
@@ -507,16 +640,28 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ),
       ),
     ),
-    // Only the address is decoded, so the same account merges across machines and instances.
-    accountEmail:
-      input.authMethod === "oauth-personal" || input.authMethod === "oauth-business"
-        ? hasActiveUnifiedSession.pipe(
-            Effect.flatMap((hasUnifiedSession) =>
-              hasUnifiedSession ? readTokenEmail(unifiedTokenPath) : readTokenEmail(tokenPath),
-            ),
-          )
-        : Effect.undefined,
-    // Sign-out removes the copied credential with the instance's own.
-    clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
+    // A health check can detect a profile switch before the next quota read.
+    accountEmail: Effect.gen(function* () {
+      if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business")
+        return undefined;
+      const token = yield* activeToken;
+      if (token !== unified && (yield* hasHostUnifiedSession)) {
+        const hostEmail = (yield* tokenIdentity(hostUnifiedTokenPath).pipe(
+          Effect.orElseSucceed(() => undefined),
+        ))?.email;
+        if (hostEmail) return hostEmail;
+      }
+      if (token) {
+        const stored = yield* tokenIdentity(path.join(profile, token));
+        return lastRead && lastRead.token === token && lastRead.fingerprint === stored.fingerprint
+          ? lastRead.email
+          : stored.email;
+      }
+      return undefined;
+    }).pipe(Effect.orElseSucceed(() => undefined)),
+    clear: Effect.gen(function* () {
+      lastRead = undefined;
+      yield* removeOldCopy;
+    }),
   };
 });

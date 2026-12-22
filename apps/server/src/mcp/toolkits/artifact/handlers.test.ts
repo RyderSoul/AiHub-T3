@@ -1,4 +1,3 @@
-// @effect-diagnostics preferSchemaOverJson:off - inspecting the MCP failure envelope in tests.
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId, type WallArtifact } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";

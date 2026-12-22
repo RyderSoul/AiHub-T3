@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off -- Tests hit a local mock HTTP server and test macOS ditto swapping.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Tests hit a local mock HTTP server and test macOS ditto swapping.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -350,7 +350,7 @@ describe("AiHubSelfUpdater check & download", () => {
           events.push(`downloaded:${typed.version}`);
         });
 
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
         yield* updater.downloadUpdate;
 
         assert.include(events, "checking");
@@ -435,7 +435,7 @@ describe("AiHubSelfUpdater check & download", () => {
           errors: TEST_ERROR_FACTORIES,
         });
 
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
         const failure = yield* Effect.flip(updater.downloadUpdate);
 
         assert.equal(failure._tag, "ElectronUpdaterDownloadUpdateError");
@@ -493,7 +493,7 @@ sha512: ${sha512}
           capturedVersion = (info as { version: string }).version;
         });
         yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
         yield* updater.downloadUpdate;
 
         assert.equal(capturedVersion, "0.1.14-aihub.2");
@@ -616,7 +616,7 @@ releaseDate: '2026-12-03T03:53:58.676Z'
           downloadedVersion = (info as { version: string }).version;
         });
 
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
         yield* updater.downloadUpdate;
 
         assert.equal(apiRequests, 0);
@@ -685,7 +685,7 @@ releaseDate: '2026-12-03T03:53:58.676Z'
             notAvailableCount += 1;
           });
 
-          yield* updater.checkForUpdates;
+          yield* updater.checkForUpdates(false);
 
           assert.equal(apiRequests, 0);
           assert.equal(notAvailableCount, 1);
@@ -769,7 +769,7 @@ releaseDate: '2026-12-03T03:53:58.676Z'
 
         yield* updater.setChannel("nightly");
         yield* updater.setAllowPrerelease(true);
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
 
         assert.equal(apiRequests, 0);
         assert.equal(availableVersion, "0.1.14-nightly.20261202.90");
@@ -863,7 +863,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
           });
 
           yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
-          yield* updater.checkForUpdates;
+          yield* updater.checkForUpdates(false);
           yield* updater.downloadUpdate;
           yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
 
@@ -967,7 +967,7 @@ exit 0
           });
 
           yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
-          yield* updater.checkForUpdates;
+          yield* updater.checkForUpdates(false);
           yield* updater.downloadUpdate;
           yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
 
@@ -1042,7 +1042,7 @@ exit 0
           });
 
           yield* defaultUpdater.setFeedURL({ provider: "generic", url: baseUrl });
-          yield* defaultUpdater.checkForUpdates;
+          yield* defaultUpdater.checkForUpdates(false);
           yield* defaultUpdater.downloadUpdate;
           yield* defaultUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
 
@@ -1070,7 +1070,7 @@ exit 0
           });
 
           yield* disabledUpdater.setFeedURL({ provider: "generic", url: baseUrl });
-          yield* disabledUpdater.checkForUpdates;
+          yield* disabledUpdater.checkForUpdates(false);
           yield* disabledUpdater.downloadUpdate;
           yield* disabledUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
 
@@ -1264,7 +1264,7 @@ describe("AiHubSelfUpdater Linux support", () => {
           });
 
           yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
-          yield* updater.checkForUpdates;
+          yield* updater.checkForUpdates(false);
           yield* updater.downloadUpdate;
           yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
 
@@ -1375,7 +1375,7 @@ describe("AiHubSelfUpdater Linux support", () => {
           });
 
           yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
-          yield* updater.checkForUpdates;
+          yield* updater.checkForUpdates(false);
           yield* updater.downloadUpdate;
           yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
 

@@ -1,7 +1,6 @@
 import { WallArtifactList, type EnvironmentId, type WallArtifact } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { getMessages, msg } from "gt-react";
 import { readPreparedConnection } from "../state/session";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 
@@ -12,6 +11,7 @@ class ArtifactWallError extends Schema.TaggedError<ArtifactWallError>()("Artifac
 const decodeWallArtifactList = Schema.decodeUnknownSync(WallArtifactList);
 
 async function listRequestInit(environmentId: EnvironmentId): Promise<RequestInit> {
+  const m = await getMessages();
   const connection = readPreparedConnection(environmentId);
   if (!connection) {
     throw new ArtifactWallError({ message: m(msg("Connection pending. Try again in a moment.")) });
@@ -43,6 +43,7 @@ async function wallFetch(url: URL | string, init: RequestInit): Promise<Response
     return await fetch(url, init);
   } catch (error) {
     if (init.signal?.aborted) throw error;
+    const m = await getMessages();
     const crossOriginCookie =
       init.credentials === "include" &&
       new URL(url, window.location.href).origin !== window.location.origin;
@@ -79,6 +80,7 @@ export async function loadWallArtifacts(
   scope: "thread" | "project",
   signal: AbortSignal,
 ) {
+  const m = await getMessages();
   const origin = artifactWallOrigin(environmentId);
   if (!origin) {
     throw new ArtifactWallError({
@@ -111,6 +113,7 @@ export async function fileFromArtifact(
   environmentId: EnvironmentId,
   artifact: WallArtifact,
 ): Promise<File> {
+  const m = await getMessages();
   const url = artifactFileUrl(environmentId, artifact.id);
   if (!url) throw new Error(m(msg("Artifacts are available on local connections only.")));
   // This route authenticates the collected, expiring capability ID (as images do).

@@ -10,7 +10,7 @@ import {
 } from "./providerInstance.ts";
 import {
   AntigravitySettings,
-  ClientSettingsPatch,
+  type ClientSettingsPatch,
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_CLIENT_SETTINGS,
@@ -19,13 +19,13 @@ import {
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
+  resolveReportedProviderEnabled,
   ServerSettings,
   ServerSettingsPatch,
   withIdleCompaction,
 } from "./settings.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
-const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
 const encodeClientSettings = Schema.encodeSync(ClientSettingsSchema);
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const encodeProviderInstanceEnvironment = Schema.encodeSync(ProviderInstanceEnvironment);
@@ -102,7 +102,8 @@ describe("ClientSettings turn throughput toggle", () => {
     expect(decodeClientSettings({ turnThroughputEnabled: false }).turnThroughputEnabled).toBe(
       false,
     );
-    expect(decodeClientSettingsPatch({ turnThroughputEnabled: false })).toEqual({
+    const patch: ClientSettingsPatch = { turnThroughputEnabled: false };
+    expect(patch).toEqual({
       turnThroughputEnabled: false,
     });
   });
@@ -115,7 +116,8 @@ describe("ClientSettings sidebarGroupFoldersByPath", () => {
     expect(
       decodeClientSettings({ sidebarGroupFoldersByPath: false }).sidebarGroupFoldersByPath,
     ).toBe(false);
-    expect(decodeClientSettingsPatch({ sidebarGroupFoldersByPath: false })).toEqual({
+    const patch: ClientSettingsPatch = { sidebarGroupFoldersByPath: false };
+    expect(patch).toEqual({
       sidebarGroupFoldersByPath: false,
     });
   });
@@ -348,6 +350,67 @@ describe("ServerSettings project overrides across versions", () => {
       defaultAutoPull: false,
       addedByNewerServer: { mode: "kept" },
     });
+  });
+});
+
+describe("resolveReportedProviderEnabled", () => {
+  const instanceId = ProviderInstanceId.make("grok");
+  const projectId = ProjectId.make("project-a");
+  const grok = { driver: ProviderDriverKind.make("grok"), enabled: true };
+  const settings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: { [instanceId]: grok },
+  };
+  // Older servers omit `availability`.
+  const live = {
+    instanceId,
+    driver: "grok",
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+  };
+
+  it("keeps a legacy Grok an older server still runs selectable", () => {
+    expect(resolveReportedProviderEnabled(settings, null, live)).toBe(true);
+    expect(
+      resolveReportedProviderEnabled(settings, null, { ...live, auth: { status: "unknown" } }),
+    ).toBe(true);
+    expect(
+      resolveReportedProviderEnabled(settings, null, {
+        ...live,
+        auth: { status: "unauthenticated" },
+      }),
+    ).toBe(false);
+    expect(
+      resolveReportedProviderEnabled(settings, null, {
+        ...live,
+        installed: false,
+        availability: "unavailable",
+      }),
+    ).toBe(false);
+  });
+
+  it("still honors every off switch for a live legacy Grok", () => {
+    const off = (instance: ServerSettings["providerInstances"][ProviderInstanceId]) =>
+      resolveReportedProviderEnabled(
+        { ...settings, providerInstances: { [instanceId]: instance } },
+        null,
+        live,
+      );
+    expect(off({ ...grok, enabled: false })).toBe(false);
+    expect(off({ driver: grok.driver, config: { enabled: false } })).toBe(false);
+    expect(
+      resolveReportedProviderEnabled(
+        {
+          ...settings,
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+          },
+        },
+        projectId,
+        live,
+      ),
+    ).toBe(false);
   });
 });
 

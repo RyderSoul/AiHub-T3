@@ -1,8 +1,7 @@
 import type { WallArtifact } from "@t3tools/contracts";
-import { msg } from "gt-react";
-import { m } from "./i18n/messages";
+import { mSource, msg, type M } from "gt-react";
 
-export function artifactCheckLabel(artifact: WallArtifact): string {
+export function artifactCheckLabel(artifact: WallArtifact, m: M = mSource): string {
   switch (artifact.verification?.status) {
     case "passed":
       return m(msg("Check passed"));
@@ -39,7 +38,11 @@ export function nextArtifactCount(
   return previous?.key === key && previous.count === count ? previous : { key, count };
 }
 
-export function groupArtifacts(artifacts: readonly WallArtifact[], now = new Date()) {
+export function groupArtifacts(
+  artifacts: readonly WallArtifact[],
+  now = new Date(),
+  m: M = mSource,
+) {
   const day = (date: Date) =>
     `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   const today = day(now);
@@ -53,7 +56,7 @@ export function groupArtifacts(artifacts: readonly WallArtifact[], now = new Dat
     const key = day(new Date(artifactTime(a)));
     const group = groups.get(key) ?? {
       label: key === today ? m(msg("Today")) : key === yesterday ? m(msg("Yesterday")) : key,
-      artifacts: [],
+      artifacts: [] as WallArtifact[],
     };
     group.artifacts.push(a);
     groups.set(key, group);
@@ -89,7 +92,11 @@ export function artifactVideoDuration(seconds: number) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }
 
-export function artifactRevisionPrompt(artifact: WallArtifact, note: string): string {
+export function artifactRevisionPrompt(
+  artifact: WallArtifact,
+  note: string,
+  m: M = mSource,
+): string {
   if (!note.trim()) throw new Error(m(msg("Add feedback first.")));
   return [
     m(msg("Update the artifact using the annotations below:")),

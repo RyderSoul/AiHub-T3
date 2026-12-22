@@ -80,9 +80,10 @@ const readJsonBody = Effect.gen(function* () {
       ByteSize.bytes(MAX_NOTIFICATION_JSON_BYTES),
     ),
     Effect.mapError(
-      () =>
+      (cause) =>
         new NotificationStore.NotificationValidationError({
           message: "Request body must be valid JSON.",
+          cause,
         }),
     ),
   );
@@ -107,9 +108,10 @@ const handleUpdateConfig = Effect.gen(function* () {
   const rawBody = yield* readJsonBody;
   const input = yield* decodeConfigInput(rawBody).pipe(
     Effect.mapError(
-      () =>
+      (cause) =>
         new NotificationStore.NotificationValidationError({
           message: "Invalid notification configuration payload.",
+          cause,
         }),
     ),
   );

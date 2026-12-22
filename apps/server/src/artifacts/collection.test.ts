@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - fictional local filesystem fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- fictional local filesystem fixture.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

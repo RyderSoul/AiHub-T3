@@ -13,7 +13,7 @@ import {
 } from "@t3tools/shared/usageMerge";
 import * as DateTime from "effect/DateTime";
 
-import { formatModelSelectionEffort, readSelectedEffortValue } from "./threadExecution.ts";
+import { formatModelSelectionEffort, formatSelectedEffort } from "./threadExecution.ts";
 
 export type TurnTelemetryProjection = Pick<
   OrchestrationV2ThreadProjection,
@@ -121,7 +121,7 @@ function resolveTurnModelAndEffort(input: {
         ? null
         : catalogEffort.trim();
     } else {
-      effortLabel = formatFallbackEffort(readSelectedEffortValue(input.modelSelection));
+      effortLabel = formatFallbackEffort(formatSelectedEffort(input.modelSelection));
     }
   }
 

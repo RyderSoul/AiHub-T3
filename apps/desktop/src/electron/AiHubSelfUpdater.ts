@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Self-updater spawns detached macOS/Linux swap helpers and streams release archives.
+// oxlint-disable effecttsgo/node-builtin-import -- Self-updater spawns detached macOS/Linux swap helpers and streams release archives.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -1318,14 +1318,16 @@ export function makeAiHubSelfUpdater(deps: AiHubSelfUpdaterDeps): ElectronUpdate
       }),
     setFullChangelog: () => Effect.void,
     setDisableDifferentialDownload: () => Effect.void,
-    checkForUpdates: Effect.tryPromise({
-      try: () => performCheck(),
-      catch: (cause) => deps.errors.makeCheckError(channel, cause),
-    }),
+    checkForUpdates: (_manualInstall) =>
+      Effect.tryPromise({
+        try: () => performCheck(),
+        catch: (cause) => deps.errors.makeCheckError(channel, cause),
+      }),
     downloadUpdate: Effect.tryPromise({
       try: () => performDownload(),
       catch: (cause) => deps.errors.makeDownloadError(channel, cause),
     }),
+    prepareInstall: Effect.void,
     quitAndInstall: Effect.fn("AiHubSelfUpdater.quitAndInstall")(function* ({
       isSilent,
       isForceRunAfter,

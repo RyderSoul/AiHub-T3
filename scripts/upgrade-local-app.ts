@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off -- Local app upgrader invokes @electron/asar, codesign, and osascript.
+// oxlint-disable effecttsgo/node-builtin-import -- Local app upgrader invokes @electron/asar, codesign, and osascript.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";

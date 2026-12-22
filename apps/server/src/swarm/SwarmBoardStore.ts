@@ -24,7 +24,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 export class SwarmValidationError extends Schema.TaggedError<SwarmValidationError>()(
   "SwarmValidationError",
-  { message: Schema.String },
+  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
 export class SwarmNotFoundError extends Schema.TaggedError<SwarmNotFoundError>()(

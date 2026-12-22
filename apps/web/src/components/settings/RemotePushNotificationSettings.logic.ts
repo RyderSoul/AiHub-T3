@@ -87,7 +87,7 @@ class RemoteEnvironmentAuthorizationService extends Context.Service<
       ConnectionAttemptError
     >;
   }
-  // @effect-diagnostics-next-line deterministicKeys:off
+  // oxlint-disable-next-line effecttsgo/deterministic-keys -- references the shared service tag from @t3tools/client-runtime.
 >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
 
 const decodeNotificationConfig = Schema.decodeUnknownEffect(NotificationConfig);

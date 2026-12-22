@@ -1,11 +1,10 @@
+// oxlint-disable effecttsgo/node-builtin-import -- bounded header reads and canonical inode identities.
 import * as Config from "effect/Config";
-// @effect-diagnostics nodeBuiltinImport:off - bounded header reads and canonical inode identities.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { WallArtifact, WallArtifactVerification } from "@t3tools/contracts";
-import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import * as Clock from "effect/Clock";
 import * as Option from "effect/Option";
 import * as Context from "effect/Context";
@@ -14,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
-import { openMediaFile, readMediaFileHeader } from "../assets/MediaFile.ts";
+import { openMediaFile, readImageDimensionsFromOpenFile } from "../assets/MediaFile.ts";
 import {
   artifactKind,
   artifactReferenceIsFresh,
@@ -252,9 +251,7 @@ const make = Effect.gen(function* () {
                         }).pipe(
                           Effect.flatMap((file) =>
                             file
-                              ? readMediaFileHeader(candidate.path, file, 65536).pipe(
-                                  Effect.map(readImageDimensions),
-                                )
+                              ? readImageDimensionsFromOpenFile(candidate.path, file)
                               : Effect.succeed(null),
                           ),
                           Effect.orElseSucceed(() => null),

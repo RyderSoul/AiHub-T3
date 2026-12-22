@@ -126,7 +126,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         });
 
         yield* updater.setFeedURL({ provider: "generic", url: baseUrl });
-        yield* updater.checkForUpdates;
+        yield* updater.checkForUpdates(false);
         yield* updater.downloadUpdate;
         yield* updater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
         yield* Deferred.await(relaunched);

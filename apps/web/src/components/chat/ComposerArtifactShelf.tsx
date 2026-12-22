@@ -1,7 +1,7 @@
 import type { WallArtifact } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { FileIcon, ImagesIcon } from "lucide-react";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { Button } from "../ui/button";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
@@ -19,7 +19,7 @@ export function artifactShelfBannerItem(
     readonly onView: () => void;
     readonly onDismiss: () => void;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const names = artifacts.slice(0, 2).map((artifact) => artifact.name);
   const previews = imageUrl

@@ -1,7 +1,6 @@
 import type { EnvironmentId, WallArtifact } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { getMessages, msg } from "gt-react";
 import { useSyncExternalStore } from "react";
-import { m } from "./i18n/messages";
 import { loadWallArtifacts } from "./lib/artifactWallClient";
 import { usePreparedConnection } from "./state/session";
 
@@ -53,6 +52,7 @@ class Collection {
         this.publish({ artifacts, loading: false, error: null });
       }
     } catch (error) {
+      const m = await getMessages();
       const message = error instanceof Error ? error.message : m(msg("Couldn't read artifacts"));
       // A repeating poll failure must not wake every subscriber (and ChatView) every 30 seconds.
       if (

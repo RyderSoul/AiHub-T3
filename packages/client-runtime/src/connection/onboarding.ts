@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
 import type {
   DesktopSshEnvironmentTarget,
@@ -509,7 +509,7 @@ const probeEnvironment = Effect.fn("clientRuntime.connection.onboarding.probeEnv
         ok: false as const,
         httpBaseUrl: "",
         rttMs: 0,
-        error: mFallback(msg("No direct HTTP endpoint available to probe.")),
+        error: mSource(msg("No direct HTTP endpoint available to probe.")),
       };
     }
     return yield* probeEnvironmentEndpoint({

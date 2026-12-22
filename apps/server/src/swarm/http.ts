@@ -96,9 +96,10 @@ const readJsonBody = Effect.gen(function* () {
   return yield* request.json.pipe(
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_SWARM_JSON_BYTES)),
     Effect.mapError(
-      () =>
+      (cause) =>
         new SwarmBoardStore.SwarmValidationError({
           message: "Request body must be valid JSON.",
+          cause,
         }),
     ),
   );
@@ -125,9 +126,10 @@ const handleGetByThread = Effect.gen(function* () {
     : null;
   const threadId = yield* decodeThreadId(rawThreadId).pipe(
     Effect.mapError(
-      () =>
+      (cause) =>
         new SwarmBoardStore.SwarmValidationError({
           message: "Valid threadId path parameter is required.",
+          cause,
         }),
     ),
   );
@@ -154,9 +156,10 @@ const handleGetNativeByThread = Effect.gen(function* () {
     : null;
   const threadId = yield* decodeThreadId(rawThreadId).pipe(
     Effect.mapError(
-      () =>
+      (cause) =>
         new SwarmBoardStore.SwarmValidationError({
           message: "Valid threadId path parameter is required.",
+          cause,
         }),
     ),
   );
@@ -181,9 +184,10 @@ const handleEnsureSession = Effect.gen(function* () {
   const rawBody = yield* readJsonBody;
   const input = yield* decodeEnsureSessionInput(rawBody).pipe(
     Effect.mapError(
-      () =>
+      (cause) =>
         new SwarmBoardStore.SwarmValidationError({
           message: "Invalid swarm session payload.",
+          cause,
         }),
     ),
   );
@@ -216,9 +220,10 @@ const handlePostMessage = Effect.gen(function* () {
   const rawBody = yield* readJsonBody;
   const input = yield* decodePostMessageInput(rawBody).pipe(
     Effect.mapError(
-      () =>
+      (cause) =>
         new SwarmBoardStore.SwarmValidationError({
           message: "Invalid swarm board message payload.",
+          cause,
         }),
     ),
   );
@@ -252,9 +257,10 @@ const handleUpdateStatus = Effect.gen(function* () {
   const rawBody = yield* readJsonBody;
   const input = yield* decodeUpdateStatusInput(rawBody).pipe(
     Effect.mapError(
-      () =>
+      (cause) =>
         new SwarmBoardStore.SwarmValidationError({
           message: "Invalid swarm status payload.",
+          cause,
         }),
     ),
   );
