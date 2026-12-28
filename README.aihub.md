@@ -101,13 +101,26 @@ AiHub-T3 supports local Bark push and generic Webhook notifications configured u
 
 ## 5. Multi-Platform Releases (macOS + Linux + iOS + Android)
 
-Pushing a tag matching `v*-aihub.*` (or manually dispatching **AiHub-T3 Release** in GitHub Actions) builds and publishes:
+### Local-First Release Policy (Default on Apple Silicon Mac)
+
+For `AiHub-T3` releases, **always build locally whenever the local toolchain supports the target platform**, instead of waiting on slow or queued GitHub Actions macOS/Android runners:
+
+- **Build & publish locally on Mac mini (Apple Silicon)**:
+  - **macOS Desktop (`arm64`)**: `node scripts/publish-aihub-release.ts --build-version <ver> --platform mac --arch arm64` (publishes `.dmg`, `.zip`, `.blockmap`, `latest-mac.yml`, `SHA256SUMS`).
+  - **iOS Mobile (`sideload` unsigned IPA + `appsource.json`)**: `expo prebuild --clean --platform ios` + `pod install` + `xcodebuild` (unsigned `Payload/AiHub-T3.app`), then `node scripts/publish-aihub-release.ts publish` and `node scripts/publish-aihub-release.ts update-ios-source --upload-to-release --push-branch ios-repo`.
+  - **Android Mobile (`arm64-v8a` APK)**: `expo prebuild --clean --platform android --no-install` + `./gradlew app:assembleRelease -PreactNativeArchitectures=arm64-v8a`, then `node scripts/publish-aihub-release.ts publish`.
+  - **Overwrite compatibility**: ensure `T3CODE_MOBILE_BUILD_NUMBER` strictly exceeds the previous release's build number (`versionCode` / `CFBundleVersion`). Without `AIHUB_ANDROID_KEYSTORE_*` secrets, Android release builds use Expo's fixed template `android/app/debug.keystore` (same SHA-256 across local Mac and CI), so local APKs cleanly overwrite prior installs; if a custom release keystore is ever adopted, both local and CI builds must use the exact same keystore.
+- **Dispatch CI only for Linux cross-targets**:
+  - Trigger `.github/workflows/aihub-release.yml` via `workflow_dispatch` with `platforms=linux` (builds Linux Desktop `x64`/`arm64` `.AppImage` + `.deb` + `latest-linux*.yml` and Linux Headless CLI tarballs, merging into `SHA256SUMS`).
+  - If creating a new tag triggers the automatic `push: tags` workflow run, cancel that duplicate run so macOS/Android CI jobs do not waste runner queue time.
+
+### Published Release Assets
+
+A complete `v*-aihub.*` GitHub Release contains:
 
 - macOS Desktop: `.dmg`, `.zip`, `latest-mac.yml`
 - Linux Desktop (`x64` & `arm64`): `.AppImage`, `.deb`, `latest-linux.yml`, `latest-linux-arm64.yml`
 - Linux Headless CLI (`x64` & `arm64`): `t3-<version>-linux-x64.tar.gz`, `t3-<version>-linux-arm64.tar.gz`
-- iOS Mobile: `AiHub-T3-<version>-ios-unsigned.ipa` (default `sideload` profile without extensions for single-cert signing tools like GBox/ESign/AltStore; set `ios_signing_profile=full` for Widgets + Share Extension)
-- Android Mobile: `AiHub-T3-<version>-android-arm64-v8a.apk` (optionally signed with persistent `AIHUB_ANDROID_KEYSTORE_*` GitHub Secrets)
-- Unified `SHA256SUMS` covering all published binaries and archives
-
-You can also dispatch `.github/workflows/aihub-release.yml` for a single platform (`desktop`, `mobile`, `macos`, `linux`, `linux-x64`, `linux-arm64`, `ios`, `android`) or attach new assets to an existing release version; `scripts/publish-aihub-release.ts publish` merges new entries into the existing `SHA256SUMS` automatically.
+- iOS Mobile: `AiHub-T3-<version>-ios-unsigned.ipa` (default `sideload` profile without extensions for single-cert signing tools like GBox/ESign/AltStore; set `ios_signing_profile=full` for Widgets + Share Extension) + `appsource.json` (synced to `ios-repo` branch)
+- Android Mobile: `AiHub-T3-<version>-android-arm64-v8a.apk` (optionally signed with persistent `AIHUB_ANDROID_KEYSTORE_*` keystore)
+- Unified `SHA256SUMS` covering all published binaries and archives (`scripts/publish-aihub-release.ts publish` merges new entries into the existing `SHA256SUMS` automatically).
