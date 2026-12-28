@@ -1,20 +1,19 @@
 /**
- * Provider token reporting: one `provider.turn.completed` per provider turn and one
- * `provider.request.completed` per run, built from the same turns so each counts once.
+ * Provider token reporting types and pure property projection; runtime analytics
+ * recording is disabled in this telemetry-free fork.
  *
  * @module ProviderUsageAnalytics
  */
+import type { RunId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RunAttempt,
-  ProviderInteractionMode,
-  RunId,
-  RuntimeMode,
-  TurnTokenUsage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,6 +23,8 @@ import {
   getModelSelectionBooleanOptionValue,
   getModelSelectionStringOptionValue,
 } from "@t3tools/shared/model";
+import { scrubModelId } from "@t3tools/shared/telemetryScrub";
+import type { ToolCountField } from "./eventProjection.ts";
 
 // Bump when a field changes meaning, so reports can split old and new rows.
 const REPORT_VERSION = 2;
@@ -60,6 +61,12 @@ export interface ProviderTurnReport {
   readonly driver: string;
   readonly providerTurn: OrchestrationV2ProviderTurn;
   readonly context?: ProviderTurnAnalyticsContext;
+  /** Time to the turn's first output of any kind: reasoning, a plan or text. */
+  readonly ttftMs?: number;
+  /** Tool calls the turn made, by kind. Full only: `eventProjection.ts` drops them at Minimal. */
+  readonly toolCounts?: Readonly<Partial<Record<ToolCountField, number>>>;
+  /** Generic tool calls the turn made, by a key from the closed list in `toolNames.ts`. Full only. */
+  readonly toolNameCounts?: Readonly<Record<string, number>>;
 }
 
 export interface RunSettledReport {
@@ -68,6 +75,10 @@ export interface RunSettledReport {
   readonly completedAt: DateTime.Utc;
   // Run-owned children were still open when the run settled; their later turns are not added.
   readonly childrenRunning: boolean;
+  /** The closed failure class of a failed run. */
+  readonly failureClass?: string;
+  /** Read only to tell a provider process exit apart. Never sent. */
+  readonly failureCode?: string | null;
 }
 
 type Properties = Readonly<Record<string, unknown>>;
@@ -128,7 +139,12 @@ function modelObservation(
   if (distinct.size === 0 || models.some((entry) => entry === undefined || entry.length === 0)) {
     return {};
   }
-  return defined({ mixedModels: false, observedModel: label([...distinct][0]!) });
+  const observed = [...distinct][0]!;
+  return defined({
+    mixedModels: false,
+    observedModel: label(observed),
+    observedRawModel: scrubModelId(observed),
+  });
 }
 
 function selectionProperties(
@@ -138,6 +154,7 @@ function selectionProperties(
   const selection = context?.modelSelection;
   return defined({
     model: selection === undefined ? undefined : label(selection.model),
+    rawModel: selection === undefined ? undefined : scrubModelId(selection.model),
     effort: selection === undefined ? undefined : selectedEffort(selection),
     serviceTier: selection === undefined ? undefined : selectedServiceTier(selection),
     runtimeMode: context?.runtimeMode,
@@ -184,6 +201,9 @@ export function providerTurnProperties(
     ...modelObservation([usage?.models], label),
     segment: context?.segment,
     childKind: childKind(context),
+    ttftMs: report.ttftMs,
+    ...report.toolCounts,
+    toolNameCounts: report.toolNameCounts,
     durationMs:
       providerTurn.startedAt && providerTurn.completedAt
         ? Math.max(

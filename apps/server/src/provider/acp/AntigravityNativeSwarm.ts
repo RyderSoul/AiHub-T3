@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   NativeSwarmBoardMessage,
   NativeSwarmMember,
@@ -10,8 +11,7 @@ import type {
   NativeSwarmPlan,
   NativeSwarmPlanThread,
   NativeSwarmSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/swarm";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

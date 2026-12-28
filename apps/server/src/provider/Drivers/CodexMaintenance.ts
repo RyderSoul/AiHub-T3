@@ -1,4 +1,5 @@
-import { ProviderDriverKind, type ProviderInstallState } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import {
   makePackageManagedProviderMaintenanceResolver,
@@ -12,7 +13,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as CodexInstallation from "../CodexInstallation.ts";
 

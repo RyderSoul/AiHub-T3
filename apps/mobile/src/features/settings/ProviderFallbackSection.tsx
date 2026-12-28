@@ -1,13 +1,15 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
-  AuthSettingsWriteScope,
   resolveProviderInstanceEnabled,
   type AntigravityAuthMethod,
-  type EnvironmentId,
-  type ProviderInstanceConfig,
-  type ProviderInstanceId,
-  type ServerProvider,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";

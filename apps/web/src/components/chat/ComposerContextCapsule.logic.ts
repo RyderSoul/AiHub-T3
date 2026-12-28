@@ -4,8 +4,8 @@ import {
   orchestrationV2RunWorkStartedAt,
   type OrchestrationV2ProviderTurnTokenUsage,
   type OrchestrationV2RunStatus,
-  type TurnTokenUsage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { TurnTokenUsage } from "@t3tools/contracts/providerRuntime";
 import {
   computeTurnModelDuration,
   MIN_THROUGHPUT_MODEL_MS,

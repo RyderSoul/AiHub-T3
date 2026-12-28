@@ -1,4 +1,5 @@
-import type { EnvironmentId, WallArtifact } from "@t3tools/contracts";
+import type { WallArtifact } from "@t3tools/contracts/artifactWall";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { act, fakeTimers, render } from "../test/render";
 import { loadWallArtifacts } from "./lib/artifactWallClient";

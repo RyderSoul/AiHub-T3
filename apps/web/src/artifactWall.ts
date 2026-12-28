@@ -1,4 +1,4 @@
-import type { WallArtifact } from "@t3tools/contracts";
+import type { WallArtifact } from "@t3tools/contracts/artifactWall";
 import { mSource, msg, type M } from "gt-react";
 
 export function artifactCheckLabel(artifact: WallArtifact, m: M = mSource): string {

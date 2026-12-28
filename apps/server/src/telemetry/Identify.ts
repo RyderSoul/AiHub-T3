@@ -21,7 +21,7 @@ export class TelemetryAnonymousIdGenerationError extends Schema.TaggedError<Tele
   },
 ) {
   override get message(): string {
-    return `Failed to generate anonymous telemetry identity for '${this.filePath}'.`;
+    return `Failed to generate telemetry install ID for '${this.filePath}'.`;
   }
 }
 
@@ -33,7 +33,7 @@ export class TelemetryAnonymousIdPersistenceError extends Schema.TaggedError<Tel
   },
 ) {
   override get message(): string {
-    return `Failed to persist anonymous telemetry identity at '${this.filePath}'.`;
+    return `Failed to persist telemetry install ID at '${this.filePath}'.`;
   }
 }
 

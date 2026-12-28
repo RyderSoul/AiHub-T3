@@ -1,4 +1,5 @@
-import { EnvironmentId, type MagpieUsageSnapshot } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MagpieUsageSnapshot } from "@t3tools/contracts/magpieUsage";
 import { GTProvider, initializeGT } from "gt-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";

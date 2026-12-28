@@ -1,6 +1,6 @@
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   NativeSwarmSnapshot,
   SwarmBoardMessage,
   type SwarmEnsureSessionInput,
@@ -8,8 +8,7 @@ import {
   SwarmSession,
   SwarmSnapshot,
   type SwarmUpdateStatusInput,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/swarm";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

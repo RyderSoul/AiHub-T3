@@ -1,13 +1,13 @@
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthSettingsWriteScope,
   DEFAULT_BARK_SERVER_URL,
   DEFAULT_MIN_TURN_DURATION_SEC,
   MAX_MIN_TURN_DURATION_SEC,
   NotificationConfig,
   type NotificationConfigInput,
   NotificationTestResult,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/notification";
 import * as Schema from "effect/Schema";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useState } from "react";

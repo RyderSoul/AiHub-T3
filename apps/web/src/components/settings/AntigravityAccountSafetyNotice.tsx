@@ -1,4 +1,4 @@
-import type { AntigravityAuthMethod } from "@t3tools/contracts";
+import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
 import { T, Var } from "gt-react";
 import { InfoIcon } from "lucide-react";
 

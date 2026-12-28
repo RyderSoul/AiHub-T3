@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -279,7 +279,9 @@ export const forceRemoveWorktreeDirectory = Effect.fn(
       "now",
     ]);
     if (Option.isSome(gitOption)) {
-      yield* gitOption.value.pruneWorktrees({ cwd: input.repoCwd }).pipe(Effect.ignoreCause());
+      yield* gitOption.value
+        .pruneWorktrees({ cwd: input.repoCwd, path: target })
+        .pipe(Effect.ignoreCause());
       yield* gitOption.value.invalidateRefs(input.repoCwd).pipe(Effect.ignoreCause());
     }
   }

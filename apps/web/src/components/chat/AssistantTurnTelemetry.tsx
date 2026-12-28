@@ -3,7 +3,7 @@ import {
   formatTurnThroughputRate,
   type AssistantTurnTelemetry,
 } from "@t3tools/client-runtime/state/turn-telemetry";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { memo } from "react";

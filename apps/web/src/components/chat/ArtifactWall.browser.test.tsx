@@ -1,5 +1,6 @@
 import "~/index.css";
-import type { EnvironmentId, ThreadId, WallArtifact } from "@t3tools/contracts";
+import type { WallArtifact } from "@t3tools/contracts/artifactWall";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";

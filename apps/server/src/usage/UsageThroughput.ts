@@ -4,7 +4,7 @@ import type {
   UsageModelSelector,
   UsageProviderKind,
   UsageThroughput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { evaluateThroughputTurn } from "@t3tools/shared/usageMerge";
 import * as DateTime from "effect/DateTime";

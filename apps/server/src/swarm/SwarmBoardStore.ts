@@ -1,18 +1,16 @@
-import {
-  NodeId,
-  ProjectId,
-  ProviderInstanceId,
-  type SwarmBoardMessage,
-  type SwarmBoardMessageKind,
-  type SwarmEnsureSessionInput,
-  type SwarmIsolationMode,
-  type SwarmMember,
-  type SwarmMemberStatus,
-  type SwarmSession,
-  type SwarmSessionStatus,
-  type SwarmSnapshot,
-  ThreadId,
-} from "@t3tools/contracts";
+import { NodeId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type {
+  SwarmBoardMessage,
+  SwarmBoardMessageKind,
+  SwarmEnsureSessionInput,
+  SwarmIsolationMode,
+  SwarmMember,
+  SwarmMemberStatus,
+  SwarmSession,
+  SwarmSessionStatus,
+  SwarmSnapshot,
+} from "@t3tools/contracts/swarm";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";

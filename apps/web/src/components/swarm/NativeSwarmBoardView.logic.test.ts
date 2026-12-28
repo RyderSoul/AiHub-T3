@@ -1,9 +1,9 @@
-import {
-  ThreadId,
-  type NativeSwarmBoardMessage,
-  type NativeSwarmMember,
-  type NativeSwarmSnapshot,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  NativeSwarmBoardMessage,
+  NativeSwarmMember,
+  NativeSwarmSnapshot,
+} from "@t3tools/contracts/swarm";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

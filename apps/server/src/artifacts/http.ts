@@ -1,8 +1,10 @@
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { AuthOrchestrationReadScope } from "@t3tools/contracts";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import * as ServerConfig from "../config.ts";
 import { assetFileResponse, authenticateRawRouteWithScope, isLoopbackHostname } from "../http.ts";
 import * as ArtifactWall from "./ArtifactWall.ts";

@@ -1,9 +1,7 @@
-import {
-  OrchestratorMcpFailure,
-  type ServerProvider,
-  type ServerSettings as ServerSettingsContract,
-  type SwarmSnapshot,
-} from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings as ServerSettingsContract } from "@t3tools/contracts/settings";
+import type { SwarmSnapshot } from "@t3tools/contracts/swarm";
 import * as Effect from "effect/Effect";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";

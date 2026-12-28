@@ -1,6 +1,6 @@
 import { expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import type { PreviewPin } from "@t3tools/contracts";
+import type { PreviewPin } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";

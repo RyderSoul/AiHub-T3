@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  ModelSelection,
-  ServerConfig as T3ServerConfig,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerConfig as T3ServerConfig } from "@t3tools/contracts/server";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { T, useGT, useMessages, Var } from "gt-react-native";

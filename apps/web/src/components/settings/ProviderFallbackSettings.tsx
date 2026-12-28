@@ -1,9 +1,8 @@
 import type {
   ProviderInstanceConfig,
   ProviderInstanceId,
-  ServerSettings,
-  ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, XIcon } from "lucide-react";
 import { useState } from "react";

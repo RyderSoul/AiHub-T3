@@ -1,5 +1,6 @@
 import * as FileSystem from "effect/FileSystem";
-import { ProjectId, type UsageProject } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { UsageProject } from "@t3tools/contracts/usage";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

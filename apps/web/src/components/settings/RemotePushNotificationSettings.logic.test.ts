@@ -1,10 +1,10 @@
 import { BearerConnectionTarget } from "@t3tools/client-runtime/connection";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   DEFAULT_BARK_SERVER_URL,
-  EnvironmentId,
   MASKED_NOTIFICATION_SECRET_PLACEHOLDER,
   type NotificationConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/notification";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

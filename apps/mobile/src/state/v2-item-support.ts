@@ -11,8 +11,8 @@ import {
   deriveAssistantTurnTelemetry,
   type AssistantTurnTelemetry,
 } from "@t3tools/client-runtime/state/turn-telemetry";
-import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import * as Atom from "effect/reactivity/Atom";
 
 import { serverEnvironment } from "./server";
 import { environmentThreadDetails } from "./threads";

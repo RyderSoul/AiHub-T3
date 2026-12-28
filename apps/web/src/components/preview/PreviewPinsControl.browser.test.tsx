@@ -1,4 +1,4 @@
-import type { PreviewAnnotationSubmissionResult } from "@t3tools/contracts";
+import type { PreviewAnnotationSubmissionResult } from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { PreviewPinsControl } from "./PreviewPinsControl";

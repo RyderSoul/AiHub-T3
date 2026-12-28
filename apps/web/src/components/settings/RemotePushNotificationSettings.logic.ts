@@ -14,12 +14,12 @@ import {
   type NotificationConfig as NotificationConfigType,
   type NotificationConfigInput,
   type NotificationTestResult as NotificationTestResultType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/notification";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";

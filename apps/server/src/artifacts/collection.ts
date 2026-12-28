@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- pure platform path parsing, shared by the collector tests.
 import * as NodePath from "node:path";
-import type { ChatAttachment, WallArtifact } from "@t3tools/contracts";
+import type { WallArtifact } from "@t3tools/contracts/artifactWall";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../attachmentStore.ts";
 

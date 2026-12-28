@@ -1,9 +1,6 @@
-import {
-  AuthDiagnosticsReadScope,
-  type EnvironmentId,
-  type MagpieQuotaWindow,
-  type MagpieUsageTotals,
-} from "@t3tools/contracts";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MagpieQuotaWindow, MagpieUsageTotals } from "@t3tools/contracts/magpieUsage";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import type { MergedThroughput, ProjectTotals } from "@t3tools/shared/usageMerge";

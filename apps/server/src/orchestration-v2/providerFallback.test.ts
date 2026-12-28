@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, RunId, type OrchestrationV2Run } from "@t3tools/contracts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   isSwarmWorkerThread,
   providerFallbackCandidates,

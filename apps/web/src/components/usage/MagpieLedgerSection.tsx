@@ -1,12 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthDiagnosticsReadScope,
-  type EnvironmentId,
-  type MagpieQuotaEntry,
-  type MagpieQuotaWindow,
-  type MagpieUsageSnapshot,
-  type MagpieUsageTotals,
-} from "@t3tools/contracts";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  MagpieQuotaEntry,
+  MagpieQuotaWindow,
+  MagpieUsageSnapshot,
+  MagpieUsageTotals,
+} from "@t3tools/contracts/magpieUsage";
 import { formatCount, formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useState } from "react";

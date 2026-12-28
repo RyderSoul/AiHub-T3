@@ -1,9 +1,5 @@
-import {
-  WallArtifactList,
-  type EnvironmentId,
-  type ThreadId,
-  type WallArtifact,
-} from "@t3tools/contracts";
+import { WallArtifactList, type WallArtifact } from "@t3tools/contracts/artifactWall";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as Schema from "effect/Schema";
 import { Image } from "expo-image";

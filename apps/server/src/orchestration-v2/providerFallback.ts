@@ -1,11 +1,11 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  ModelSelection,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
-  ProviderInstanceId,
-  ServerProviderModel,
-  ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderModel } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 
 export const SWARM_WORKER_INSTRUCTIONS_PREFIX = "[Swarm Worker Instructions]\n";
 

@@ -4,7 +4,7 @@ import type {
   NativeSwarmMemberRole,
   NativeSwarmMemberState,
   NativeSwarmSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/swarm";
 import { msg } from "gt-react";
 
 export type NativeSwarmMessageOrder = "desc" | "asc";

@@ -3,16 +3,14 @@ import {
   MessageId,
   NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
-  type NativeSwarmSnapshot,
-  type OrchestrationV2Subagent,
-  type ServerProvider,
-  type SwarmSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { NativeSwarmSnapshot, SwarmSnapshot } from "@t3tools/contracts/swarm";
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/models";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { GTProvider, initializeGT } from "gt-react";

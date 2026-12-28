@@ -2,7 +2,7 @@ import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/contex
 import type {
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2RunStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg, part, plural, useGT, useLocale, useMessages } from "gt-react";
 import { Minimize2Icon } from "lucide-react";

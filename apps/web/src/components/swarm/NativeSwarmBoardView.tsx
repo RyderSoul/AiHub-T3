@@ -1,4 +1,5 @@
-import type { NativeSwarmMember, NativeSwarmSnapshot, ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { NativeSwarmMember, NativeSwarmSnapshot } from "@t3tools/contracts/swarm";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { ArrowUpDown, Filter, X } from "lucide-react";
 import { useState } from "react";

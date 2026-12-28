@@ -4,12 +4,10 @@ import {
   type ContextWindowSnapshot,
 } from "@t3tools/client-runtime/state/context-window";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import {
-  latestProviderTurnForAttempt,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+import { latestProviderTurnForAttempt } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { effectiveUsageWindows, remainingPercent } from "@t3tools/shared/usageLimits";
 import { MIN_THROUGHPUT_MODEL_MS, TURN_TOOL_ITEM_TYPES } from "@t3tools/shared/usageMerge";
 import * as DateTime from "effect/DateTime";

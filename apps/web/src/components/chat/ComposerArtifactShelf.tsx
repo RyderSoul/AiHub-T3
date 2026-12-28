@@ -1,4 +1,4 @@
-import type { WallArtifact } from "@t3tools/contracts";
+import type { WallArtifact } from "@t3tools/contracts/artifactWall";
 import { mSource, msg } from "gt-react";
 import { FileIcon, ImagesIcon } from "lucide-react";
 import type { MessageResolver } from "../../i18n/messages";

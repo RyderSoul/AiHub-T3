@@ -1,14 +1,13 @@
-import {
-  type ProjectId,
-  type SwarmBoardMessage,
-  type SwarmEnsureSessionInput,
-  type SwarmMember,
-  type SwarmPostMessageInput,
-  type SwarmSession,
-  type SwarmSessionStatus,
-  type SwarmSnapshot,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  SwarmBoardMessage,
+  SwarmEnsureSessionInput,
+  SwarmMember,
+  SwarmPostMessageInput,
+  SwarmSession,
+  SwarmSessionStatus,
+  SwarmSnapshot,
+} from "@t3tools/contracts/swarm";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

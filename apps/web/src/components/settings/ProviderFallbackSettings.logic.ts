@@ -1,9 +1,8 @@
-import {
-  resolveProviderInstanceEnabled,
-  type ProviderInstanceConfig,
-  type ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import type {
+  ProviderInstanceConfig,
+  ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import { resolveProviderInstanceEnabled, type ServerSettings } from "@t3tools/contracts/settings";
 
 export interface ProviderFallbackInstanceEntry {
   readonly instanceId: ProviderInstanceId;

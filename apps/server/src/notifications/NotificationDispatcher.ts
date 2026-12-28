@@ -7,7 +7,7 @@ import {
   type NotificationChannel,
   type NotificationEventType,
   type NotificationTestResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/notification";
 import { promptLinkDeepLink } from "@t3tools/shared/promptLinks";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -19,7 +19,8 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as TxRef from "effect/TxRef";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as NotificationStore from "./NotificationStore.ts";
 

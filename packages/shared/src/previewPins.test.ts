@@ -1,4 +1,4 @@
-import type { PreviewPin } from "@t3tools/contracts";
+import type { PreviewPin } from "@t3tools/contracts/ipc";
 import { expect, it } from "vite-plus/test";
 import { filterPreviewPins, previewPinKey, previewPinsPayload } from "./previewPins.ts";
 

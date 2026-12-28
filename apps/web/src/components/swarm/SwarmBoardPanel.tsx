@@ -1,10 +1,10 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   NativeSwarmSnapshot,
-  ProjectId,
-  ScopedThreadRef,
   SwarmBoardMessageKind,
   SwarmSnapshot,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/swarm";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   CheckCircle2,

@@ -1,4 +1,6 @@
+import type { TelemetryTier } from "@t3tools/contracts/settings";
 import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
+import { makeConsent } from "@t3tools/shared/relayTracing";
 import * as Schema from "effect/Schema";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
@@ -40,7 +42,18 @@ export function resolveCloudPublicConfig(): CloudPublicConfig {
   };
 }
 
+/** Relay tracing is permanently disabled in this telemetry-free fork. */
+export const relayTracingConsent = makeConsent(() => false);
+
 export function setServerRelayTelemetry(_allowed: boolean | null): void {}
+
+export function setClientTelemetryTier(_tier: TelemetryTier | null): void {}
+
+export const getClientTelemetryTier = (): TelemetryTier | null => "off";
+
+export function setClientLabsReader(_read: () => ReadonlyArray<string>): void {}
+
+export const getClientLabs = (): ReadonlyArray<string> => [];
 
 export function relayTelemetryEnabled(): boolean | null {
   return false;

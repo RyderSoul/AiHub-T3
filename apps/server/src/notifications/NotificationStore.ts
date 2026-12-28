@@ -5,7 +5,7 @@ import {
   MAX_MIN_TURN_DURATION_SEC,
   type NotificationConfig,
   type NotificationConfigInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/notification";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

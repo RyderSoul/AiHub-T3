@@ -1,9 +1,9 @@
+import type { ServerProvider } from "@t3tools/contracts/server";
 import {
   AntigravityAuthMethod,
   AntigravitySettings,
-  type ServerProvider,
   type ServerSettings as ServerSettingsContract,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

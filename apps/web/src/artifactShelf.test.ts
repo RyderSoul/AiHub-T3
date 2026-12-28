@@ -1,4 +1,4 @@
-import type { WallArtifact } from "@t3tools/contracts";
+import type { WallArtifact } from "@t3tools/contracts/artifactWall";
 import { describe, expect, it } from "vite-plus/test";
 import { artifactsSince } from "./artifactShelf";
 

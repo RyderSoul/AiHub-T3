@@ -143,9 +143,9 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 
 function resolveNumericMobileVersion(rawVersion: string | undefined): string {
   const candidate = rawVersion?.trim().replace(/^v/i, "");
-  if (!candidate) return "2.5.0";
+  if (!candidate) return "2.6.3";
   const match = candidate.match(/^(\d+\.\d+\.\d+)/);
-  return match?.[1] ?? "2.5.0";
+  return match?.[1] ?? "2.6.3";
 }
 
 function resolveMobileBuildNumber(rawBuildNumber: string | undefined): number | undefined {
@@ -530,6 +530,7 @@ const config: ExpoConfig = {
     // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.
     ...(includeWidgetsPlugin ? ["./plugins/withWidgetLogoAsset.cjs", widgetsPlugin] : []),
     "./plugins/withAndroidNetworkSecurityConfig.cjs",
+    "./plugins/withAndroidOptionalHardwareFeatures.cjs",
     "./plugins/withAndroidGradleHeap.cjs",
     "./plugins/withAndroidInputBackground.cjs",
     "./plugins/withAndroidModernPopupMenu.cjs",

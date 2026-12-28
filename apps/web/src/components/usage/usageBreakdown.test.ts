@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { enumerateHourStarts, formatHourShort, makeWindow } from "@t3tools/shared/usageFormat";
 import type {
   ModelThroughputTotals,

@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
-import type { FileSystem } from "effect/FileSystem";
+import type * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
-import { PreviewPinSchema, type PreviewPin } from "@t3tools/contracts";
+import { PreviewPinSchema, type PreviewPin } from "@t3tools/contracts/ipc";
 
 const StoreSchema = Schema.Struct({
   version: Schema.Literal(1),
@@ -12,9 +12,9 @@ const decode = Schema.decodeUnknownSync(Schema.fromJsonString(StoreSchema));
 export class PinStore {
   private tail: Promise<unknown> = Promise.resolve();
   private readonly file: string;
-  private readonly fs: FileSystem;
+  private readonly fs: FileSystem.FileSystem;
   private readonly uuid: () => Promise<string>;
-  constructor(file: string, fs: FileSystem, uuid: () => Promise<string>) {
+  constructor(file: string, fs: FileSystem.FileSystem, uuid: () => Promise<string>) {
     this.file = file;
     this.fs = fs;
     this.uuid = uuid;

@@ -7,8 +7,8 @@ import type {
   MagpieUsageInput,
   MagpieUsageSnapshot,
   MagpieUsageTotals,
-  UsageModelPriceOverride,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/magpieUsage";
+import type { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -20,8 +20,8 @@ import { resolveModelAliases } from "./usageAggregation.ts";
 import {
   BUILTIN_DEFAULT_RATES,
   createOverrideRateTable,
-  priceUsage,
-  type PricedUsage,
+  priceUsageWithCacheSavings,
+  type PricedUsageWithSavings,
   type RateTable,
 } from "./usagePricing.ts";
 
@@ -118,7 +118,7 @@ function addPricedCounts(
   target: MutablePricedTotals,
   delta: MagpieUsageTotals,
   model: string,
-  priced: PricedUsage,
+  priced: PricedUsageWithSavings,
 ): void {
   addCounts(target, delta);
   if (priced.costSource === "unpriced") {
@@ -344,7 +344,7 @@ function makeMagpieAggregator(
       "unknown";
     const directOverride = pricing.overrideTable?.has(model.trim()) === true;
     const pricingModel = directOverride ? model : (pricing.modelAliases?.get(model) ?? model);
-    const priced = priceUsage(
+    const priced = priceUsageWithCacheSavings(
       pricing.rateTable,
       {
         model: pricingModel,

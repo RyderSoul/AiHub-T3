@@ -1,5 +1,5 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import { latestProviderTurnForAttempt } from "@t3tools/contracts";
+import { latestProviderTurnForAttempt } from "@t3tools/contracts/orchestrationV2";
 import { MIN_THROUGHPUT_MODEL_MS, TURN_TOOL_ITEM_TYPES } from "@t3tools/shared/usageMerge";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";

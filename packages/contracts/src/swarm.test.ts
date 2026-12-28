@@ -1,17 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  NativeSwarmBoardMessage as IndexedNativeSwarmBoardMessage,
-  NativeSwarmMember as IndexedNativeSwarmMember,
-  NativeSwarmMemberRole as IndexedNativeSwarmMemberRole,
-  NativeSwarmMemberState as IndexedNativeSwarmMemberState,
-  NativeSwarmPlan as IndexedNativeSwarmPlan,
-  NativeSwarmPlanGoal as IndexedNativeSwarmPlanGoal,
-  NativeSwarmPlanThread as IndexedNativeSwarmPlanThread,
-  NativeSwarmSnapshot as IndexedNativeSwarmSnapshot,
-  ThreadId,
-} from "./index.ts";
+import { ThreadId } from "./baseSchemas.ts";
 import {
   NativeSwarmBoardMessage,
   NativeSwarmMember,
@@ -133,15 +123,15 @@ const makeFullSnapshot = (): NativeSwarmSnapshot => ({
 });
 
 describe("NativeSwarmSnapshot", () => {
-  it("re-exports all native swarm schemas from the package index", () => {
-    expect(IndexedNativeSwarmMemberState).toBe(NativeSwarmMemberState);
-    expect(IndexedNativeSwarmMemberRole).toBe(NativeSwarmMemberRole);
-    expect(IndexedNativeSwarmPlanGoal).toBe(NativeSwarmPlanGoal);
-    expect(IndexedNativeSwarmPlanThread).toBe(NativeSwarmPlanThread);
-    expect(IndexedNativeSwarmPlan).toBe(NativeSwarmPlan);
-    expect(IndexedNativeSwarmMember).toBe(NativeSwarmMember);
-    expect(IndexedNativeSwarmBoardMessage).toBe(NativeSwarmBoardMessage);
-    expect(IndexedNativeSwarmSnapshot).toBe(NativeSwarmSnapshot);
+  it("exports all native swarm schemas from the swarm contract module", () => {
+    expect(NativeSwarmMemberState).toBeDefined();
+    expect(NativeSwarmMemberRole).toBeDefined();
+    expect(NativeSwarmPlanGoal).toBeDefined();
+    expect(NativeSwarmPlanThread).toBeDefined();
+    expect(NativeSwarmPlan).toBeDefined();
+    expect(NativeSwarmMember).toBeDefined();
+    expect(NativeSwarmBoardMessage).toBeDefined();
+    expect(NativeSwarmSnapshot).toBeDefined();
   });
 
   it("round-trips a full snapshot through Schema.toCodecJson", () => {

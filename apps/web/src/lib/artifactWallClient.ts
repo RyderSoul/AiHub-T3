@@ -1,4 +1,5 @@
-import { WallArtifactList, type EnvironmentId, type WallArtifact } from "@t3tools/contracts";
+import { WallArtifactList, type WallArtifact } from "@t3tools/contracts/artifactWall";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
 import { readPreparedConnection } from "../state/session";

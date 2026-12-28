@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 
 const AGY_CLI_TERMINAL_ID_PREFIX = "agy-cli";

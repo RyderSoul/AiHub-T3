@@ -1,4 +1,4 @@
-import type { WallArtifact } from "@t3tools/contracts";
+import type { WallArtifact } from "@t3tools/contracts/artifactWall";
 
 /** Artifacts created or modified at or after the turn began, newest first. */
 export function artifactsSince(

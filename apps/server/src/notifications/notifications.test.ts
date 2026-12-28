@@ -5,28 +5,31 @@ import * as NodeHttp from "node:http";
 import { expect, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthOrchestrationReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationReadScope,
   AuthSessionId,
-  AuthSettingsWriteScope,
-  DEFAULT_BARK_SERVER_URL,
   EnvironmentId,
   EventId,
-  MASKED_NOTIFICATION_SECRET_PLACEHOLDER,
   MessageId,
   NodeId,
-  NOTIFICATION_GROUP,
-  NotificationConfig,
-  NotificationTestResult,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadShell,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   RuntimeRequestId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DEFAULT_BARK_SERVER_URL,
+  MASKED_NOTIFICATION_SECRET_PLACEHOLDER,
+  NOTIFICATION_GROUP,
+  NotificationConfig,
+  NotificationTestResult,
+} from "@t3tools/contracts/notification";
+import type {
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
